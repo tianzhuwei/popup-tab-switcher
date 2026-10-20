@@ -24,6 +24,8 @@ export enum Message {
   GET_MODEL = "GET_MODEL",
   GetSmartRankingUpdate = "GetSmartRankingUpdate",
   SELECT_TAB = "SELECT_TAB",
+  OpenPopupFromGesture = "OpenPopupFromGesture",
+  ShowPopupFromGesture = "ShowPopupFromGesture",
   SWITCH_TAB = "SWITCH_TAB",
   TogglePinTab = "TogglePinTab",
   CloseTab = "CloseTab",
@@ -52,6 +54,19 @@ export function selectTab(increment: number) {
     type: Message.SELECT_TAB,
     increment,
   } as const;
+}
+
+export interface IPopupPoint {
+  x: number;
+  y: number;
+}
+
+export function openPopupFromGesture(point: IPopupPoint) {
+  return { type: Message.OpenPopupFromGesture, point } as const;
+}
+
+export function showPopupFromGesture(point: IPopupPoint) {
+  return { type: Message.ShowPopupFromGesture, point } as const;
 }
 
 export function closePopup() {
@@ -143,6 +158,8 @@ interface IMessageTypeToObjectMap {
   [Message.GET_MODEL]: ReturnType<typeof getModel>;
   [Message.GetSmartRankingUpdate]: ReturnType<typeof getSmartRankingUpdate>;
   [Message.SELECT_TAB]: ReturnType<typeof selectTab>;
+  [Message.OpenPopupFromGesture]: ReturnType<typeof openPopupFromGesture>;
+  [Message.ShowPopupFromGesture]: ReturnType<typeof showPopupFromGesture>;
   [Message.SWITCH_TAB]: ReturnType<typeof switchTab>;
   [Message.TogglePinTab]: ReturnType<typeof togglePinTab>;
   [Message.CloseTab]: ReturnType<typeof closeTab>;
@@ -181,9 +198,11 @@ export interface IPopupRankingUpdate {
   tabPreviewIds: number[];
 }
 
-type IMessageResponse<Message extends IMessage> = Message extends ReturnType<
-  typeof getModel
->
+type IMessageResponse<Message extends IMessage> = Message extends
+  | ReturnType<typeof openPopupFromGesture>
+  | ReturnType<typeof showPopupFromGesture>
+  ? boolean
+  : Message extends ReturnType<typeof getModel>
   ? IGetModelResponse
   : Message extends ReturnType<typeof getSmartRankingUpdate>
   ? IPopupRankingUpdate | undefined

@@ -12,6 +12,7 @@ import {
 } from "../../utils/settings";
 import { MNumberInput } from "./components/m-text-field/m-number-input";
 import { SmartRankingSettings } from "./smart-ranking-settings";
+import { PINCH_GESTURE_ORIGINS } from "../../utils/pinch-gesture";
 
 interface IProps {
   store: ISettingsStoreObject;
@@ -92,6 +93,8 @@ export function SettingsForm(props: IProps) {
   >("behavior");
   const [previewPendingValue, setPreviewPendingValue] = createSignal<boolean>();
   const [previewPermissionError, setPreviewPermissionError] = createSignal("");
+  const [pinchPendingValue, setPinchPendingValue] = createSignal<boolean>();
+  const [pinchPermissionError, setPinchPermissionError] = createSignal("");
 
   return (
     <form>
@@ -194,6 +197,30 @@ export function SettingsForm(props: IProps) {
             }}
           />
         </Row>
+        <Row>
+          <label
+            for="isPinchGestureEnabled"
+            class={styles.settings__label}
+            title="Pinch inward to open tabs when the page is not magnified. Requires website access. Editors and embedded content keep their own gestures."
+          >
+            <i class={styles.iconInLabel}>touch_app</i>
+            Pinch to open
+          </label>
+          <MSwitch
+            id="isPinchGestureEnabled"
+            isOn={
+              pinchPendingValue() ?? props.store.settings.isPinchGestureEnabled
+            }
+            onToggle={togglePinchGesture}
+            toggleOnClick={true}
+            disabled={pinchPendingValue() !== undefined}
+          />
+        </Row>
+        <Show when={pinchPermissionError()}>
+          <div class={styles.settings__row} role="alert">
+            <span class={styles.settings__label}>{pinchPermissionError()}</span>
+          </div>
+        </Show>
         <Row>
           <label for="isHoverSelectingTab" class={styles.settings__label}>
             <i class={styles.iconInLabel}>mouse</i>
@@ -521,6 +548,63 @@ export function SettingsForm(props: IProps) {
       setPreviewPermissionError(String(error));
       setPreviewPendingValue(undefined);
       restorePreviewSwitch();
+    }
+  }
+
+  function togglePinchGesture() {
+    if (pinchPendingValue() !== undefined) return;
+    const enabled = !props.store.settings.isPinchGestureEnabled;
+    setPinchPermissionError("");
+    setPinchPendingValue(enabled);
+    if (!enabled) {
+      void savePinchGesture(false);
+      return;
+    }
+    try {
+      // Request directly from the native click, before any asynchronous work.
+      chrome.permissions.request(
+        { origins: PINCH_GESTURE_ORIGINS },
+        (granted) => {
+          const error = chrome.runtime.lastError;
+          if (error || !granted) {
+            setPinchPermissionError(
+              error?.message ||
+                "Website access was not granted. Pinch to open remains off."
+            );
+            setPinchPendingValue(undefined);
+            restorePinchSwitch();
+            return;
+          }
+          void savePinchGesture(true);
+        }
+      );
+    } catch (error) {
+      setPinchPermissionError(String(error));
+      setPinchPendingValue(undefined);
+      restorePinchSwitch();
+    }
+  }
+
+  async function savePinchGesture(enabled: boolean) {
+    try {
+      await props.setSettingsOptions({ isPinchGestureEnabled: enabled });
+      if (props.store.settings.isPinchGestureEnabled !== enabled) {
+        setPinchPermissionError(
+          "Could not update pinch to open. Please try again."
+        );
+      }
+    } catch (error) {
+      setPinchPermissionError(`Could not save pinch to open: ${String(error)}`);
+    } finally {
+      setPinchPendingValue(undefined);
+      restorePinchSwitch();
+    }
+  }
+
+  function restorePinchSwitch() {
+    const control = document.getElementById("isPinchGestureEnabled");
+    if (control instanceof HTMLInputElement) {
+      control.checked = props.store.settings.isPinchGestureEnabled;
     }
   }
 

@@ -16,6 +16,7 @@ import {
   createTab,
   getSmartRankingUpdate,
   handleMessage,
+  IPopupPoint,
   Message,
   sendMessageAndGetResponse,
   switchTab,
@@ -67,6 +68,7 @@ function Popup({ element }: IProps) {
   const tabOrder = createMemo(() => store.tabs.map((tab) => tab.id).join(","));
   // Settings previews stay open when focus moves back to the settings panel.
   let isSettingsDemo = false;
+  let isGestureOpening = false;
   // Resolves the effective theme (auto follows the OS, or a manual choice).
   const isDark = createThemeMode(() => store.settings.themeMode);
   const [isVisible, setIsVisible] = createSignal(false);
@@ -859,6 +861,7 @@ function Popup({ element }: IProps) {
     tabCloseLayout.reset();
     isRankingHoverSuppressed = false;
     isSettingsDemo = false;
+    isGestureOpening = false;
     resetManualPreview();
     if (!isDisposed) {
       closeStorePopup();
@@ -871,7 +874,14 @@ function Popup({ element }: IProps) {
     setPreviewFocusedTabId(undefined);
   }
 
-  function requestPopup(increment?: number) {
+  function requestPopup(increment?: number, gesturePoint?: IPopupPoint) {
+    const isGesture = gesturePoint !== undefined;
+    if (isGesture && store.isOpen) return Promise.resolve();
+    if (increment !== undefined && store.isOpen && isGestureOpening) {
+      // A real shortcut immediately resumes its usual modifier-release behavior.
+      isGestureOpening = false;
+      if (isMouseOverCard) resetMouseIdleTimeout();
+    }
     const previousOpening = rankingOpening;
     const opening = previousOpening || {
       id: uuid(),
@@ -891,23 +901,36 @@ function Popup({ element }: IProps) {
       rankingOpening === opening;
     // Preserve every repeat in arrival order, rather than replacing earlier requests.
     const request = pendingPopupRequests.then(async () => {
-      if (!isCurrent()) {
+      if (!isCurrent() || (isGesture && store.isOpen)) {
         return;
       }
-      isSettingsDemo = increment === undefined;
+      isSettingsDemo = increment === undefined && !isGesture;
       const wasOpen = store.isOpen;
       const model = await syncStoreWithBackground(isCurrent, opening.id);
       if (!model || !isCurrent()) {
         return;
       }
-      if (!wasOpen && (!model.rankingPending || increment === undefined)) {
+      if (
+        isGesture &&
+        (!model.settings.isPinchGestureEnabled || !document.hasFocus())
+      )
+        return;
+      const wasGestureOpening = isGestureOpening;
+      isGestureOpening = isGesture;
+      if (gesturePoint) {
+        mousePosition =
+          Number.isFinite(gesturePoint.x) && Number.isFinite(gesturePoint.y)
+            ? { ...gesturePoint }
+            : undefined;
+      }
+      if (!wasOpen && (!model.rankingPending || isSettingsDemo)) {
         isRankingHoverSuppressed = false;
       }
-      if (increment !== undefined) {
+      if (increment !== undefined || isGesture) {
         tabCloseLayout.clearRelay();
         tabCloseLayout.cancelMotion();
         batch(() => {
-          if (store.isOpen) {
+          if (store.isOpen && increment !== undefined) {
             selectNextTab(increment);
           } else if (
             model.settings.isSwitchingToPreviouslyUsedTab &&
@@ -925,7 +948,9 @@ function Popup({ element }: IProps) {
       }
       if (!wasOpen) ignoreRankingLayoutScroll(opening);
       openPopup();
-      if (!wasOpen && increment !== undefined && model.rankingPending)
+      if (isGesture) clearMouseIdleTimeout();
+      else if (wasGestureOpening && isMouseOverCard) resetMouseIdleTimeout();
+      if (!wasOpen && !isSettingsDemo && model.rankingPending)
         requestRankingUpdate(opening);
     });
     // A failed request must not prevent later shortcuts from being processed.
@@ -1005,6 +1030,10 @@ function Popup({ element }: IProps) {
       [Message.DEMO_SETTINGS]: () => requestPopup(),
       [Message.CLOSE_POPUP]: closePopup,
       [Message.SELECT_TAB]: ({ increment }) => requestPopup(increment),
+      [Message.ShowPopupFromGesture]: async ({ point }) => {
+        await requestPopup(undefined, point);
+        return store.isOpen;
+      },
     });
     chrome.runtime.onMessage.addListener(messageListener);
 
@@ -1196,6 +1225,7 @@ function Popup({ element }: IProps) {
     log(`[onKeyUp event]`, event);
     if (
       !store.isOpen ||
+      isGestureOpening ||
       store.settings.isStayingOpen ||
       interactionMode() !== "tabs"
     ) {
@@ -1225,7 +1255,7 @@ function Popup({ element }: IProps) {
     if (isGroupingBusy || Date.now() < suppressAutoCloseUntil) {
       return;
     }
-    if (!isMouseOverCard || !store.settings.isStayingOpen) {
+    if (isGestureOpening || !isMouseOverCard || !store.settings.isStayingOpen) {
       closePopup();
     }
   }
@@ -1244,7 +1274,7 @@ function Popup({ element }: IProps) {
     }
     isMouseOverCard = false;
     clearMouseIdleTimeout();
-    if (store.isOpen && !store.settings.isStayingOpen) {
+    if (store.isOpen && !store.settings.isStayingOpen && !isGestureOpening) {
       closePopup();
     }
   }
@@ -1255,7 +1285,7 @@ function Popup({ element }: IProps) {
 
   function resetMouseIdleTimeout() {
     clearMouseIdleTimeout();
-    if (isDisposed || !store.isOpen || isGroupingBusy) {
+    if (isDisposed || !store.isOpen || isGroupingBusy || isGestureOpening) {
       return;
     }
     mouseIdleTimeout = window.setTimeout(() => {

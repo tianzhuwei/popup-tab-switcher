@@ -9,6 +9,7 @@ export interface ISettings {
   numberOfTabsToShow: number;
   themeMode: ThemeMode;
   isVisualEffectsEnabled: boolean;
+  isPinchGestureEnabled: boolean;
   isTabPreviewEnabled: boolean;
   isTabPreviewAutoEnabled: boolean;
   popupWidth: number;
@@ -29,6 +30,7 @@ export const defaultSettings: ISettings = {
   numberOfTabsToShow: 7,
   themeMode: "auto",
   isVisualEffectsEnabled: false,
+  isPinchGestureEnabled: false,
   isTabPreviewEnabled: false,
   isTabPreviewAutoEnabled: true,
   popupWidth: 420,
@@ -93,6 +95,7 @@ function normalizeSettings(settings: ISettings): void {
   }
   settings.isTabPreviewEnabled = settings.isTabPreviewEnabled === true;
   settings.isTabPreviewAutoEnabled = settings.isTabPreviewAutoEnabled !== false;
+  settings.isPinchGestureEnabled = settings.isPinchGestureEnabled === true;
 }
 
 /**
@@ -151,6 +154,7 @@ export async function getSettings(
         numberOfTabsToShow: this.numberOfTabsToShow,
         themeMode: this.themeMode,
         isVisualEffectsEnabled: this.isVisualEffectsEnabled,
+        isPinchGestureEnabled: this.isPinchGestureEnabled,
         isTabPreviewEnabled: this.isTabPreviewEnabled,
         isTabPreviewAutoEnabled: this.isTabPreviewAutoEnabled,
         popupWidth: this.popupWidth,

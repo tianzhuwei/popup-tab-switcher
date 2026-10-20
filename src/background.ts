@@ -4,9 +4,11 @@ import {
   demoSettings,
   handleMessage,
   IHandlers,
+  IPopupPoint,
   IPopupRankingUpdate,
   Message,
   selectTab,
+  showPopupFromGesture,
 } from "./utils/messages";
 import isCodeExecutionForbidden from "./utils/is-code-execution-forbidden";
 import { isBrowserFocused } from "./utils/is-browser-focused";
@@ -15,6 +17,11 @@ import { log } from "./utils/logger";
 import { ServiceFactory } from "./service-factory";
 import { getActiveTab } from "./background/get-active-tab";
 import { websiteGroupingHandlers } from "./background/website-grouping-handlers";
+import {
+  initPinchGestures,
+  setPinchGesturesEnabled,
+} from "./background/pinch-gesture";
+import { PINCH_GESTURE_ORIGINS } from "./utils/pinch-gesture";
 import {
   getAvailableTabPreviewIds,
   initTabPreviews,
@@ -49,6 +56,7 @@ type ChromeTab = chrome.tabs.Tab;
 type IPort = chrome.runtime.Port;
 const suppressAutoSwitchTabIds = new Set<number>();
 const CLOSE_TAB_MENU_ID = "close-current-tab";
+const gesturePopupRequests = new Set<number>();
 interface IPopupSnapshot {
   popupId?: string;
   ownerUrl?: string;
@@ -78,6 +86,7 @@ if (DEVELOPMENT) {
 
 initTabPreviews();
 initSmartRanking();
+initPinchGestures();
 initListeners();
 
 function initListeners() {
@@ -220,6 +229,75 @@ async function handleCommand(command: string) {
   }
 }
 
+async function openGesturePopup(
+  point: IPopupPoint,
+  sender: chrome.runtime.MessageSender
+): Promise<boolean> {
+  const tabId = sender.tab?.id;
+  if (
+    sender.id !== chrome.runtime.id ||
+    sender.frameId !== 0 ||
+    tabId === undefined ||
+    !point ||
+    !Number.isFinite(point.x) ||
+    !Number.isFinite(point.y) ||
+    gesturePopupRequests.has(tabId)
+  )
+    return false;
+  gesturePopupRequests.add(tabId);
+  try {
+    const settings = await ServiceFactory.getSettings();
+    if (
+      !settings.isPinchGestureEnabled ||
+      !(await chrome.permissions.contains({ origins: PINCH_GESTURE_ORIGINS }))
+    )
+      return false;
+    const activeTab = await getActiveTab();
+    if (
+      activeTab?.id !== tabId ||
+      activeTab.url !== sender.url ||
+      isCodeExecutionForbidden(checkTab(activeTab))
+    )
+      return false;
+    notifyPreviewPopupShown(tabId);
+    if (!(await initializeContentScript(checkTab(activeTab)))) {
+      notifyPreviewPopupHidden(tabId);
+      return false;
+    }
+    const current = await getActiveTab();
+    if (
+      current?.id !== tabId ||
+      current.url !== sender.url ||
+      !settings.isPinchGestureEnabled ||
+      !(await isBrowserFocused())
+    ) {
+      notifyPreviewPopupHidden(tabId);
+      return false;
+    }
+    // Do not deliver a delayed gesture to a document reached by navigation.
+    const target: chrome.tabs.MessageSendOptions & { documentId?: string } = {
+      frameId: 0,
+    };
+    if (sender.documentId) target.documentId = sender.documentId;
+    const shown = await chrome.tabs.sendMessage(
+      tabId,
+      showPopupFromGesture(point),
+      target
+    );
+    if (shown !== true) {
+      notifyPreviewPopupHidden(tabId);
+      return false;
+    }
+    return true;
+  } catch (error) {
+    notifyPreviewPopupHidden(tabId);
+    log("[Pinch popup unavailable]", error);
+    return false;
+  } finally {
+    gesturePopupRequests.delete(tabId);
+  }
+}
+
 async function handleWindowActivation(windowId: number) {
   log(`[handleWindowActivation start]`, windowId);
   // Do not react on windows without ids.
@@ -337,6 +415,8 @@ function messageHandlers(): Partial<IHandlers> {
     [Message.SWITCH_TAB]: async ({ selectedTab }) => {
       await activateTab(selectedTab);
     },
+    [Message.OpenPopupFromGesture]: async ({ point }, sender) =>
+      openGesturePopup(point, sender),
     [Message.DEMO_SETTINGS]: async () => {
       const settings = await ServiceFactory.getSettings();
       const registry = await ServiceFactory.getTabRegistry();
@@ -499,8 +579,19 @@ function messageHandlers(): Partial<IHandlers> {
     [Message.SetSettings]: async ({ settings }) => {
       log(`[Settings received]`, settings);
       const currentSettings = await ServiceFactory.getSettings();
+      const changesPinchGesture =
+        !settings ||
+        Object.prototype.hasOwnProperty.call(settings, "isPinchGestureEnabled");
       if (settings) {
-        await currentSettings.update(settings);
+        const next = { ...settings };
+        if (
+          next.isPinchGestureEnabled === true &&
+          !(await chrome.permissions.contains({
+            origins: PINCH_GESTURE_ORIGINS,
+          }))
+        )
+          next.isPinchGestureEnabled = false;
+        await currentSettings.update(next);
       } else {
         await currentSettings.reset();
         await resetSmartRanking();
@@ -512,6 +603,14 @@ function messageHandlers(): Partial<IHandlers> {
         await currentSettings.update({ isTabPreviewEnabled: false });
       }
       await setTabPreviewsEnabled(currentSettings.isTabPreviewEnabled);
+      if (changesPinchGesture) {
+        try {
+          await setPinchGesturesEnabled(currentSettings.isPinchGestureEnabled);
+        } catch (error) {
+          await currentSettings.update({ isPinchGestureEnabled: false });
+          log("[Pinch gesture registration failed]", error);
+        }
+      }
       scheduleSmartRanking();
     },
     [Message.GetSettings]: async () => {
