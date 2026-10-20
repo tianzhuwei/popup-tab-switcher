@@ -281,9 +281,10 @@ async function openGesturePopup(
     )
       return false;
     const activeTab = await getActiveTab();
+    // SPA history updates can change the URL without changing the target document.
     if (
       activeTab?.id !== tabId ||
-      activeTab.url !== sender.url ||
+      (!sender.documentId && activeTab.url !== sender.url) ||
       isCodeExecutionForbidden(checkTab(activeTab))
     )
       return false;
@@ -299,7 +300,7 @@ async function openGesturePopup(
         const current = await getActiveTab();
         if (
           current?.id !== tabId ||
-          current.url !== sender.url ||
+          (!sender.documentId && current.url !== sender.url) ||
           !settings.isPinchGestureEnabled ||
           !(await isBrowserFocused())
         )
