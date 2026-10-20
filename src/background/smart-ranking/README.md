@@ -42,6 +42,8 @@ percentages are model probabilities among those candidates, renormalized when a
 provider omits zero-probability candidates or rounds values; they are not
 measured prediction accuracy or renormalized over the visible rows. Unknown
 response keys (such as a removed `other` option) are ignored.
+Pinned and previously used tabs display any available prediction without
+changing their protected positions. Tabs without a prediction show no percentage.
 
 Only ordinary non-incognito HTTP(S) pages with public-looking DNS hostnames are
 eligible. Local names, IP addresses and common intranet suffixes are excluded;
