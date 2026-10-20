@@ -53,7 +53,7 @@ export function createPopupStore() {
     isCurrent = () => true,
     popupId?: string
   ) => {
-    const model = await sendMessageAndGetResponse(getModel(popupId));
+    const model = await sendMessageAndGetResponse(getModel(popupId), 5000);
     if (!isCurrent()) {
       return;
     }

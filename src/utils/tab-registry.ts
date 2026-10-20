@@ -256,6 +256,7 @@ export default class TabRegistry {
         .executeScript({
           target: {tabId: tab.id, allFrames: false},
           files: ['content.js'],
+          injectImmediately: true,
         })
         .catch(onInjectionError)
     } catch (e) {

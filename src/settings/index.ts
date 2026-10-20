@@ -21,7 +21,7 @@ document.addEventListener('DOMContentLoaded', () => {
       await sendMessageAndGetResponse(setSettings())
     },
     async getSettingsObject() {
-      return chrome.runtime.sendMessage(getSettings())
+      return sendMessageAndGetResponse(getSettings())
     },
     preview: refreshPreview
   }

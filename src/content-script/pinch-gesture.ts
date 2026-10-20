@@ -2,6 +2,7 @@ import {
   getPinchGestureState,
   Message,
   openPopupFromGesture,
+  sendMessageAndGetResponse,
   setPinchGestureState,
 } from "../utils/messages";
 import { createPinchGesture } from "../utils/pinch-gesture";
@@ -36,6 +37,9 @@ function initializePinchGesture(): void {
   let disposed = false;
   let physicalControl = false;
   let settingsRevision = 0;
+  let stateRequest: Promise<void> | undefined;
+  let needsStateRefresh = false;
+  let retryTimeout: number | undefined;
   let resolveReady: (ready: boolean) => void = () => {};
   const ready = new Promise<boolean>((resolve) => {
     resolveReady = resolve;
@@ -45,25 +49,83 @@ function initializePinchGesture(): void {
 
   try {
     chrome.runtime.onMessage.addListener(onMessage);
-    const revision = settingsRevision;
-    // Local storage is restricted to trusted extension contexts.
-    void chrome.runtime
-      .sendMessage(getPinchGestureState())
-      .then((value: unknown) => {
-        if (!disposed && revision === settingsRevision) {
-          if (typeof value !== "boolean") {
-            dispose();
-            return;
-          }
-          setEnabled(value);
-          publishReady();
-        }
-      })
-      .catch(() => {
-        if (revision === settingsRevision) dispose();
-      });
+    window.addEventListener("focus", onResume);
+    window.addEventListener("pageshow", onPageShow);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    syncState();
   } catch {
     dispose();
+  }
+
+  function syncState(): void {
+    if (disposed || stateRequest) return;
+    clearRetryTimeout();
+    needsStateRefresh = false;
+    readState(settingsRevision, true);
+  }
+
+  function readState(revision: number, canRetry: boolean): void {
+    if (disposed || stateRequest || revision !== settingsRevision) return;
+    const request = (async () => {
+      try {
+        // Local storage is restricted to trusted extension contexts.
+        const value: unknown = await sendMessageAndGetResponse(
+          getPinchGestureState(),
+          1500
+        );
+        if (disposed || revision !== settingsRevision) return;
+        if (typeof value !== "boolean") {
+          throw new Error("Pinch gesture state is unavailable");
+        }
+        setEnabled(value);
+        publishReady();
+      } catch (error) {
+        if (disposed || revision !== settingsRevision) return;
+        if (isInvalidated(error)) {
+          dispose();
+        } else if (canRetry) {
+          retryTimeout = window.setTimeout(() => {
+            retryTimeout = undefined;
+            readState(revision, false);
+          }, 250);
+        } else {
+          // A later activation or restored page can recover without reinjection.
+          publishReady();
+        }
+      }
+    })();
+    stateRequest = request;
+    void request.finally(() => {
+      if (stateRequest === request) {
+        stateRequest = undefined;
+        if (needsStateRefresh) syncState();
+      }
+    });
+  }
+
+  function clearRetryTimeout(): void {
+    if (retryTimeout !== undefined) {
+      window.clearTimeout(retryTimeout);
+      retryTimeout = undefined;
+    }
+  }
+
+  function onResume(): void {
+    reset();
+    if (document.hidden || disposed) return;
+    // A response queued before BFCache/focus restoration may describe old settings.
+    settingsRevision += 1;
+    needsStateRefresh = true;
+    syncState();
+  }
+
+  function onPageShow(event: PageTransitionEvent): void {
+    if (event.persisted) onResume();
+  }
+
+  function onVisibilityChange(): void {
+    if (document.hidden) reset();
+    else onResume();
   }
 
   function setEnabled(value: boolean): void {
@@ -78,7 +140,6 @@ function initializePinchGesture(): void {
       window.addEventListener("keydown", onKey, true);
       window.addEventListener("keyup", onKey, true);
       window.addEventListener("blur", reset);
-      document.addEventListener("visibilitychange", reset);
     } else {
       removeListeners();
     }
@@ -91,6 +152,7 @@ function initializePinchGesture(): void {
   ): void {
     if (
       disposed ||
+      !hasRuntime() ||
       sender.id !== chrome.runtime.id ||
       !message ||
       typeof message !== "object"
@@ -103,6 +165,8 @@ function initializePinchGesture(): void {
     )
       return;
     settingsRevision += 1;
+    needsStateRefresh = false;
+    clearRetryTimeout();
     setEnabled(update.enabled);
     publishReady();
     sendResponse();
@@ -175,11 +239,10 @@ function initializePinchGesture(): void {
     event.stopImmediatePropagation();
     if (result !== "open") return;
     try {
-      void chrome.runtime
-        .sendMessage(
-          openPopupFromGesture({ x: event.clientX, y: event.clientY })
-        )
-        .catch(disposeIfInvalidated);
+      void sendMessageAndGetResponse(
+        openPopupFromGesture({ x: event.clientX, y: event.clientY }),
+        10000
+      ).catch(disposeIfInvalidated);
     } catch (error) {
       disposeIfInvalidated(error);
     }
@@ -197,12 +260,14 @@ function initializePinchGesture(): void {
   }
 
   function disposeIfInvalidated(error: unknown): void {
-    if (
+    if (isInvalidated(error)) dispose();
+  }
+
+  function isInvalidated(error: unknown): boolean {
+    return (
       !hasRuntime() ||
       (error instanceof Error && /context invalidated/i.test(error.message))
-    ) {
-      dispose();
-    }
+    );
   }
 
   function hasRuntime(): boolean {
@@ -218,14 +283,18 @@ function initializePinchGesture(): void {
     window.removeEventListener("keydown", onKey, true);
     window.removeEventListener("keyup", onKey, true);
     window.removeEventListener("blur", reset);
-    document.removeEventListener("visibilitychange", reset);
   }
 
   function dispose(): void {
     if (disposed) return;
     disposed = true;
+    needsStateRefresh = false;
     resolveReady(false);
+    clearRetryTimeout();
     removeListeners();
+    window.removeEventListener("focus", onResume);
+    window.removeEventListener("pageshow", onPageShow);
+    document.removeEventListener("visibilitychange", onVisibilityChange);
     gesture.reset();
     try {
       chrome.runtime.onMessage.removeListener(onMessage);

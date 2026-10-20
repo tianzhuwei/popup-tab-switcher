@@ -8,6 +8,8 @@ import {log} from './utils/logger'
 export class ServiceFactory {
   private static settingsCache: ISettingsService | undefined
 
+  private static settingsInitialization: Promise<ISettingsService> | undefined
+
   private static registryCache: TabRegistry | undefined
 
   private static registryInitialization: Promise<TabRegistry> | undefined
@@ -23,13 +25,22 @@ export class ServiceFactory {
   private static saving: Promise<void> | undefined
 
   static async getSettings(reload = false): Promise<ISettingsService> {
+    if (ServiceFactory.settingsInitialization) {
+      return ServiceFactory.settingsInitialization
+    }
     if (!reload && ServiceFactory.settingsCache) {
       return ServiceFactory.settingsCache
     }
-    const settings = await getSettings(chrome.storage.local)
-    ServiceFactory.settingsCache = settings
-    log(`[Settings initialized]`, settings)
-    return settings
+    ServiceFactory.settingsInitialization = getSettings(chrome.storage.local)
+      .then((settings) => {
+        ServiceFactory.settingsCache = settings
+        log(`[Settings initialized]`, settings)
+        return settings
+      })
+      .finally(() => {
+        ServiceFactory.settingsInitialization = undefined
+      })
+    return ServiceFactory.settingsInitialization
   }
 
   static async getTabRegistry(): Promise<TabRegistry> {

@@ -7,7 +7,9 @@ import {
   IPopupPoint,
   IPopupRankingUpdate,
   Message,
+  probePopup,
   selectTab,
+  sendTabMessageAndGetResponse,
   showPopupFromGesture,
 } from "./utils/messages";
 import isCodeExecutionForbidden from "./utils/is-code-execution-forbidden";
@@ -57,6 +59,17 @@ type IPort = chrome.runtime.Port;
 const suppressAutoSwitchTabIds = new Set<number>();
 const CLOSE_TAB_MENU_ID = "close-current-tab";
 const gesturePopupRequests = new Set<number>();
+const popupDocumentRevisions = new Map<number, number>();
+let popupDocumentEpoch = 0;
+const popupInitializations = new Map<
+  number,
+  { revision: number; promise: Promise<boolean> }
+>();
+const POPUP_PROBE_TIMEOUT = 1000;
+const POPUP_MESSAGE_TIMEOUT = 8000;
+interface IPopupMessageTarget extends chrome.tabs.MessageSendOptions {
+  documentId?: string;
+}
 interface IPopupSnapshot {
   popupId?: string;
   ownerUrl?: string;
@@ -210,22 +223,37 @@ async function handleCommand(command: string) {
     return;
   }
   notifyPreviewPopupShown(active.id);
-  if (await initializeContentScript(active)) {
-    // This forced activation solves the problem with document.contentType === 'application/pdf'
-    // when the document.hasFocus() returns false.
-    await activateTab(activeTab as ChromeTab);
-    // send the command to the content script
-    await chrome.tabs.sendMessage(
-      active.id,
-      selectTab(command === Command.NEXT ? 1 : -1)
-    );
-  } else {
+  const delivered = await deliverPopupRequest(
+    active,
+    async (target, isCurrent) => {
+      const [current, isFocused] = await Promise.all([
+        getActiveTab(),
+        isBrowserFocused(),
+      ]);
+      if (!isCurrent() || current?.id !== active.id || !isFocused) return false;
+      // PDF documents need this activation before their focus check.
+      await activateTab(activeTab as ChromeTab);
+      if (!isCurrent()) return false;
+      await sendTabMessageAndGetResponse(
+        active.id,
+        selectTab(command === Command.NEXT ? 1 : -1),
+        target,
+        POPUP_MESSAGE_TIMEOUT
+      );
+      return (await probePopupHost(active.id, target)) === true;
+    }
+  );
+  if (!delivered) {
     notifyPreviewPopupHidden(active.id);
     // Tab initialization may fail due to different reasons:
     // - the page is not loaded,
     // - the initialization timeout passed.
     // If this happens we are switching to the previous tab
-    await switchToPreviousTab();
+    const [current, isFocused] = await Promise.all([
+      getActiveTab(),
+      isBrowserFocused(),
+    ]);
+    if (current?.id === active.id && isFocused) await switchToPreviousTab();
   }
 }
 
@@ -260,28 +288,31 @@ async function openGesturePopup(
     )
       return false;
     notifyPreviewPopupShown(tabId);
-    if (!(await initializeContentScript(checkTab(activeTab)))) {
-      notifyPreviewPopupHidden(tabId);
-      return false;
-    }
-    const current = await getActiveTab();
-    if (
-      current?.id !== tabId ||
-      current.url !== sender.url ||
-      !settings.isPinchGestureEnabled ||
-      !(await isBrowserFocused())
-    ) {
-      notifyPreviewPopupHidden(tabId);
-      return false;
-    }
     // Do not deliver a delayed gesture to a document reached by navigation.
-    const target: chrome.tabs.MessageSendOptions & { documentId?: string } = {
+    const target: IPopupMessageTarget = {
       frameId: 0,
     };
     if (sender.documentId) target.documentId = sender.documentId;
-    const shown = await chrome.tabs.sendMessage(
-      tabId,
-      showPopupFromGesture(point),
+    const shown = await deliverPopupRequest(
+      checkTab(activeTab),
+      async () => {
+        const current = await getActiveTab();
+        if (
+          current?.id !== tabId ||
+          current.url !== sender.url ||
+          !settings.isPinchGestureEnabled ||
+          !(await isBrowserFocused())
+        )
+          return false;
+        return (
+          (await sendTabMessageAndGetResponse(
+            tabId,
+            showPopupFromGesture(point),
+            target,
+            POPUP_MESSAGE_TIMEOUT
+          )) === true
+        );
+      },
       target
     );
     if (shown !== true) {
@@ -351,6 +382,14 @@ async function handleTabUpdate(
   changeInfo: chrome.tabs.TabChangeInfo,
   tab: ChromeTab
 ) {
+  const isLoading = changeInfo.status === "loading";
+  if (isLoading) {
+    popupDocumentRevisions.set(tabId, ++popupDocumentEpoch);
+    popupInitializations.delete(tabId);
+    popupSnapshots.delete(tabId);
+    notifyPreviewPopupHidden(tabId);
+  }
+  const revision = popupDocumentRevisions.get(tabId);
   const hasRecoveryMetadata =
     changeInfo.url !== undefined ||
     changeInfo.title !== undefined ||
@@ -364,13 +403,17 @@ async function handleTabUpdate(
   if (hasRecoveryMetadata) {
     registry.update(checkTab(tab));
   }
+  if (isLoading && revision === popupDocumentRevisions.get(tabId)) {
+    registry.removeFromInitialized(tabId);
+  }
   if (changeInfo.status === "complete") {
     log(`[handleTabUpdate tabId]`, tabId, tab.title);
-    registry.removeFromInitialized(tabId);
   }
 }
 
 async function handleTabRemove(tabId: number) {
+  popupDocumentRevisions.delete(tabId);
+  popupInitializations.delete(tabId);
   popupSnapshots.delete(tabId);
   ServiceFactory.scheduleRegistryRefresh();
   const registry = await ServiceFactory.getTabRegistry();
@@ -402,15 +445,35 @@ function messageHandlers(): Partial<IHandlers> {
     ...websiteGroupingHandlers,
     [Message.ContentScriptStarted]: async (_m, sender) => {
       log(`[ContentScriptStarted]`, sender.tab);
+      if (sender.frameId !== 0 || sender.tab?.id === undefined) return;
+      const tabId = sender.tab.id;
+      const revision = popupDocumentRevisions.get(tabId);
       const registry = await ServiceFactory.getTabRegistry();
-      registry.addToInitialized(checkTab(sender.tab!));
+      // A late notification cannot certify the current document by tab ID alone.
+      if (
+        (await probePopupHost(tabId)) &&
+        revision === popupDocumentRevisions.get(tabId)
+      )
+        registry.addToInitialized(checkTab(sender.tab));
     },
     [Message.ContentScriptStopped]: async (_m, sender) => {
       log(`[ContentScriptStopped]`, sender.tab);
-      if (sender.tab?.id !== undefined) notifyPreviewPopupHidden(sender.tab.id);
-      if (sender.tab?.id !== undefined) popupSnapshots.delete(sender.tab.id);
+      if (sender.frameId !== 0 || sender.tab?.id === undefined) return;
+      const tabId = sender.tab.id;
+      const revision = popupDocumentRevisions.get(tabId);
+      const snapshot = popupSnapshots.get(tabId);
+      if (snapshot?.documentId && snapshot.documentId !== sender.documentId)
+        return;
       const registry = await ServiceFactory.getTabRegistry();
-      registry.removeFromInitialized(sender.tab!.id!);
+      if (
+        (await probePopupHost(tabId)) !== false ||
+        revision !== popupDocumentRevisions.get(tabId) ||
+        popupSnapshots.get(tabId) !== snapshot
+      )
+        return;
+      notifyPreviewPopupHidden(tabId);
+      popupSnapshots.delete(tabId);
+      registry.removeFromInitialized(tabId);
     },
     [Message.SWITCH_TAB]: async ({ selectedTab }) => {
       await activateTab(selectedTab);
@@ -436,9 +499,16 @@ function messageHandlers(): Partial<IHandlers> {
         return;
       }
       notifyPreviewPopupShown(active.id);
-      if (await initializeContentScript(active)) {
-        await chrome.tabs.sendMessage(active.id, demoSettings());
-      } else {
+      const delivered = await deliverPopupRequest(active, async (target) => {
+        await sendTabMessageAndGetResponse(
+          active.id,
+          demoSettings(),
+          target,
+          POPUP_MESSAGE_TIMEOUT
+        );
+        return (await probePopupHost(active.id, target)) === true;
+      });
+      if (!delivered) {
         notifyPreviewPopupHidden(active.id);
       }
     },
@@ -768,18 +838,120 @@ async function closeRegistryTab(tabId: number): Promise<void> {
   }
 }
 
-async function initializeContentScript(tab: ITab): Promise<boolean> {
-  const registry = await ServiceFactory.getTabRegistry();
-  if (registry.isInitialized(tab)) {
-    return true;
+function getPopupDocumentRevision(tabId: number): number {
+  const revision = popupDocumentRevisions.get(tabId);
+  if (revision !== undefined) return revision;
+  const nextRevision = ++popupDocumentEpoch;
+  popupDocumentRevisions.set(tabId, nextRevision);
+  return nextRevision;
+}
+
+async function probePopupHost(
+  tabId: number,
+  target: IPopupMessageTarget = { frameId: 0 }
+): Promise<boolean | undefined> {
+  try {
+    return (
+      (await sendTabMessageAndGetResponse(
+        tabId,
+        probePopup(),
+        target,
+        POPUP_PROBE_TIMEOUT
+      )) === true
+    );
+  } catch (error) {
+    // A busy renderer is not evidence that its host needs replacement.
+    if (
+      error instanceof Error &&
+      /Receiving end does not exist|message port closed before a response|message channel closed before a response/i.test(
+        error.message
+      )
+    )
+      return false;
+    return undefined;
   }
-  const initialization = registry.tabInitializations.get(tab.id);
-  if (initialization) {
-    log("[tab initialisation is in progress]", tab);
-    return initialization.promise;
+}
+
+function initializeContentScript(
+  tab: ITab,
+  target: IPopupMessageTarget = { frameId: 0 }
+): Promise<boolean> {
+  const revision = getPopupDocumentRevision(tab.id);
+  const pending = popupInitializations.get(tab.id);
+  if (pending?.revision === revision) return pending.promise;
+  const isCurrent = () => revision === popupDocumentRevisions.get(tab.id);
+  const promise = (async () => {
+    const registry = await ServiceFactory.getTabRegistry();
+    if (!isCurrent()) return false;
+    // The page may have replaced the host, or the worker may have restarted.
+    const existingHost = await probePopupHost(tab.id, target);
+    if (existingHost === true) {
+      if (!isCurrent()) return false;
+      registry.addToInitialized(tab);
+      return true;
+    }
+    if (!isCurrent() || existingHost === undefined) return false;
+    registry.removeFromInitialized(tab.id);
+    const initialization = registry.tabInitializations.get(tab.id);
+    if (initialization) {
+      // An injection from the previous document still has its own short deadline.
+      await initialization.promise;
+      if (!isCurrent()) return false;
+      const pendingHost = await probePopupHost(tab.id, target);
+      if (pendingHost === true) {
+        if (!isCurrent()) return false;
+        registry.addToInitialized(tab);
+        return true;
+      }
+      if (!isCurrent() || pendingHost === undefined) return false;
+    }
+    await registry.startInitialization(tab).promise;
+    // Started can arrive late from an older document. Only the live host counts.
+    const ready = await probePopupHost(tab.id, target);
+    if (!isCurrent()) return false;
+    if (ready === true) registry.addToInitialized(tab);
+    else if (ready === false) registry.removeFromInitialized(tab.id);
+    return ready === true;
+  })()
+    .catch((error) => {
+      log("[Popup initialization failed]", tab.id, error);
+      return false;
+    })
+    .finally(() => {
+      if (popupInitializations.get(tab.id)?.promise === promise)
+        popupInitializations.delete(tab.id);
+    });
+  popupInitializations.set(tab.id, { revision, promise });
+  return promise;
+}
+
+async function deliverPopupRequest(
+  tab: ITab,
+  send: (
+    target: IPopupMessageTarget,
+    isCurrent: () => boolean
+  ) => Promise<boolean>,
+  target: IPopupMessageTarget = { frameId: 0 }
+): Promise<boolean> {
+  const revision = getPopupDocumentRevision(tab.id);
+  const isCurrent = () => revision === popupDocumentRevisions.get(tab.id);
+  for (let attempt = 0; attempt < 2 && isCurrent(); attempt += 1) {
+    if (!(await initializeContentScript(tab, target)) || !isCurrent())
+      return false;
+    try {
+      if ((await send(target, isCurrent)) && isCurrent()) return true;
+    } catch (error) {
+      log("[Popup request failed]", tab.id, error);
+    }
+    // Never replay a timed-out operation while its original live host can finish.
+    if (!isCurrent() || (await probePopupHost(tab.id, target)) !== false)
+      return false;
+    if (attempt === 1 || !isCurrent()) return false;
+    const registry = await ServiceFactory.getTabRegistry();
+    if (!isCurrent()) return false;
+    registry.removeFromInitialized(tab.id);
   }
-  const newInitialization = registry.startInitialization(tab);
-  return newInitialization.promise;
+  return false;
 }
 
 async function activateTab({ id, windowId }: ChromeTab) {
@@ -813,6 +985,11 @@ async function closeSwitcherInActiveTab() {
   const registry = await ServiceFactory.getTabRegistry();
   const currentTab = await getActiveTab();
   if (currentTab && registry.isInitialized(checkTab(currentTab))) {
-    await chrome.tabs.sendMessage(checkTab(currentTab).id, closePopup());
+    await sendTabMessageAndGetResponse(
+      checkTab(currentTab).id,
+      closePopup(),
+      { frameId: 0 },
+      POPUP_MESSAGE_TIMEOUT
+    ).catch((error) => log("[Popup close unavailable]", error));
   }
 }

@@ -156,7 +156,7 @@ function Popup({ element }: IProps) {
     log(`[start switcher]`);
     cleanUpListeners = setUpListeners();
     reducedMotion.addEventListener("change", onMotionPreferenceChange);
-    chrome.runtime.sendMessage(contentScriptStarted());
+    notifyLifecycle(contentScriptStarted());
   });
 
   onCleanup(() => {
@@ -175,8 +175,8 @@ function Popup({ element }: IProps) {
     cleanUpListeners();
     clearMouseIdleTimeout();
     clearFocusLossTimeout();
-    selectionAndFocus.apply();
-    chrome.runtime.sendMessage(contentScriptStopped());
+    restorePageSelection();
+    notifyLifecycle(contentScriptStopped());
   });
 
   createEffect(() => {
@@ -467,6 +467,36 @@ function Popup({ element }: IProps) {
     onCleanup(() => observer.disconnect());
   }
 
+  function notifyLifecycle(
+    message:
+      | ReturnType<typeof contentScriptStarted>
+      | ReturnType<typeof contentScriptStopped>
+      | ReturnType<typeof closeTabPreview>
+  ): void {
+    try {
+      void chrome.runtime.sendMessage(message).catch((error) => {
+        log("[Popup lifecycle notification unavailable]", error);
+      });
+    } catch (error) {
+      // A replaced extension's isolated world can outlive its runtime context.
+      log("[Popup lifecycle notification unavailable]", error);
+    }
+  }
+
+  function isPopupReady(): boolean {
+    return element.isConnected && !isDisposed;
+  }
+
+  function restorePageSelection(): void {
+    try {
+      selectionAndFocus.apply();
+    } catch (error) {
+      // The saved frame or selection may have disappeared while the popup was open.
+      selectionAndFocus.resetState();
+      log("[Page selection restoration unavailable]", error);
+    }
+  }
+
   function setStylePropertiesThatDependOnPageZoom() {
     /*
      NOTE:
@@ -677,7 +707,7 @@ function Popup({ element }: IProps) {
 
     // Release page interaction and focus as soon as dismissal starts.
     element.style.pointerEvents = "none";
-    selectionAndFocus.apply();
+    restorePageSelection();
     isMouseOverCard = false;
     clearMouseIdleTimeout();
     cancelRowAnimations();
@@ -843,10 +873,15 @@ function Popup({ element }: IProps) {
   async function onWindowResize() {
     const generation = popupRequestGeneration;
     const isCurrent = () =>
-      !isDisposed && generation === popupRequestGeneration && store.isOpen;
+      isPopupReady() && generation === popupRequestGeneration && store.isOpen;
     if (isCurrent()) {
       tabCloseLayout.reset();
-      await syncStoreWithBackground(isCurrent, rankingOpening?.id);
+      try {
+        await syncStoreWithBackground(isCurrent, rankingOpening?.id);
+      } catch (error) {
+        log("[Popup resize synchronization unavailable]", error);
+        return;
+      }
       if (isCurrent()) {
         setStylePropertiesThatDependOnPageZoom();
         updatePopupPosition();
@@ -870,7 +905,7 @@ function Popup({ element }: IProps) {
     resetManualPreview();
     if (!isDisposed) {
       closeStorePopup();
-      chrome.runtime.sendMessage(closeTabPreview());
+      notifyLifecycle(closeTabPreview());
     }
   }
 
@@ -891,7 +926,7 @@ function Popup({ element }: IProps) {
   }
 
   function requestPopup(increment?: number, gesturePoint?: IPopupPoint) {
-    if (document.hidden) return Promise.resolve();
+    if (!isPopupReady() || document.hidden) return Promise.resolve();
     const isGesture = gesturePoint !== undefined;
     if (isGesture && store.isOpen) return Promise.resolve();
     if (increment !== undefined && store.isOpen && isGestureOpening) {
@@ -913,7 +948,7 @@ function Popup({ element }: IProps) {
     if (previousOpening && increment !== undefined) lockRankingOrder();
     const generation = popupRequestGeneration;
     const isCurrent = () =>
-      !isDisposed &&
+      isPopupReady() &&
       !document.hidden &&
       generation === popupRequestGeneration &&
       rankingOpening === opening;
@@ -1065,14 +1100,16 @@ function Popup({ element }: IProps) {
     window.addEventListener("pagehide", dismissInactivePopup);
 
     const messageListener = handleMessage({
+      [Message.ProbePopup]: async () => isPopupReady(),
       [Message.DEMO_SETTINGS]: () => requestPopup(),
       [Message.CLOSE_POPUP]: closePopup,
       // The lightweight gesture script handles this notification.
       [Message.SetPinchGestureState]: () => {},
       [Message.SELECT_TAB]: ({ increment }) => requestPopup(increment),
       [Message.ShowPopupFromGesture]: async ({ point }) => {
+        if (!isPopupReady()) return false;
         await requestPopup(undefined, point);
-        return store.isOpen;
+        return isPopupReady() && store.isOpen;
       },
     });
     chrome.runtime.onMessage.addListener(messageListener);
@@ -1105,7 +1142,11 @@ function Popup({ element }: IProps) {
       });
       document.removeEventListener("visibilitychange", onVisibilityChange);
       window.removeEventListener("pagehide", dismissInactivePopup);
-      chrome.runtime.onMessage.removeListener(messageListener);
+      try {
+        chrome.runtime.onMessage.removeListener(messageListener);
+      } catch {
+        // Finish local cleanup even after an extension reload invalidates Chrome APIs.
+      }
       disposeFixUnfocusedDocumentInPdfFiles();
     };
   }
@@ -1400,12 +1441,12 @@ class PopupTabSwitcherElement extends HTMLElement {
   /**
    * Removes the SolidJS element from the DOM.
    */
-  private disposeRoot: () => void;
+  private disposeRoot: (() => void) | undefined;
 
   /**
    * Stops listening to the disconnection of the element from the DOM.
    */
-  private disposeDisconnectionListener: () => void;
+  private disposeDisconnectionListener: (() => void) | undefined;
 
   constructor() {
     super();
@@ -1417,14 +1458,24 @@ class PopupTabSwitcherElement extends HTMLElement {
    */
   disconnectedCallback() {
     log("[disconnectedCallback]");
-    this.disposeDisconnectionListener();
-    this.disposeRoot();
+    const disposeDisconnectionListener = this.disposeDisconnectionListener;
+    const disposeRoot = this.disposeRoot;
+    this.disposeDisconnectionListener = undefined;
+    this.disposeRoot = undefined;
+    disposeDisconnectionListener?.();
+    disposeRoot?.();
   }
 
   /**
    * Fires when the custom element is connected to the DOM.
    */
   connectedCallback() {
+    if (this.disposeRoot || !this.isConnected) return;
+    try {
+      if (!chrome.runtime?.id) return;
+    } catch {
+      return;
+    }
     this.disposeDisconnectionListener = this.initDisconnectionListener();
     // We can't render instantly in the constructor because the custom element
     // should not have properties before it is created.
@@ -1440,16 +1491,18 @@ class PopupTabSwitcherElement extends HTMLElement {
    * - another extension. Including the different version of the Popup Tab Switcher extension.
    */
   initDisconnectionListener(): () => void {
-    const observer = new MutationObserver((records) => {
-      log(`[mutation records]`, records);
-      if (!this.parentNode) {
+    const observer = new MutationObserver(() => {
+      if (!this.isConnected) {
         this.disconnectedCallback();
       }
     });
 
-    observer.observe(document.body, {
-      childList: true,
-    });
+    // Watch attachment boundaries, without scanning a page's changing subtree.
+    observer.observe(document, { childList: true });
+    if (document.documentElement) {
+      observer.observe(document.documentElement, { childList: true });
+    }
+    if (document.body) observer.observe(document.body, { childList: true });
 
     return () => {
       observer.disconnect();
@@ -1458,6 +1511,7 @@ class PopupTabSwitcherElement extends HTMLElement {
 }
 
 export function initPopupTabSwitcher(): void {
+  if (!document.body) throw new Error("Popup document body is not ready");
   const id = "popup-tab-switcher";
   const existingEl = document.getElementById(id);
   if (existingEl) {

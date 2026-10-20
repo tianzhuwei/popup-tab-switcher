@@ -26,6 +26,7 @@ export enum Message {
   SELECT_TAB = "SELECT_TAB",
   OpenPopupFromGesture = "OpenPopupFromGesture",
   ShowPopupFromGesture = "ShowPopupFromGesture",
+  ProbePopup = "ProbePopup",
   GetPinchGestureState = "GetPinchGestureState",
   SetPinchGestureState = "SetPinchGestureState",
   SWITCH_TAB = "SWITCH_TAB",
@@ -69,6 +70,10 @@ export function openPopupFromGesture(point: IPopupPoint) {
 
 export function showPopupFromGesture(point: IPopupPoint) {
   return { type: Message.ShowPopupFromGesture, point } as const;
+}
+
+export function probePopup() {
+  return { type: Message.ProbePopup } as const;
 }
 
 export function getPinchGestureState() {
@@ -170,6 +175,7 @@ interface IMessageTypeToObjectMap {
   [Message.SELECT_TAB]: ReturnType<typeof selectTab>;
   [Message.OpenPopupFromGesture]: ReturnType<typeof openPopupFromGesture>;
   [Message.ShowPopupFromGesture]: ReturnType<typeof showPopupFromGesture>;
+  [Message.ProbePopup]: ReturnType<typeof probePopup>;
   [Message.GetPinchGestureState]: ReturnType<typeof getPinchGestureState>;
   [Message.SetPinchGestureState]: ReturnType<typeof setPinchGestureState>;
   [Message.SWITCH_TAB]: ReturnType<typeof switchTab>;
@@ -217,6 +223,7 @@ interface ISetSettingsResult {
 type IMessageResponse<Message extends IMessage> = Message extends
   | ReturnType<typeof openPopupFromGesture>
   | ReturnType<typeof showPopupFromGesture>
+  | ReturnType<typeof probePopup>
   | ReturnType<typeof getPinchGestureState>
   ? boolean
   : Message extends ReturnType<typeof setSettings>
@@ -309,28 +316,98 @@ export function handleMessage(handlers: Partial<IHandlers>) {
     ) {
       log(`[Message received]`, message);
     }
-    // @ts-expect-error
-    // TODO: How to guarantee correspondence of a message and handler types?
-    const response = handler(message, sender);
-    if (response) {
-      Promise.resolve(response).then(sendResponse);
-      return true; // indicates that response will be sent asynchronously
+    const respond = (response: unknown) => {
+      try {
+        sendResponse(response);
+      } catch {
+        // The requesting page may have navigated or closed while awaiting us.
+      }
+    };
+    const respondWithError = (error: unknown) => {
+      log("[Message handler failed]", message.type, error);
+      respond({
+        __popupTabSwitcherError:
+          error instanceof Error ? error.message : String(error),
+      });
+    };
+    try {
+      // @ts-expect-error
+      // TODO: How to guarantee correspondence of a message and handler types?
+      const response = handler(message, sender);
+      if (response !== undefined) {
+        Promise.resolve(response).then(respond, respondWithError);
+        return true; // indicates that response will be sent asynchronously
+      }
+    } catch (error) {
+      respondWithError(error);
     }
   };
 }
 
 /**
- * Sends message and returns a promise that resolves with the response.
- * Note, that simple promise resolution from chrome.runtime.sendMessage is not enough,
- * because it resolves with undefined if there were no synchronous listeners which send a response
- * instantly.
+ * Wait for a response and propagate transport and handler failures. A deadline
+ * is opt-in so user permission dialogs and model requests keep their own limits.
  */
 export function sendMessageAndGetResponse<Message extends IMessage>(
-  message: Message
+  message: Message,
+  timeoutMs?: number
 ): Promise<IMessageResponse<Message>> {
-  return new Promise((resolve) => {
-    chrome.runtime.sendMessage(message, (response) => {
-      resolve(response);
-    });
+  return requestMessage<IMessageResponse<Message>>(
+    (callback) => chrome.runtime.sendMessage(message, callback),
+    timeoutMs
+  );
+}
+
+export function sendTabMessageAndGetResponse<Message extends IMessage>(
+  tabId: number,
+  message: Message,
+  options: chrome.tabs.MessageSendOptions & { documentId?: string } = {},
+  timeoutMs?: number
+): Promise<IMessageResponse<Message>> {
+  return requestMessage<IMessageResponse<Message>>(
+    (callback) => chrome.tabs.sendMessage(tabId, message, options, callback),
+    timeoutMs
+  );
+}
+
+function requestMessage<Response>(
+  send: (callback: (response: unknown) => void) => void,
+  timeoutMs?: number
+): Promise<Response> {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    const finish = () => {
+      if (settled) return false;
+      settled = true;
+      if (timeout !== undefined) clearTimeout(timeout);
+      return true;
+    };
+    if (timeoutMs !== undefined) {
+      timeout = setTimeout(() => {
+        if (finish()) reject(new Error("Extension message timed out."));
+      }, timeoutMs);
+    }
+    try {
+      send((response) => {
+        // Consume lastError even if a response arrives after our deadline.
+        const error = chrome.runtime.lastError;
+        if (!finish()) return;
+        if (error) {
+          reject(new Error(error.message || "Extension message failed."));
+        } else if (
+          typeof response === "object" &&
+          response !== null &&
+          hasOwnProperty(response, "__popupTabSwitcherError") &&
+          typeof response.__popupTabSwitcherError === "string"
+        ) {
+          reject(new Error(response.__popupTabSwitcherError));
+        } else {
+          resolve(response as Response);
+        }
+      });
+    } catch (error) {
+      if (finish()) reject(error);
+    }
   });
 }
