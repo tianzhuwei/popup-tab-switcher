@@ -34,7 +34,6 @@
     "babel-preset-solid": "^1.6.10",
     "copy-webpack-plugin": "^11.0.0",
     "css-loader": "^6.7.1",
-    "deepmerge": "^3.3.0",
     "eslint": "^5.16.0",
     "mocha": "^10.2.0",
     "prettier": "^2.4.1",

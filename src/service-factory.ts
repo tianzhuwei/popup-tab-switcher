@@ -24,11 +24,11 @@ export class ServiceFactory {
 
   private static saving: Promise<void> | undefined
 
-  static async getSettings(reload = false): Promise<ISettingsService> {
+  static async getSettings(): Promise<ISettingsService> {
     if (ServiceFactory.settingsInitialization) {
       return ServiceFactory.settingsInitialization
     }
-    if (!reload && ServiceFactory.settingsCache) {
+    if (ServiceFactory.settingsCache) {
       return ServiceFactory.settingsCache
     }
     ServiceFactory.settingsInitialization = getSettings(chrome.storage.local)
@@ -81,7 +81,7 @@ export class ServiceFactory {
           ServiceFactory.registryCache = registry
           registry.restorePins(recovery.recover(openTabs, pins), true)
           ServiceFactory.saveRegistry()
-          log(`[Registry initialized]`, {registryTitles: registry.titles()})
+          log(`[Registry initialized]`)
           return registry
         })
         .finally(() => {

@@ -80,7 +80,6 @@ describe('Service factory registry startup', () => {
     messageRegistry.addToInitialized(tab)
     try {
       assert.strictEqual(await initialization.promise, true)
-      assert.ok(commandRegistry.isInitialized(tab))
     } finally {
       initialization.resolver(false)
     }

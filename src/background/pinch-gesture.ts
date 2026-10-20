@@ -165,17 +165,16 @@ export function setPinchGesturesEnabled(value: boolean): Promise<void> {
     }
     let targets: chrome.tabs.Tab[] = [];
     if (repairAll || retryTabIds.size) {
-      const tabs = await chrome.tabs.query({ url: PINCH_GESTURE_ORIGINS });
+      const tabs = (
+        await chrome.tabs.query({ url: PINCH_GESTURE_ORIGINS })
+      ).filter(isAllowedTab);
       if (!isCurrent(epoch)) return;
-      const liveIds = new Set(tabs.filter(isAllowedTab).map((tab) => tab.id!));
+      const liveIds = new Set(tabs.map((tab) => tab.id!));
       retryTabIds.forEach((id) => {
         if (!liveIds.has(id)) retryTabIds.delete(id);
       });
       targets = tabs.filter(
-        (tab) =>
-          isAllowedTab(tab) &&
-          !tab.discarded &&
-          (repairAll || retryTabIds.has(tab.id!))
+        (tab) => !tab.discarded && (repairAll || retryTabIds.has(tab.id!))
       );
       // Record pending work first, so worker suspension cannot hide unfinished tabs.
       targets.forEach((tab) => retryTabIds.add(tab.id!));

@@ -6,7 +6,6 @@ interface IPreviewTarget {
   requestId: number;
   token: string;
   tabId: number;
-  title: string;
   url: string;
   dark: boolean;
   enhanced: boolean;
@@ -14,8 +13,7 @@ interface IPreviewTarget {
   animated: boolean;
 }
 
-/** "none" hides the frame, "empty" shows a placeholder, "image" a snapshot. */
-type IPreviewState = "none" | "empty" | "image";
+type IPreviewState = "none" | "image";
 
 const CHANNEL = "popup-tab-switcher-preview";
 const FADE_DURATION = 180;
@@ -24,15 +22,6 @@ style.textContent = styles;
 document.head.appendChild(style);
 
 const stage = document.querySelector<HTMLDivElement>(".preview__stage")!;
-const placeholder = document.querySelector<HTMLDivElement>(
-  ".preview__placeholder"
-)!;
-const placeholderIcon = document.querySelector<HTMLImageElement>(
-  ".preview__placeholderIcon"
-)!;
-const placeholderDomain = document.querySelector<HTMLDivElement>(
-  ".preview__placeholderDomain"
-)!;
 const meta = document.querySelector<HTMLElement>(".preview__meta")!;
 const metaFavicon =
   document.querySelector<HTMLImageElement>(".preview__favicon")!;
@@ -82,7 +71,6 @@ function removeImages(images: HTMLImageElement[], animated: boolean) {
 
 function resetContent() {
   removeImages(getImages(), false);
-  placeholder.hidden = true;
   meta.hidden = true;
 }
 
@@ -125,23 +113,12 @@ function formatCapturedAt(capturedAt: number) {
   return `${Math.floor(hours / 24)}d ago`;
 }
 
-function showEmpty(target: IPreviewTarget) {
-  removeImages(getImages(), target.animated);
-  meta.hidden = true;
-  placeholderIcon.src = getFaviconUrl(target.url);
-  placeholderDomain.textContent = getDomain(target.url) || target.title;
-  placeholder.hidden = false;
-  state = "empty";
-  publishState();
-}
-
 function showImage(
   target: IPreviewTarget,
   nextImage: HTMLImageElement,
   capturedAt: number
 ) {
   const previous = getImages();
-  placeholder.hidden = true;
   metaFavicon.src = getFaviconUrl(target.url);
   metaDomain.textContent = getDomain(target.url);
   metaTime.textContent = formatCapturedAt(capturedAt);
@@ -177,7 +154,6 @@ function isPreviewTarget(data: unknown): data is IPreviewTarget {
     typeof target.tabId === "number" &&
     Number.isSafeInteger(target.tabId) &&
     target.tabId >= 0 &&
-    typeof target.title === "string" &&
     typeof target.url === "string" &&
     typeof target.dark === "boolean" &&
     typeof target.enhanced === "boolean" &&
@@ -221,7 +197,7 @@ async function showPreview(target: IPreviewTarget) {
       typeof preview.dataUrl !== "string" ||
       !/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(preview.dataUrl)
     ) {
-      showEmpty(target);
+      clearPreview();
       return;
     }
 
@@ -235,13 +211,13 @@ async function showPreview(target: IPreviewTarget) {
       return;
     }
     if (nextImage.naturalWidth <= 0 || nextImage.naturalHeight <= 0) {
-      showEmpty(target);
+      clearPreview();
       return;
     }
     showImage(target, nextImage, preview.capturedAt);
   } catch {
     if (revision === requestRevision && !isDisabled) {
-      showEmpty(target);
+      clearPreview();
     }
   } finally {
     if (revision === requestRevision) {
@@ -307,8 +283,7 @@ function onTabUpdated(tabId: number, change: chrome.tabs.TabChangeInfo) {
     (change.status === "loading" || typeof change.url === "string")
   ) {
     // A navigation invalidates the cached document, including same-URL reloads.
-    invalidate();
-    showEmpty(currentTarget);
+    clearPreview();
   }
 }
 
@@ -327,9 +302,6 @@ function dispose() {
   chrome.tabs.onUpdated.removeListener(onTabUpdated);
 }
 
-placeholderIcon.addEventListener("error", () => {
-  placeholderIcon.removeAttribute("src");
-});
 metaFavicon.addEventListener("error", () => {
   metaFavicon.removeAttribute("src");
 });

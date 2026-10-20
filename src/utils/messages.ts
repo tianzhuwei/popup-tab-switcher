@@ -280,14 +280,14 @@ function isTypedObject(object: unknown): object is { type: string } {
 }
 
 function isMessage(message: { type: string }): message is IMessage {
-  return message.type in Message;
+  return hasOwnProperty(Message, message.type);
 }
 
 export function handleMessage(handlers: Partial<IHandlers>) {
   return (
     message: unknown,
     sender: MessageSender,
-    sendResponse: (response?: any) => void
+    sendResponse: (response?: unknown) => void
   ) => {
     if (!isTypedObject(message)) {
       console.error(

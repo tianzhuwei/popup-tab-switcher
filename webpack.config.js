@@ -1,7 +1,6 @@
 const path = require("path");
 const webpack = require("webpack");
 const CopyWebpackPlugin = require("copy-webpack-plugin");
-const deepmerge = require("deepmerge");
 const { exec } = require("child_process");
 
 const buildProdDir = path.join(__dirname, "build-prod");
@@ -116,15 +115,18 @@ module.exports = (env) => {
               icons: { 48: "images/icon48.png" },
               name: `${original.name} - Development`,
             };
-            const updatedManifest = JSON.stringify(
-              deepmerge.all([
-                original,
-                env.development ? developmentProps : {},
-              ]),
+            return JSON.stringify(
+              env.development
+                ? {
+                    ...original,
+                    ...developmentProps,
+                    action: { ...original.action, ...developmentProps.action },
+                    icons: { ...original.icons, ...developmentProps.icons },
+                  }
+                : original,
               null,
               2
             );
-            return updatedManifest;
           },
         },
       },

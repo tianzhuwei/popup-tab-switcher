@@ -348,7 +348,6 @@ async function handleTabActivation(info?: chrome.tabs.TabActiveInfo) {
     log(
       `[handleTabActivation is skipped because previous tab activation is in process]`
     );
-    log(`[current registry]`, registry.titles());
     return;
   }
   const active = await getActiveTab();
@@ -362,7 +361,6 @@ async function handleTabActivation(info?: chrome.tabs.TabActiveInfo) {
     }
   }
   log(`[handleTabActivation end]`, active?.id);
-  log(`[current registry]`, registry.titles());
 }
 
 async function handleTabCreation(tab: ChromeTab) {
@@ -374,7 +372,6 @@ async function handleTabCreation(tab: ChromeTab) {
     registry.pushUnderTop(checkTab(tab));
   }
   log(`[handleTabCreation end]`, tab.id);
-  log(`[current registry]`, registry.titles());
 }
 
 async function handleTabUpdate(
@@ -389,7 +386,6 @@ async function handleTabUpdate(
     popupSnapshots.delete(tabId);
     notifyPreviewPopupHidden(tabId);
   }
-  const revision = popupDocumentRevisions.get(tabId);
   const hasRecoveryMetadata =
     changeInfo.url !== undefined ||
     changeInfo.title !== undefined ||
@@ -403,9 +399,6 @@ async function handleTabUpdate(
   if (hasRecoveryMetadata) {
     registry.update(checkTab(tab));
   }
-  if (isLoading && revision === popupDocumentRevisions.get(tabId)) {
-    registry.removeFromInitialized(tabId);
-  }
   if (changeInfo.status === "complete") {
     log(`[handleTabUpdate tabId]`, tabId, tab.title);
   }
@@ -418,7 +411,6 @@ async function handleTabRemove(tabId: number) {
   ServiceFactory.scheduleRegistryRefresh();
   const registry = await ServiceFactory.getTabRegistry();
   log(`[handleTabRemove start]`, tabId);
-  log(`[current registry]`, registry.titles());
   ServiceFactory.cancelPinRecovery(tabId, true);
   registry.remove(tabId);
   if (suppressAutoSwitchTabIds.has(tabId)) {
@@ -464,7 +456,6 @@ function messageHandlers(): Partial<IHandlers> {
       const snapshot = popupSnapshots.get(tabId);
       if (snapshot?.documentId && snapshot.documentId !== sender.documentId)
         return;
-      const registry = await ServiceFactory.getTabRegistry();
       if (
         (await probePopupHost(tabId)) !== false ||
         revision !== popupDocumentRevisions.get(tabId) ||
@@ -473,7 +464,6 @@ function messageHandlers(): Partial<IHandlers> {
         return;
       notifyPreviewPopupHidden(tabId);
       popupSnapshots.delete(tabId);
-      registry.removeFromInitialized(tabId);
     },
     [Message.SWITCH_TAB]: async ({ selectedTab }) => {
       await activateTab(selectedTab);
@@ -891,7 +881,6 @@ function initializeContentScript(
       return true;
     }
     if (!isCurrent() || existingHost === undefined) return false;
-    registry.removeFromInitialized(tab.id);
     const initialization = registry.tabInitializations.get(tab.id);
     if (initialization) {
       // An injection from the previous document still has its own short deadline.
@@ -910,7 +899,6 @@ function initializeContentScript(
     const ready = await probePopupHost(tab.id, target);
     if (!isCurrent()) return false;
     if (ready === true) registry.addToInitialized(tab);
-    else if (ready === false) registry.removeFromInitialized(tab.id);
     return ready === true;
   })()
     .catch((error) => {
@@ -947,9 +935,6 @@ async function deliverPopupRequest(
     if (!isCurrent() || (await probePopupHost(tab.id, target)) !== false)
       return false;
     if (attempt === 1 || !isCurrent()) return false;
-    const registry = await ServiceFactory.getTabRegistry();
-    if (!isCurrent()) return false;
-    registry.removeFromInitialized(tab.id);
   }
   return false;
 }
@@ -982,11 +967,10 @@ function handleConnection(port: IPort) {
 }
 
 async function closeSwitcherInActiveTab() {
-  const registry = await ServiceFactory.getTabRegistry();
   const currentTab = await getActiveTab();
-  if (currentTab && registry.isInitialized(checkTab(currentTab))) {
+  if (currentTab?.id !== undefined) {
     await sendTabMessageAndGetResponse(
-      checkTab(currentTab).id,
+      currentTab.id,
       closePopup(),
       { frameId: 0 },
       POPUP_MESSAGE_TIMEOUT

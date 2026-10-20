@@ -118,7 +118,7 @@ export function createPopupStore() {
     return true;
   };
 
-  const togglePin = async (tabId: number) => {
+  const togglePin = (tabId: number) => {
     chrome.runtime.sendMessage(togglePinTab(tabId));
     const newPinnedTabIds = new Set(store.pinnedTabIds);
     if (newPinnedTabIds.has(tabId)) {

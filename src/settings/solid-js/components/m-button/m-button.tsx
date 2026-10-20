@@ -20,7 +20,7 @@ export function MButton(props: IProps) {
   return (
     <button
       ref={buttonElement!}
-      class={`mdc-button ${styles.button}`}
+      class={styles.button}
       classList={{
         [styles.buttonRaised]: props.raised,
       }}

@@ -84,7 +84,7 @@ export async function renderSettingsPage(
   if (isShortcutsBannerVisible) {
     chrome.storage.local.set({ shortcutsBannerSeen: true });
   }
-  const settingsStore = await createSettingsStore({
+  const settingsStore = createSettingsStore({
     settingsService,
     initialSettings,
     areShortcutsEnabled,

@@ -1,7 +1,6 @@
 /* eslint-disable no-restricted-globals */
 import {ITab} from './check-tab'
 import {log} from './logger'
-import {getTabsInfo} from './registry-utils'
 
 interface ITabRegistryOptions {
   tabs: ITab[]
@@ -9,10 +8,6 @@ interface ITabRegistryOptions {
   pinnedTabIds: number[]
   onUpdate: (tabs: ITab[]) => void
   onPinnedUpdate: (pinnedTabIds: number[]) => void
-}
-
-interface IInitializedTabs {
-  [key: number]: ITab
 }
 
 interface ITabInitialization {
@@ -30,8 +25,6 @@ export default class TabRegistry {
 
   private pinnedTabIds: Set<number>
 
-  private initializedTabs: IInitializedTabs
-
   private onUpdate: (tabs: ITab[]) => void
 
   private onPinnedUpdate: (pinnedTabIds: number[]) => void
@@ -43,7 +36,6 @@ export default class TabRegistry {
     onUpdate = () => {},
     onPinnedUpdate = () => {},
   }: Partial<ITabRegistryOptions> = {}) {
-    this.initializedTabs = {}
     this.tabInitializations = new Map()
     this.tabs = tabs
     this.numberOfTabsToShow = numberOfTabsToShow
@@ -90,7 +82,6 @@ export default class TabRegistry {
 
   replaceTab(removedId: number, tab: ITab) {
     this.tabs = this.tabs.map((current) => current.id === removedId ? tab : current)
-    this.removeFromInitialized(removedId)
     if (this.pinnedTabIds.has(removedId)) {
       this.pinnedTabIds = new Set(
         this.getPinnedTabIds().map((id) => id === removedId ? tab.id : id)
@@ -101,20 +92,11 @@ export default class TabRegistry {
   }
 
   addToInitialized(tab: ITab) {
-    this.initializedTabs[tab.id] = tab
     const initialization = this.tabInitializations.get(tab.id)
     if (initialization) {
       log('[tab initialized]', tab)
       initialization.resolver(true)
     }
-  }
-
-  removeFromInitialized(tabId: number) {
-    delete this.initializedTabs[tabId]
-  }
-
-  isInitialized(tab: ITab) {
-    return this.initializedTabs[tab.id]
   }
 
   push(current: ITab) {
@@ -125,7 +107,6 @@ export default class TabRegistry {
 
   remove(tabId: number) {
     this.tabs = this.removeTab(tabId)
-    this.removeFromInitialized(tabId)
     if (this.pinnedTabIds.has(tabId)) {
       this.pinnedTabIds.delete(tabId)
       this.onPinnedUpdate(this.getPinnedTabIds())
@@ -218,10 +199,6 @@ export default class TabRegistry {
     const [tab] = this.tabs.splice(index, 1)
     this.tabs.push(tab)
     this.onUpdate(this.tabs)
-  }
-
-  titles() {
-    return getTabsInfo(this.tabs)
   }
 
   startInitialization(tab: ITab): ITabInitialization {

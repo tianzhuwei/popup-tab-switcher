@@ -121,7 +121,7 @@ function Popup({ element }: IProps) {
   let isGroupingBusy = false;
   let hasDeferredBlur = false;
   let focusLossTimeout: number | undefined;
-  let prevTabRects: Map<number, DOMRect> | null = null;
+  let prevTabPositions: Map<number, number> | null = null;
   let mousePosition: { x: number; y: number } | undefined;
   let popupAnchor: { x: number; y: number } | undefined;
   let cardPosition: { left: number; top: number } | undefined;
@@ -142,14 +142,14 @@ function Popup({ element }: IProps) {
       return;
     }
     const tabElements = element.shadowRoot?.querySelectorAll(".tab");
-    const nextMap = new Map<number, DOMRect>();
+    const nextMap = new Map<number, number>();
     tabElements?.forEach((el) => {
       const id = Number((el as HTMLElement).dataset.tabId);
       if (Number.isFinite(id)) {
-        nextMap.set(id, el.getBoundingClientRect());
+        nextMap.set(id, el.getBoundingClientRect().top);
       }
     });
-    prevTabRects = nextMap;
+    prevTabPositions = nextMap;
   }
 
   onMount(() => {
@@ -181,43 +181,11 @@ function Popup({ element }: IProps) {
 
   createEffect(() => {
     store.tabs;
-    if (!prevTabRects) {
+    if (!prevTabPositions) {
       return;
     }
-    const cardElement = element.shadowRoot?.querySelector(".card");
-    if (!cardElement || !isMotionEnabled()) {
-      prevTabRects = null;
-      return;
-    }
-    const tabs = Array.from(cardElement.querySelectorAll<HTMLElement>(".tab"));
-    tabs.forEach((tabEl) => {
-      const idAttr = tabEl.dataset.tabId;
-      if (!idAttr) {
-        return;
-      }
-      const tabId = Number(idAttr);
-      const prevRect = prevTabRects?.get(tabId);
-      if (!prevRect) {
-        return;
-      }
-      const newRect = tabEl.getBoundingClientRect();
-      const deltaY = prevRect.top - newRect.top;
-      if (deltaY === 0) {
-        return;
-      }
-      tabEl.getAnimations().forEach((animation) => animation.cancel());
-      tabEl.animate(
-        [
-          { transform: `translateY(${deltaY}px)` },
-          { transform: "translateY(0)" },
-        ],
-        {
-          duration: 180,
-          easing: "ease-out",
-        }
-      );
-    });
-    prevTabRects = null;
+    if (isMotionEnabled()) animateTabDisplacements(prevTabPositions);
+    prevTabPositions = null;
   });
 
   createEffect(on(() => store.isOpen, updateOverlayVisibility));
@@ -769,6 +737,41 @@ function Popup({ element }: IProps) {
     rankingAnimations.clear();
   }
 
+  function animateTabDisplacements(
+    positions: Map<number, number>,
+    isRanking = false
+  ) {
+    element.shadowRoot
+      ?.querySelectorAll<HTMLElement>(".card .tab")
+      .forEach((tab) => {
+        const previous = positions.get(Number(tab.dataset.tabId));
+        const deltaY =
+          previous !== undefined
+            ? previous -
+              (isRanking ? tab.offsetTop : tab.getBoundingClientRect().top)
+            : isRanking
+            ? tab.offsetHeight / 2
+            : 0;
+        if (isRanking ? Math.abs(deltaY) < 0.5 : deltaY === 0) return;
+        if (!isRanking)
+          tab.getAnimations().forEach((animation) => animation.cancel());
+        const animation = tab.animate(
+          [
+            { transform: `translateY(${deltaY}px)` },
+            { transform: "translateY(0)" },
+          ],
+          {
+            duration: isRanking ? 160 : 180,
+            easing: isRanking ? "cubic-bezier(0.2, 0.75, 0.25, 1)" : "ease-out",
+          }
+        );
+        if (isRanking) {
+          rankingAnimations.add(animation);
+          animation.onfinish = () => rankingAnimations.delete(animation);
+        }
+      });
+  }
+
   function cancelRankingOpeningFrame() {
     if (rankingOpeningFrame !== undefined) {
       cancelAnimationFrame(rankingOpeningFrame);
@@ -786,7 +789,7 @@ function Popup({ element }: IProps) {
   }
 
   function lockRankingOrder() {
-    if (!rankingOpening) return;
+    if (!rankingOpening || rankingOpening.locked) return;
     rankingOpening.locked = true;
     rankingOpening.ignoreLayoutScroll = false;
     cancelRankingMotion();
@@ -836,25 +839,7 @@ function Popup({ element }: IProps) {
             isReducedMotion()
           )
             return;
-          element.shadowRoot
-            ?.querySelectorAll<HTMLElement>(".tab")
-            .forEach((tab) => {
-              const previous = previousPositions.get(Number(tab.dataset.tabId));
-              const deltaY =
-                previous !== undefined
-                  ? previous - tab.offsetTop
-                  : tab.offsetHeight / 2;
-              if (Math.abs(deltaY) < 0.5) return;
-              const animation = tab.animate(
-                [
-                  { transform: `translateY(${deltaY}px)` },
-                  { transform: "translateY(0)" },
-                ],
-                { duration: 160, easing: "cubic-bezier(0.2, 0.75, 0.25, 1)" }
-              );
-              rankingAnimations.add(animation);
-              animation.onfinish = () => rankingAnimations.delete(animation);
-            });
+          animateTabDisplacements(previousPositions, true);
         });
       })
       .catch((error) => log("[Late smart ranking unavailable]", error));
@@ -1244,7 +1229,6 @@ function Popup({ element }: IProps) {
   }
 
   function onKeyDown(event: KeyboardEvent) {
-    log(`[onKeyDown event]`, event);
     if (isDisposed) {
       return;
     }
@@ -1309,7 +1293,6 @@ function Popup({ element }: IProps) {
   }
 
   function onKeyUp(event: KeyboardEvent): void {
-    log(`[onKeyUp event]`, event);
     if (
       !store.isOpen ||
       isGestureOpening ||

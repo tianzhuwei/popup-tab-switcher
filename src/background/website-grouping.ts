@@ -43,7 +43,7 @@ export async function getWebsiteGroupingState(
   if (!journal) return { canUndo: false };
   const tabs = await getWindowTabs(windowId);
   const pins = await getCustomPins();
-  const groups = await getUndoableGroups(journal, tabs, pins);
+  const groups = await getUndoableGroups(journal, tabs, pins, 1);
   return {
     canUndo:
       groups.length > 0 ||
@@ -243,15 +243,18 @@ function canRestoreOrder(
 async function getUndoableGroups(
   journal: IUndoJournal,
   tabs: chrome.tabs.Tab[],
-  pins: Set<number>
+  pins: Set<number>,
+  limit = Infinity
 ): Promise<ICreatedGroup[]> {
   const groups: ICreatedGroup[] = [];
   for (const group of journal.groups) {
     if (
       (await isUndoableGroup(group, tabs, pins)) &&
       hasUnchangedPlacement(group, journal, tabs)
-    )
+    ) {
       groups.push(group);
+      if (groups.length >= limit) break;
+    }
   }
   return groups;
 }

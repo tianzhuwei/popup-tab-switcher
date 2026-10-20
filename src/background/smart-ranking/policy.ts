@@ -128,47 +128,51 @@ export function createRankingPlan(
           now
         )
       : 0;
-  const candidates = input.recentTabs
-    .map((tab, index) => {
-      const page = getPublicTabMetadata(tab);
-      const history = page && usage.get(page.domain);
-      const features = relations?.getFeatures(current.id, tab.id, now);
-      return {
-        tab,
-        page,
-        score:
-          1 / (index + 1) +
-          Math.log1p(getVisits(history)) * 0.1 +
-          Math.log1p(getTransitions(history)) * 0.2 +
-          Math.log1p(features?.tabVisits || 0) * 0.1 +
-          Math.log1p(features?.transitionsFromCurrentTab || 0) * 0.3 +
-          (features?.openerDistance ? 0.3 / features.openerDistance : 0),
-      };
-    })
-    .filter(({ tab, page }) => page && tab.id !== current.id)
-    .sort((left, right) => right.score - left.score)
-    .slice(0, MAX_CANDIDATES)
-    .map(({ tab }) => tab);
-  if (!candidates.length) return;
-  const criteria: Record<string, string> = {};
-  const candidateState = candidates.map((tab) => {
-    const page = getPublicTabMetadata(tab)!;
-    const history = usage.get(page.domain);
-    const id = `tab_${tab.id}`;
-    criteria[id] = `${page.title} (${page.domain})`;
+  const tabContexts = input.recentTabs.map((tab, recentRank) => {
+    const page = getPublicTabMetadata(tab);
+    const history = page && usage.get(page.domain);
+    const features = relations?.getFeatures(current.id, tab.id, now);
     return {
-      id,
-      ...page,
-      recentRank: input.recentTabs.findIndex((item) => item.id === tab.id),
-      minutesSinceDomainVisit: history
-        ? Math.round(Math.max(0, now - history.lastVisit) / 60_000)
-        : null,
-      domainVisits: Math.round(getVisits(history) * 10) / 10,
-      transitionsFromCurrentDomain:
-        Math.round(getTransitions(history) * 10) / 10,
-      ...relations?.getFeatures(current.id, tab.id, now),
+      tab,
+      page,
+      history,
+      features,
+      recentRank,
+      score:
+        1 / (recentRank + 1) +
+        Math.log1p(getVisits(history)) * 0.1 +
+        Math.log1p(getTransitions(history)) * 0.2 +
+        Math.log1p(features?.tabVisits || 0) * 0.1 +
+        Math.log1p(features?.transitionsFromCurrentTab || 0) * 0.3 +
+        (features?.openerDistance ? 0.3 / features.openerDistance : 0),
     };
   });
+  const candidateContexts = tabContexts
+    .filter(({ tab, page }) => page && tab.id !== current.id)
+    .sort((left, right) => right.score - left.score)
+    .slice(0, MAX_CANDIDATES);
+  const candidates = candidateContexts.map(({ tab }) => tab);
+  if (!candidates.length) return;
+  const criteria: Record<string, string> = {};
+  const candidateState = candidateContexts.map(
+    ({ tab, page: metadata, history, features, recentRank }) => {
+      const page = metadata!;
+      const id = `tab_${tab.id}`;
+      criteria[id] = `${page.title} (${page.domain})`;
+      return {
+        id,
+        ...page,
+        recentRank,
+        minutesSinceDomainVisit: history
+          ? Math.round(Math.max(0, now - history.lastVisit) / 60_000)
+          : null,
+        domainVisits: Math.round(getVisits(history) * 10) / 10,
+        transitionsFromCurrentDomain:
+          Math.round(getTransitions(history) * 10) / 10,
+        ...features,
+      };
+    }
+  );
   const time = new Date(now);
   return {
     key: `${input.scope}:${current.id}`,
@@ -178,7 +182,7 @@ export function createRankingPlan(
       current.id,
       currentPage.domain,
       input.pinnedTabIds,
-      candidates.map((tab) => [tab.id, getPublicTabMetadata(tab)!.domain]),
+      candidateContexts.map(({ tab, page }) => [tab.id, page!.domain]),
       input.recentTabs.map((tab) => tab.id),
       relations?.revision ?? 0,
     ]),
@@ -187,8 +191,8 @@ export function createRankingPlan(
     state: {
       current: currentPage,
       localTime: { hour: time.getHours(), weekday: time.getDay() },
-      recentVisits: input.recentTabs
-        .map(getPublicTabMetadata)
+      recentVisits: tabContexts
+        .map(({ page }) => page)
         .filter(Boolean)
         .slice(0, 6),
       candidates: candidateState,

@@ -238,18 +238,16 @@ function initializePinchGesture(): void {
     if (event.cancelable) event.preventDefault();
     event.stopImmediatePropagation();
     if (result !== "open") return;
-    try {
-      void sendMessageAndGetResponse(
-        openPopupFromGesture({ x: event.clientX, y: event.clientY }),
-        10000
-      ).catch(disposeIfInvalidated);
-    } catch (error) {
-      disposeIfInvalidated(error);
-    }
+    void sendMessageAndGetResponse(
+      openPopupFromGesture({ x: event.clientX, y: event.clientY }),
+      10000
+    ).catch((error) => {
+      if (isInvalidated(error)) dispose();
+    });
   }
 
   function isZoomTarget(target: EventTarget): boolean {
-    return target instanceof Element && target.closest(ZOOM_TARGETS) !== null;
+    return target instanceof Element && target.matches(ZOOM_TARGETS);
   }
 
   function isPopupOpen(): boolean {
@@ -257,10 +255,6 @@ function initializePinchGesture(): void {
       .getElementById("popup-tab-switcher")
       ?.shadowRoot?.querySelector<HTMLElement>(".overlay");
     return overlay?.style.pointerEvents === "auto";
-  }
-
-  function disposeIfInvalidated(error: unknown): void {
-    if (isInvalidated(error)) dispose();
   }
 
   function isInvalidated(error: unknown): boolean {

@@ -11,7 +11,7 @@ interface IProps {
   sessionRevision: number;
 }
 
-type IPreviewState = "none" | "empty" | "image";
+type IPreviewState = "none" | "image";
 
 interface ISize {
   width: number;
@@ -65,7 +65,6 @@ export function TabPreview(props: IProps) {
         props.isEnhanced,
         props.isAnimated,
         props.zoomFactor,
-        props.tab?.title,
       ],
       publishTarget,
       { defer: true }
@@ -166,7 +165,7 @@ export function TabPreview(props: IProps) {
       event.data.type === "preview-state" &&
       event.data.requestId === requestId &&
       event.data.tabId === props.tab?.id &&
-      ["none", "empty", "image"].includes(event.data.state)
+      ["none", "image"].includes(event.data.state)
     ) {
       previewState = event.data.state;
       const ratio = event.data.aspectRatio;
@@ -199,7 +198,6 @@ export function TabPreview(props: IProps) {
       requestId: ++requestId,
       token,
       tabId: tab.id,
-      title: tab.title || "",
       url: tab.url || tab.pendingUrl || "",
       dark: props.isDark,
       enhanced: props.isEnhanced,

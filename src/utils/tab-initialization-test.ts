@@ -157,7 +157,6 @@ describe('Tab initialization', () => {
     const first = registry.startInitialization(tab)
     registry.addToInitialized(tab)
     assert.strictEqual(await first.promise, true)
-    registry.removeFromInitialized(tab.id)
 
     const retry = registry.startInitialization(tab)
     first.resolver(false)
