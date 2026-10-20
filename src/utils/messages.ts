@@ -26,6 +26,8 @@ export enum Message {
   SELECT_TAB = "SELECT_TAB",
   OpenPopupFromGesture = "OpenPopupFromGesture",
   ShowPopupFromGesture = "ShowPopupFromGesture",
+  GetPinchGestureState = "GetPinchGestureState",
+  SetPinchGestureState = "SetPinchGestureState",
   SWITCH_TAB = "SWITCH_TAB",
   TogglePinTab = "TogglePinTab",
   CloseTab = "CloseTab",
@@ -67,6 +69,14 @@ export function openPopupFromGesture(point: IPopupPoint) {
 
 export function showPopupFromGesture(point: IPopupPoint) {
   return { type: Message.ShowPopupFromGesture, point } as const;
+}
+
+export function getPinchGestureState() {
+  return { type: Message.GetPinchGestureState } as const;
+}
+
+export function setPinchGestureState(enabled: boolean) {
+  return { type: Message.SetPinchGestureState, enabled } as const;
 }
 
 export function closePopup() {
@@ -160,6 +170,8 @@ interface IMessageTypeToObjectMap {
   [Message.SELECT_TAB]: ReturnType<typeof selectTab>;
   [Message.OpenPopupFromGesture]: ReturnType<typeof openPopupFromGesture>;
   [Message.ShowPopupFromGesture]: ReturnType<typeof showPopupFromGesture>;
+  [Message.GetPinchGestureState]: ReturnType<typeof getPinchGestureState>;
+  [Message.SetPinchGestureState]: ReturnType<typeof setPinchGestureState>;
   [Message.SWITCH_TAB]: ReturnType<typeof switchTab>;
   [Message.TogglePinTab]: ReturnType<typeof togglePinTab>;
   [Message.CloseTab]: ReturnType<typeof closeTab>;
@@ -198,10 +210,17 @@ export interface IPopupRankingUpdate {
   tabPreviewIds: number[];
 }
 
+interface ISetSettingsResult {
+  error?: string;
+}
+
 type IMessageResponse<Message extends IMessage> = Message extends
   | ReturnType<typeof openPopupFromGesture>
   | ReturnType<typeof showPopupFromGesture>
+  | ReturnType<typeof getPinchGestureState>
   ? boolean
+  : Message extends ReturnType<typeof setSettings>
+  ? ISetSettingsResult
   : Message extends ReturnType<typeof getModel>
   ? IGetModelResponse
   : Message extends ReturnType<typeof getSmartRankingUpdate>

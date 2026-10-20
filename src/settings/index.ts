@@ -14,7 +14,8 @@ document.addEventListener('DOMContentLoaded', () => {
   refreshPreview()
   const settingsService: IStoreSettingsService = {
     async update(settings): Promise<void> {
-      await sendMessageAndGetResponse(setSettings(settings))
+      const result = await sendMessageAndGetResponse(setSettings(settings))
+      if (result?.error) throw new Error(result.error)
     },
     async reset() {
       await sendMessageAndGetResponse(setSettings())

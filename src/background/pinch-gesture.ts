@@ -1,5 +1,6 @@
 import { ServiceFactory } from "../service-factory";
 import { log } from "../utils/logger";
+import { setPinchGestureState } from "../utils/messages";
 import { PINCH_GESTURE_ORIGINS } from "../utils/pinch-gesture";
 
 const SCRIPT_ID = "popup-tab-switcher-pinch";
@@ -54,6 +55,7 @@ export function initPinchGestures(): void {
 
 export function setPinchGesturesEnabled(value: boolean): Promise<void> {
   if (latestRequest?.value === value) return latestRequest.promise;
+  const wasEnabled = requestedEnabled;
   requestedEnabled = value;
   const currentRevision = ++revision;
   const pending = queue.then(async () => {
@@ -65,10 +67,28 @@ export function setPinchGesturesEnabled(value: boolean): Promise<void> {
     });
     if (currentRevision !== revision) return;
     if (!enabled) {
+      // A superseding enable must reinject any listeners disabled below.
+      await chrome.storage.session.remove(SESSION_KEY);
+      if (currentRevision !== revision) return;
+      // Storage changes are not exposed to content scripts. Notify existing
+      // listeners even when website access has just been revoked.
+      if (scripts.length || wasEnabled) {
+        const tabs = await chrome.tabs.query({ url: PINCH_GESTURE_ORIGINS });
+        if (currentRevision !== revision) return;
+        await Promise.all(
+          tabs.filter(isAllowedTab).map((tab) =>
+            chrome.tabs
+              .sendMessage(tab.id!, setPinchGestureState(false), {
+                frameId: 0,
+              })
+              .catch(() => undefined)
+          )
+        );
+        if (currentRevision !== revision) return;
+      }
       if (scripts.length) {
         await chrome.scripting.unregisterContentScripts({ ids: [SCRIPT_ID] });
       }
-      await chrome.storage.session.remove(SESSION_KEY);
       if (requestedEnabled && currentRevision === revision) {
         throw new Error("Webpage access is required for the pinch gesture.");
       }

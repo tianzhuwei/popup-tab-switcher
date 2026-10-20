@@ -1029,6 +1029,8 @@ function Popup({ element }: IProps) {
     const messageListener = handleMessage({
       [Message.DEMO_SETTINGS]: () => requestPopup(),
       [Message.CLOSE_POPUP]: closePopup,
+      // The lightweight gesture script handles this notification.
+      [Message.SetPinchGestureState]: () => {},
       [Message.SELECT_TAB]: ({ increment }) => requestPopup(increment),
       [Message.ShowPopupFromGesture]: async ({ point }) => {
         await requestPopup(undefined, point);

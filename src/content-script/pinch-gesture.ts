@@ -1,4 +1,9 @@
-import { openPopupFromGesture } from "../utils/messages";
+import {
+  getPinchGestureState,
+  Message,
+  openPopupFromGesture,
+  setPinchGestureState,
+} from "../utils/messages";
 import { createPinchGesture } from "../utils/pinch-gesture";
 
 interface IPinchWindow extends Window {
@@ -39,17 +44,24 @@ function initializePinchGesture(): void {
   pinchWindow.__popupTabSwitcherPinchReady = ready;
 
   try {
-    chrome.storage.onChanged.addListener(onStorageChanged);
+    chrome.runtime.onMessage.addListener(onMessage);
     const revision = settingsRevision;
-    void chrome.storage.local
-      .get("settings")
-      .then(({ settings }) => {
+    // Local storage is restricted to trusted extension contexts.
+    void chrome.runtime
+      .sendMessage(getPinchGestureState())
+      .then((value: unknown) => {
         if (!disposed && revision === settingsRevision) {
-          setEnabled(settings?.isPinchGestureEnabled === true);
+          if (typeof value !== "boolean") {
+            dispose();
+            return;
+          }
+          setEnabled(value);
           publishReady();
         }
       })
-      .catch(dispose);
+      .catch(() => {
+        if (revision === settingsRevision) dispose();
+      });
   } catch {
     dispose();
   }
@@ -72,14 +84,28 @@ function initializePinchGesture(): void {
     }
   }
 
-  function onStorageChanged(
-    changes: { [key: string]: chrome.storage.StorageChange },
-    area: string
+  function onMessage(
+    message: unknown,
+    sender: chrome.runtime.MessageSender,
+    sendResponse: () => void
   ): void {
-    if (disposed || area !== "local" || !changes.settings) return;
+    if (
+      disposed ||
+      sender.id !== chrome.runtime.id ||
+      !message ||
+      typeof message !== "object"
+    )
+      return;
+    const update = message as Partial<ReturnType<typeof setPinchGestureState>>;
+    if (
+      update.type !== Message.SetPinchGestureState ||
+      typeof update.enabled !== "boolean"
+    )
+      return;
     settingsRevision += 1;
-    setEnabled(changes.settings.newValue?.isPinchGestureEnabled === true);
+    setEnabled(update.enabled);
     publishReady();
+    sendResponse();
   }
 
   function publishReady(): void {
@@ -202,7 +228,7 @@ function initializePinchGesture(): void {
     removeListeners();
     gesture.reset();
     try {
-      chrome.storage.onChanged.removeListener(onStorageChanged);
+      chrome.runtime.onMessage.removeListener(onMessage);
     } catch {
       // The old isolated world can survive an extension reload.
     }

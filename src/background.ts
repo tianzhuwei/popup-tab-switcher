@@ -579,6 +579,7 @@ function messageHandlers(): Partial<IHandlers> {
     [Message.SetSettings]: async ({ settings }) => {
       log(`[Settings received]`, settings);
       const currentSettings = await ServiceFactory.getSettings();
+      let pinchError: string | undefined;
       const changesPinchGesture =
         !settings ||
         Object.prototype.hasOwnProperty.call(settings, "isPinchGestureEnabled");
@@ -589,8 +590,10 @@ function messageHandlers(): Partial<IHandlers> {
           !(await chrome.permissions.contains({
             origins: PINCH_GESTURE_ORIGINS,
           }))
-        )
+        ) {
           next.isPinchGestureEnabled = false;
+          pinchError = "Website access is required for pinch to open.";
+        }
         await currentSettings.update(next);
       } else {
         await currentSettings.reset();
@@ -609,9 +612,19 @@ function messageHandlers(): Partial<IHandlers> {
         } catch (error) {
           await currentSettings.update({ isPinchGestureEnabled: false });
           log("[Pinch gesture registration failed]", error);
+          pinchError = error instanceof Error ? error.message : String(error);
         }
       }
       scheduleSmartRanking();
+      return { error: pinchError };
+    },
+    [Message.GetPinchGestureState]: async () => {
+      // Do not await gesture initialization here: it is waiting for this reply.
+      const { settings } = await chrome.storage.local.get("settings");
+      return (
+        settings?.isPinchGestureEnabled === true &&
+        (await chrome.permissions.contains({ origins: PINCH_GESTURE_ORIGINS }))
+      );
     },
     [Message.GetSettings]: async () => {
       log(`[Settings requested]`);

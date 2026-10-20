@@ -70,13 +70,14 @@ export function createSettingsStore({
   function enqueueSettingsChange(change: () => Promise<void>): Promise<void> {
     const revision = ++settingsRevision
     const next = settingsQueue.then(async () => {
-      await change()
-      if (revision !== settingsRevision) return
-      const settings = await settingsService.getSettingsObject()
-      if (revision === settingsRevision) {
-        setStore('settings', settings)
-        settingsService.preview?.()
+      try {
+        await change()
+      } catch (error) {
+        // The background may have saved a rollback before returning an error.
+        await readSettings().catch(() => {})
+        throw error
       }
+      await readSettings()
     })
     settingsQueue = next.catch(() => {})
     const settled = next.then(async () => {
@@ -89,5 +90,14 @@ export function createSettingsStore({
     })
     void settled.catch(() => {})
     return settled
+
+    async function readSettings(): Promise<void> {
+      if (revision !== settingsRevision) return
+      const settings = await settingsService.getSettingsObject()
+      if (revision === settingsRevision) {
+        setStore('settings', settings)
+        settingsService.preview?.()
+      }
+    }
   }
 }
