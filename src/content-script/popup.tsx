@@ -119,6 +119,8 @@ function Popup({ element }: IProps) {
   const MOUSE_IDLE_DURATION = 3000;
   let suppressAutoCloseUntil = 0;
   let isGroupingBusy = false;
+  let hasDeferredBlur = false;
+  let focusLossTimeout: number | undefined;
   let prevTabRects: Map<number, DOMRect> | null = null;
   let mousePosition: { x: number; y: number } | undefined;
   let popupAnchor: { x: number; y: number } | undefined;
@@ -172,6 +174,7 @@ function Popup({ element }: IProps) {
     reducedMotion.removeEventListener("change", onMotionPreferenceChange);
     cleanUpListeners();
     clearMouseIdleTimeout();
+    clearFocusLossTimeout();
     selectionAndFocus.apply();
     chrome.runtime.sendMessage(contentScriptStopped());
   });
@@ -862,11 +865,24 @@ function Popup({ element }: IProps) {
     isRankingHoverSuppressed = false;
     isSettingsDemo = false;
     isGestureOpening = false;
+    hasDeferredBlur = false;
+    clearFocusLossTimeout();
     resetManualPreview();
     if (!isDisposed) {
       closeStorePopup();
       chrome.runtime.sendMessage(closeTabPreview());
     }
+  }
+
+  function dismissInactivePopup() {
+    clearMousePosition();
+    if (isDisposed || (!store.isOpen && !rankingOpening && !isVisible()))
+      return;
+    // Do not restore page focus or wait for an animation in a hidden document.
+    selectionAndFocus.resetState();
+    closeWithoutAnimation = true;
+    closePopup();
+    hideOverlay();
   }
 
   function resetManualPreview() {
@@ -875,6 +891,7 @@ function Popup({ element }: IProps) {
   }
 
   function requestPopup(increment?: number, gesturePoint?: IPopupPoint) {
+    if (document.hidden) return Promise.resolve();
     const isGesture = gesturePoint !== undefined;
     if (isGesture && store.isOpen) return Promise.resolve();
     if (increment !== undefined && store.isOpen && isGestureOpening) {
@@ -897,6 +914,7 @@ function Popup({ element }: IProps) {
     const generation = popupRequestGeneration;
     const isCurrent = () =>
       !isDisposed &&
+      !document.hidden &&
       generation === popupRequestGeneration &&
       rankingOpening === opening;
     // Preserve every repeat in arrival order, rather than replacing earlier requests.
@@ -973,9 +991,28 @@ function Popup({ element }: IProps) {
   function setGroupingBusy(busy: boolean) {
     isGroupingBusy = busy;
     clearMouseIdleTimeout();
-    if (!busy && !isDisposed) {
+    clearFocusLossTimeout();
+    if (busy) hasDeferredBlur = false;
+    if (!busy && !isDisposed && store.isOpen) {
       suppressAutoClose();
       resetMouseIdleTimeout();
+      if (hasDeferredBlur) {
+        hasDeferredBlur = false;
+        const generation = popupRequestGeneration;
+        // Give the permission dialog one chance to return focus to the page.
+        focusLossTimeout = window.setTimeout(() => {
+          focusLossTimeout = undefined;
+          if (
+            !isDisposed &&
+            generation === popupRequestGeneration &&
+            store.isOpen &&
+            !isGroupingBusy &&
+            !isSettingsDemo &&
+            !document.hasFocus()
+          )
+            dismissInactivePopup();
+        }, 100);
+      }
     }
   }
 
@@ -1024,7 +1061,8 @@ function Popup({ element }: IProps) {
       capture: true,
       passive: true,
     });
-    document.addEventListener("visibilitychange", clearMousePosition);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener("pagehide", dismissInactivePopup);
 
     const messageListener = handleMessage({
       [Message.DEMO_SETTINGS]: () => requestPopup(),
@@ -1065,7 +1103,8 @@ function Popup({ element }: IProps) {
       element.shadowRoot?.removeEventListener("scroll", onRankingScroll, {
         capture: true,
       });
-      document.removeEventListener("visibilitychange", clearMousePosition);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("pagehide", dismissInactivePopup);
       chrome.runtime.onMessage.removeListener(messageListener);
       disposeFixUnfocusedDocumentInPdfFiles();
     };
@@ -1141,6 +1180,11 @@ function Popup({ element }: IProps) {
 
   function clearMousePosition() {
     mousePosition = undefined;
+  }
+
+  function onVisibilityChange() {
+    clearMousePosition();
+    if (document.hidden) dismissInactivePopup();
   }
 
   function onOverlayClick(event: MouseEvent) {
@@ -1251,14 +1295,28 @@ function Popup({ element }: IProps) {
       return;
     }
     clearMousePosition();
-    if (isSettingsDemo) {
-      return;
-    }
-    if (isGroupingBusy || Date.now() < suppressAutoCloseUntil) {
-      return;
-    }
-    if (isGestureOpening || !isMouseOverCard || !store.settings.isStayingOpen) {
-      closePopup();
+    const generation = popupRequestGeneration;
+    // Let focus settle before distinguishing page loss from an iframe transfer.
+    queueMicrotask(() => {
+      if (
+        isDisposed ||
+        generation !== popupRequestGeneration ||
+        isSettingsDemo ||
+        document.hasFocus()
+      )
+        return;
+      if (isGroupingBusy) {
+        hasDeferredBlur = true;
+        return;
+      }
+      if (focusLossTimeout === undefined) dismissInactivePopup();
+    });
+  }
+
+  function clearFocusLossTimeout() {
+    if (focusLossTimeout !== undefined) {
+      window.clearTimeout(focusLossTimeout);
+      focusLossTimeout = undefined;
     }
   }
 
