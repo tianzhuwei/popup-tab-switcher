@@ -7,7 +7,6 @@ import {
   IPopupPoint,
   IPopupRankingUpdate,
   Message,
-  probePopup,
   selectTab,
   sendTabMessageAndGetResponse,
   showPopupFromGesture,
@@ -18,6 +17,7 @@ import { checkTab, ITab } from "./utils/check-tab";
 import { log } from "./utils/logger";
 import { ServiceFactory } from "./service-factory";
 import { getActiveTab } from "./background/get-active-tab";
+import { IPopupMessageTarget, probePopupHost } from "./background/popup-host";
 import { websiteGroupingHandlers } from "./background/website-grouping-handlers";
 import {
   initPinchGestures,
@@ -65,13 +65,10 @@ const popupInitializations = new Map<
   number,
   { revision: number; promise: Promise<boolean> }
 >();
-const POPUP_PROBE_TIMEOUT = 1000;
 const POPUP_MESSAGE_TIMEOUT = 8000;
-interface IPopupMessageTarget extends chrome.tabs.MessageSendOptions {
-  documentId?: string;
-}
 interface IPopupSnapshot {
   popupId?: string;
+  // Legacy fallback only; History API changes do not replace a document.
   ownerUrl?: string;
   documentId?: string;
   tabIds?: number[];
@@ -569,7 +566,7 @@ function messageHandlers(): Partial<IHandlers> {
         !snapshot ||
         snapshot.popupId !== popupId ||
         !snapshot.rankingInput ||
-        snapshot.ownerUrl !== sender.url ||
+        (!snapshot.documentId && snapshot.ownerUrl !== sender.url) ||
         snapshot.documentId !== sender.documentId
       )
         return;
@@ -617,7 +614,8 @@ function messageHandlers(): Partial<IHandlers> {
                 tab.windowId === owner.windowId
             )
             .map((tab) => tab.id)
-        ).filter((id) => scopedTabs.some((tab) => tab.id === id))
+        ).filter((id) => scopedTabs.some((tab) => tab.id === id)),
+        sender.documentId
       );
     },
     [Message.GetTabPreview]: async ({ token, tabId }, sender) => {
@@ -766,7 +764,13 @@ async function preparePopupRankingUpdate(
   if (
     popupSnapshots.get(ownerId) !== snapshot ||
     !owner.active ||
-    owner.url !== snapshot.ownerUrl ||
+    (snapshot.documentId
+      ? (await probePopupHost(ownerId, {
+          frameId: 0,
+          documentId: snapshot.documentId,
+        })) !== true
+      : owner.url !== snapshot.ownerUrl) ||
+    popupSnapshots.get(ownerId) !== snapshot ||
     getRankingFingerprint(
       getPopupRankingInput(registry, settings, owner.windowId)
     ) !== snapshot.rankingFingerprint
@@ -835,32 +839,6 @@ function getPopupDocumentRevision(tabId: number): number {
   const nextRevision = ++popupDocumentEpoch;
   popupDocumentRevisions.set(tabId, nextRevision);
   return nextRevision;
-}
-
-async function probePopupHost(
-  tabId: number,
-  target: IPopupMessageTarget = { frameId: 0 }
-): Promise<boolean | undefined> {
-  try {
-    return (
-      (await sendTabMessageAndGetResponse(
-        tabId,
-        probePopup(),
-        target,
-        POPUP_PROBE_TIMEOUT
-      )) === true
-    );
-  } catch (error) {
-    // A busy renderer is not evidence that its host needs replacement.
-    if (
-      error instanceof Error &&
-      /Receiving end does not exist|message port closed before a response|message channel closed before a response/i.test(
-        error.message
-      )
-    )
-      return false;
-    return undefined;
-  }
 }
 
 function initializeContentScript(

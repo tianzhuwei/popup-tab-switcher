@@ -1,4 +1,5 @@
 import { log } from "../utils/logger";
+import { probePopupHost } from "./popup-host";
 
 const CACHE_KEY = "tabPreviewCache";
 const SESSIONS_KEY = "tabPreviewSessions";
@@ -29,6 +30,7 @@ interface IPreviewSession {
   token: string;
   ownerTabId: number;
   ownerUrl: string;
+  ownerDocumentId?: string;
   tabIds: number[];
   expiresAt: number;
 }
@@ -77,7 +79,7 @@ export function initTabPreviews(): void {
   chrome.tabs.onUpdated.addListener((tabId, change, tab) => {
     // Memory Saver discards the document, not the open tab or its last snapshot.
     if (change.url || change.status === "loading") {
-      invalidateTab(tabId);
+      invalidateTab(tabId, false, change.status === "loading");
     }
     if (tab.active && (change.url || change.status === "complete")) {
       scheduleCapture(tab.windowId);
@@ -176,7 +178,8 @@ export function notifyPreviewPopupHidden(ownerTabId: number): void {
 /** Only the trusted extension preview frame receives this secret via messaging. */
 export function openTabPreviewSession(
   ownerTabId: number,
-  allowedTabIds: number[]
+  allowedTabIds: number[],
+  ownerDocumentId?: string
 ): Promise<string | undefined> {
   return serialize(async () => {
     if (
@@ -188,11 +191,23 @@ export function openTabPreviewSession(
       return;
     const currentEpoch = epoch;
     const revision = captureRevision;
+    // Document-bound sessions follow their popup lifetime, not screenshot freshness.
+    const ownerRevision = visibilityRevisions.get(ownerTabId);
     const owner = await getTab(ownerTabId);
+    const ownerIsCurrent = ownerDocumentId
+      ? await probePopupHost(ownerTabId, {
+          frameId: 0,
+          documentId: ownerDocumentId,
+        })
+      : true;
     if (
       !isLivePreviewable(owner) ||
+      ownerIsCurrent !== true ||
       !shownOwners.has(ownerTabId) ||
-      !isCurrentCapture(revision, currentEpoch)
+      !enabled ||
+      currentEpoch !== epoch ||
+      ownerRevision !== visibilityRevisions.get(ownerTabId) ||
+      (!ownerDocumentId && revision !== captureRevision)
     )
       return;
     removeExpiredSessions();
@@ -202,6 +217,7 @@ export function openTabPreviewSession(
       token,
       ownerTabId,
       ownerUrl: owner.url!,
+      ownerDocumentId,
       tabIds: [
         ...new Set(
           allowedTabIds.filter((id) => Number.isInteger(id) && id >= 0)
@@ -238,10 +254,15 @@ export function readTabPreview(
       chrome.storage.local.get("settings"),
     ]);
     const preview = previews.get(tabId);
+    const ownerIsCurrent = await getOwnerDocumentState(session, owner);
+    if (ownerIsCurrent === false) {
+      if (removeOwnerSessions(ownerTabId)) await saveSessions();
+      return;
+    }
     if (
       !isCurrentCapture(revision, currentEpoch) ||
       !isLivePreviewable(owner) ||
-      owner.url !== session.ownerUrl ||
+      ownerIsCurrent !== true ||
       !isPreviewable(tab) ||
       !preview ||
       preview.url !== tab.url ||
@@ -355,15 +376,34 @@ async function loadState(): Promise<void> {
         previews.set(entry.tabId, entry);
       }
     }
-    for (const session of (storedSession[SESSIONS_KEY] ||
-      []) as IPreviewSession[]) {
-      if (
-        typeof session.token === "string" &&
-        Array.isArray(session.tabIds) &&
-        session.expiresAt > Date.now() &&
-        isLivePreviewable(openTabs.get(session.ownerTabId)) &&
-        openTabs.get(session.ownerTabId)?.url === session.ownerUrl
-      ) {
+    const savedSessions: IPreviewSession[] = Array.isArray(
+      storedSession[SESSIONS_KEY]
+    )
+      ? storedSession[SESSIONS_KEY]
+      : [];
+    // Probe owners together so a busy renderer cannot delay every other session.
+    const restoredSessions = await Promise.all(
+      savedSessions.map(async (session) => {
+        if (
+          !session ||
+          typeof session.token !== "string" ||
+          !Array.isArray(session.tabIds) ||
+          !(session.expiresAt > Date.now()) ||
+          (session.ownerDocumentId !== undefined &&
+            (typeof session.ownerDocumentId !== "string" ||
+              !session.ownerDocumentId))
+        )
+          return;
+        const ownerIsCurrent = await getOwnerDocumentState(
+          session,
+          openTabs.get(session.ownerTabId)
+        );
+        // An unknown result retains the token for retry, but never authorizes a read.
+        if (ownerIsCurrent !== false) return session;
+      })
+    );
+    for (const session of restoredSessions) {
+      if (session) {
         sessions.set(session.token, session);
         if (!visibilityRevisions.has(session.ownerTabId)) {
           shownOwners.add(session.ownerTabId);
@@ -398,7 +438,11 @@ async function clearStoredPreviews(): Promise<void> {
   ]);
 }
 
-function invalidateTab(tabId: number, closing = false): void {
+function invalidateTab(
+  tabId: number,
+  closing = false,
+  invalidateOwner = true
+): void {
   // Invalidate captures before the asynchronous cache deletion is processed.
   captureRevision += 1;
   // An in-document navigation can leave the popup mounted until its close event.
@@ -411,7 +455,8 @@ function invalidateTab(tabId: number, closing = false): void {
     return;
   void serialize(async () => {
     const removed = previews.delete(tabId);
-    let changed = removeOwnerSessions(tabId);
+    // URL-only changes invalidate image content, but can preserve document-bound owners.
+    let changed = removeOwnerSessions(tabId, !invalidateOwner);
     if (closing) {
       for (const session of sessions.values()) {
         if (session.tabIds.includes(tabId)) changed = true;
@@ -423,15 +468,24 @@ function invalidateTab(tabId: number, closing = false): void {
   });
 }
 
-function removeOwnerSessions(ownerTabId: number): boolean {
+function removeOwnerSessions(
+  ownerTabId: number,
+  keepDocumentSessions = false
+): boolean {
   let changed = false;
+  let retained = false;
   for (const [token, session] of sessions) {
     if (session.ownerTabId === ownerTabId) {
+      if (keepDocumentSessions && session.ownerDocumentId) {
+        retained = true;
+        continue;
+      }
       sessions.delete(token);
       changed = true;
     }
   }
-  if (restoredOwners.delete(ownerTabId)) shownOwners.delete(ownerTabId);
+  if (!retained && restoredOwners.delete(ownerTabId))
+    shownOwners.delete(ownerTabId);
   return changed;
 }
 
@@ -601,6 +655,19 @@ function isPreviewable(tab?: chrome.tabs.Tab): tab is chrome.tabs.Tab {
 
 function isLivePreviewable(tab?: chrome.tabs.Tab): tab is chrome.tabs.Tab {
   return isPreviewable(tab) && !tab.discarded;
+}
+
+function getOwnerDocumentState(
+  session: IPreviewSession,
+  owner?: chrome.tabs.Tab
+): Promise<boolean | undefined> {
+  if (!isLivePreviewable(owner)) return Promise.resolve(false);
+  if (!session.ownerDocumentId)
+    return Promise.resolve(owner.url === session.ownerUrl);
+  return probePopupHost(session.ownerTabId, {
+    frameId: 0,
+    documentId: session.ownerDocumentId,
+  });
 }
 
 async function getTab(tabId: number): Promise<chrome.tabs.Tab | undefined> {

@@ -59,11 +59,8 @@ export function initPinchGestures(): void {
   });
   chrome.tabs.onActivated.addListener(({ tabId }) => requestTabCheck(tabId));
   chrome.tabs.onUpdated.addListener((tabId, change, tab) => {
-    if (
-      change.url ||
-      change.status === "loading" ||
-      change.discarded === true
-    ) {
+    // History API updates keep the listener's document and pending check alive.
+    if (change.status === "loading" || change.discarded === true) {
       invalidateTab(tabId);
     }
     if (
