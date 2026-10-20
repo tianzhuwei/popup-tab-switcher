@@ -6,6 +6,16 @@ const SCRIPT_ID = "popup-tab-switcher-pinch";
 const SCRIPT_FILE = "pinch-gesture.js";
 const SESSION_KEY = "pinchGestureInitialized";
 const INJECTION_BATCH_SIZE = 4;
+
+interface IPinchSession {
+  version: string;
+  retryTabIds: number[];
+}
+
+interface IInjectedDocument extends chrome.scripting.InjectionResult<unknown> {
+  documentId?: string;
+}
+
 let initialized = false;
 let requestedEnabled = false;
 let revision = 0;
@@ -79,14 +89,33 @@ export function setPinchGesturesEnabled(value: boolean): Promise<void> {
     if (currentRevision !== revision) return;
     const session = await chrome.storage.session.get(SESSION_KEY);
     if (currentRevision !== revision) return;
-    // Registered scripts already cover navigation. Do not reinject every time
-    // the service worker wakes; extension reloads clear this session marker.
-    if (scripts.length && session[SESSION_KEY] === true) return;
-    const tabs = await chrome.tabs.query({ url: PINCH_GESTURE_ORIGINS });
+    const saved = session[SESSION_KEY] as Partial<IPinchSession> | undefined;
+    const version = chrome.runtime.getManifest().version;
+    const repairAll = !scripts.length || saved?.version !== version;
+    const savedRetries = saved?.retryTabIds;
+    const retryTabIds = new Set<number>(
+      !repairAll && Array.isArray(savedRetries)
+        ? savedRetries.filter(Number.isInteger)
+        : []
+    );
+    if (!repairAll && retryTabIds.size === 0) return;
+    const [tabs, [activeTab]] = await Promise.all([
+      chrome.tabs.query({ url: PINCH_GESTURE_ORIGINS }),
+      chrome.tabs.query({ active: true, lastFocusedWindow: true }),
+    ]);
+    const existingIds = new Set(
+      tabs.filter(isAllowedTab).map((tab) => tab.id!)
+    );
+    retryTabIds.forEach((id) => {
+      if (!existingIds.has(id)) retryTabIds.delete(id);
+    });
     const eligible = tabs.filter(
       (tab) =>
-        tab.id !== undefined && !tab.discarded && /^https?:/.test(tab.url || "")
+        isAllowedTab(tab) &&
+        !tab.discarded &&
+        (repairAll || retryTabIds.has(tab.id!))
     );
+    let activeError: unknown;
     for (
       let index = 0;
       index < eligible.length;
@@ -96,18 +125,69 @@ export function setPinchGesturesEnabled(value: boolean): Promise<void> {
       await Promise.all(
         eligible.slice(index, index + INJECTION_BATCH_SIZE).map(async (tab) => {
           try {
-            await chrome.scripting.executeScript({
+            const [injection] = await chrome.scripting.executeScript({
               target: { tabId: tab.id!, frameIds: [0] },
               files: [SCRIPT_FILE],
             });
-          } catch {
-            // Closed tabs and browser-protected HTTP pages cannot be injected.
+            if (currentRevision !== revision) return;
+            if (tab.id === activeTab?.id) {
+              const [result] = await chrome.scripting.executeScript({
+                target: { tabId: tab.id!, frameIds: [0] },
+                func: async () => {
+                  const ready = (
+                    window as Window & {
+                      __popupTabSwitcherPinchReady?: Promise<boolean>;
+                    }
+                  ).__popupTabSwitcherPinchReady;
+                  return ready ? await ready : false;
+                },
+              });
+              const originalId = (injection as IInjectedDocument | undefined)
+                ?.documentId;
+              const currentId = (result as IInjectedDocument | undefined)
+                ?.documentId;
+              if (originalId && currentId && originalId !== currentId) return;
+              if (result?.result !== true) {
+                throw new Error(
+                  "The webpage gesture listener did not become ready."
+                );
+              }
+            }
+            retryTabIds.delete(tab.id!);
+          } catch (error) {
+            if (currentRevision !== revision) return;
+            const current = await chrome.tabs
+              .get(tab.id!)
+              .catch(() => undefined);
+            if (
+              !current ||
+              current.url !== tab.url ||
+              current.discarded ||
+              !isAllowedTab(current) ||
+              isRestrictedError(error)
+            )
+              return;
+            retryTabIds.add(tab.id!);
+            log("[Pinch gesture injection failed]", { tabId: tab.id, error });
+            if (tab.id === activeTab?.id) {
+              const [focused] = await chrome.tabs.query({
+                active: true,
+                lastFocusedWindow: true,
+              });
+              if (focused?.id === tab.id) activeError = error;
+            }
           }
         })
       );
     }
     if (currentRevision === revision) {
-      await chrome.storage.session.set({ [SESSION_KEY]: true });
+      const state: IPinchSession = { version, retryTabIds: [...retryTabIds] };
+      await chrome.storage.session.set({ [SESSION_KEY]: state });
+      if (activeError !== undefined) {
+        throw new Error(
+          `Pinch to open is not ready on this page: ${String(activeError)}`
+        );
+      }
     }
   });
   queue = pending.catch(() => undefined);
@@ -121,6 +201,24 @@ export function setPinchGesturesEnabled(value: boolean): Promise<void> {
 
 async function hasPermission(): Promise<boolean> {
   return chrome.permissions.contains({ origins: PINCH_GESTURE_ORIGINS });
+}
+
+function isAllowedTab(tab: chrome.tabs.Tab): boolean {
+  if (tab.id === undefined || !/^https?:/.test(tab.url || "")) return false;
+  const url = new URL(tab.url!);
+  return (
+    url.hostname !== "chromewebstore.google.com" &&
+    !(
+      url.hostname === "chrome.google.com" &&
+      /^\/webstore(?:\/|$)/.test(url.pathname)
+    )
+  );
+}
+
+function isRestrictedError(error: unknown): boolean {
+  return /extensions gallery cannot be scripted|cannot access a chrome(?:-extension)?:\/\/|frame with id \d+ was removed|no frame with id|the tab was closed/i.test(
+    String(error)
+  );
 }
 
 async function reconcilePermissions(): Promise<void> {

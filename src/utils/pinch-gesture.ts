@@ -3,7 +3,6 @@ export const PINCH_GESTURE_ORIGINS = ["http://*/*", "https://*/*"];
 const GESTURE_GAP = 240;
 const OPEN_COOLDOWN = 750;
 const MINIMUM_DELTA = 18;
-const MINIMUM_DURATION = 30;
 
 interface IPinchSample {
   time: number;
@@ -12,50 +11,50 @@ interface IPinchSample {
   cancelable: boolean;
 }
 
-/** A gesture's first sample decides whether native page zoom is preserved. */
+/** Decide native zoom eligibility before the first directional pinch update. */
 export function createPinchGesture() {
   let previousTime = -Infinity;
-  let startedAt = 0;
+  let previousCancelable: boolean | undefined;
   let lastOpenedAt = -Infinity;
+  let allowed = false;
+  let direction = 0;
   let consuming = false;
   let opened = false;
   let distance = 0;
-  let samples = 0;
 
   return {
-    isStarting(time: number) {
-      return time - previousTime > GESTURE_GAP;
+    needsEligibility(time: number, cancelable: boolean) {
+      return isStarting(time, cancelable) || direction === 0;
     },
     reset() {
-      const wasConsuming = consuming;
       previousTime = -Infinity;
+      previousCancelable = undefined;
+      allowed = false;
+      direction = 0;
       consuming = false;
-      return wasConsuming;
     },
     sample({ time, delta, eligible, cancelable }: IPinchSample) {
-      if (time - previousTime > GESTURE_GAP) {
-        if (delta === 0) return "ignore" as const;
-        startedAt = time;
+      if (isStarting(time, cancelable)) {
         distance = 0;
-        samples = 0;
         opened = false;
-        consuming =
-          eligible &&
-          cancelable &&
-          delta > 0 &&
-          time - lastOpenedAt >= OPEN_COOLDOWN;
+        direction = 0;
+        consuming = false;
+        allowed = eligible && time - lastOpenedAt >= OPEN_COOLDOWN;
+      } else if (direction === 0) {
+        // A directionless begin may precede native smart zoom. Recheck its scale.
+        allowed = allowed && eligible;
       }
       previousTime = time;
+      previousCancelable = cancelable;
+      if (direction === 0 && delta !== 0) {
+        direction = Math.sign(delta);
+        consuming = allowed && direction > 0;
+      }
       if (!consuming) return "ignore" as const;
 
       distance = Math.max(0, distance + delta);
-      samples += 1;
-      if (
-        !opened &&
-        samples >= 2 &&
-        distance >= MINIMUM_DELTA &&
-        time - startedAt >= MINIMUM_DURATION
-      ) {
+      // Coalesced updates can already contain an intentional, full pinch.
+      if (!opened && distance >= MINIMUM_DELTA) {
         opened = true;
         lastOpenedAt = time;
         return "open" as const;
@@ -63,4 +62,12 @@ export function createPinchGesture() {
       return "consume" as const;
     },
   };
+
+  function isStarting(time: number, cancelable: boolean) {
+    // Chromium offers a new cancellation decision at each gesture's first update.
+    return (
+      time - previousTime > GESTURE_GAP ||
+      (cancelable && previousCancelable === false)
+    );
+  }
 }

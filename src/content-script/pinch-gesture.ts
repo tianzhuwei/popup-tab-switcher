@@ -3,6 +3,7 @@ import { createPinchGesture } from "../utils/pinch-gesture";
 
 interface IPinchWindow extends Window {
   __popupTabSwitcherPinchCleanup?: () => void;
+  __popupTabSwitcherPinchReady?: Promise<boolean>;
 }
 
 const ZOOM_TARGETS = [
@@ -30,15 +31,28 @@ function initializePinchGesture(): void {
   let disposed = false;
   let physicalControl = false;
   let settingsRevision = 0;
+  let resolveReady: (ready: boolean) => void = () => {};
+  const ready = new Promise<boolean>((resolve) => {
+    resolveReady = resolve;
+  });
   pinchWindow.__popupTabSwitcherPinchCleanup = dispose;
+  pinchWindow.__popupTabSwitcherPinchReady = ready;
 
-  chrome.storage.onChanged.addListener(onStorageChanged);
-  const revision = settingsRevision;
-  void chrome.storage.local.get("settings").then(({ settings }) => {
-    if (!disposed && revision === settingsRevision) {
-      setEnabled(settings?.isPinchGestureEnabled === true);
-    }
-  }, dispose);
+  try {
+    chrome.storage.onChanged.addListener(onStorageChanged);
+    const revision = settingsRevision;
+    void chrome.storage.local
+      .get("settings")
+      .then(({ settings }) => {
+        if (!disposed && revision === settingsRevision) {
+          setEnabled(settings?.isPinchGestureEnabled === true);
+          publishReady();
+        }
+      })
+      .catch(dispose);
+  } catch {
+    dispose();
+  }
 
   function setEnabled(value: boolean): void {
     if (disposed || value === enabled) return;
@@ -62,9 +76,15 @@ function initializePinchGesture(): void {
     changes: { [key: string]: chrome.storage.StorageChange },
     area: string
   ): void {
-    if (area !== "local" || !changes.settings) return;
+    if (disposed || area !== "local" || !changes.settings) return;
     settingsRevision += 1;
     setEnabled(changes.settings.newValue?.isPinchGestureEnabled === true);
+    publishReady();
+  }
+
+  function publishReady(): void {
+    resolveReady(enabled);
+    pinchWindow.__popupTabSwitcherPinchReady = Promise.resolve(enabled);
   }
 
   function reset(): void {
@@ -105,21 +125,17 @@ function initializePinchGesture(): void {
       gesture.reset();
       return;
     }
-    // Chrome can expose pinch-end as a non-cancelable, zero-delta wheel.
-    // When present, it separates consecutive gestures without waiting for a gap.
-    if (event.deltaY === 0 && !event.cancelable) {
-      if (gesture.reset()) event.stopImmediatePropagation();
-      return;
-    }
-    const starting = gesture.isStarting(event.timeStamp);
-    if (starting && event.deltaY === 0) return;
-    const scale = starting ? window.visualViewport?.scale : undefined;
+    const needsEligibility = gesture.needsEligibility(
+      event.timeStamp,
+      event.cancelable
+    );
+    const scale = needsEligibility ? window.visualViewport?.scale : undefined;
     const result = gesture.sample({
       time: event.timeStamp,
       delta: event.deltaY,
       cancelable: event.cancelable,
       eligible:
-        starting &&
+        needsEligibility &&
         scale !== undefined &&
         Math.abs(scale - 1) <= 0.001 &&
         !isPopupOpen() &&
@@ -127,7 +143,8 @@ function initializePinchGesture(): void {
     });
     if (result === "ignore") return;
 
-    // Cancel the very first eligible sample, before Chrome commits to native zoom.
+    // Later updates may be non-cancelable after a directionless begin. They
+    // still identify an inward pinch at minimum scale, where native zoom stops.
     if (event.cancelable) event.preventDefault();
     event.stopImmediatePropagation();
     if (result !== "open") return;
@@ -181,6 +198,7 @@ function initializePinchGesture(): void {
   function dispose(): void {
     if (disposed) return;
     disposed = true;
+    resolveReady(false);
     removeListeners();
     gesture.reset();
     try {
@@ -190,6 +208,7 @@ function initializePinchGesture(): void {
     }
     if (pinchWindow.__popupTabSwitcherPinchCleanup === dispose) {
       delete pinchWindow.__popupTabSwitcherPinchCleanup;
+      delete pinchWindow.__popupTabSwitcherPinchReady;
     }
   }
 }
