@@ -5,12 +5,8 @@ import {
   sendMessageAndGetResponse,
   setPinchGestureState,
 } from "../utils/messages";
-import { createPinchGesture } from "../utils/pinch-gesture";
-
-interface IPinchWindow extends Window {
-  __popupTabSwitcherPinchCleanup?: () => void;
-  __popupTabSwitcherPinchReady?: Promise<boolean>;
-}
+import { createPinchGesture, IPinchWindow } from "../utils/pinch-gesture";
+import uuid from "../utils/uuid";
 
 const ZOOM_TARGETS = [
   "canvas",
@@ -46,6 +42,8 @@ function initializePinchGesture(): void {
   });
   pinchWindow.__popupTabSwitcherPinchCleanup = dispose;
   pinchWindow.__popupTabSwitcherPinchReady = ready;
+  pinchWindow.__popupTabSwitcherPinchClosing = (time) =>
+    enabled && !disposed && gesture.isClosing(time);
 
   try {
     chrome.runtime.onMessage.addListener(onMessage);
@@ -112,6 +110,7 @@ function initializePinchGesture(): void {
 
   function onResume(): void {
     reset();
+    delete pinchWindow.__popupTabSwitcherPinchRequest;
     if (document.hidden || disposed) return;
     // A response queued before BFCache/focus restoration may describe old settings.
     settingsRevision += 1;
@@ -124,7 +123,7 @@ function initializePinchGesture(): void {
   }
 
   function onVisibilityChange(): void {
-    if (document.hidden) reset();
+    if (document.hidden) onBlur();
     else onResume();
   }
 
@@ -139,8 +138,9 @@ function initializePinchGesture(): void {
       });
       window.addEventListener("keydown", onKey, true);
       window.addEventListener("keyup", onKey, true);
-      window.addEventListener("blur", reset);
+      window.addEventListener("blur", onBlur);
     } else {
+      delete pinchWindow.__popupTabSwitcherPinchRequest;
       removeListeners();
     }
   }
@@ -182,10 +182,19 @@ function initializePinchGesture(): void {
     physicalControl = false;
   }
 
+  function onBlur(): void {
+    reset();
+    delete pinchWindow.__popupTabSwitcherPinchRequest;
+  }
+
   function onKey(event: KeyboardEvent): void {
     if (!event.isTrusted) return;
     physicalControl = event.ctrlKey;
-    if (physicalControl || event.altKey || event.metaKey || event.shiftKey) {
+    if (
+      physicalControl ||
+      ((event.altKey || event.metaKey || event.shiftKey) &&
+        !gesture.isConsumingPopupGesture())
+    ) {
       gesture.reset();
     }
   }
@@ -203,9 +212,6 @@ function initializePinchGesture(): void {
     }
     if (
       physicalControl ||
-      event.altKey ||
-      event.metaKey ||
-      event.shiftKey ||
       event.buttons !== 0 ||
       event.deltaMode !== WheelEvent.DOM_DELTA_PIXEL ||
       !Number.isFinite(event.deltaY) ||
@@ -215,46 +221,60 @@ function initializePinchGesture(): void {
       gesture.reset();
       return;
     }
+    const popup = pinchWindow.__popupTabSwitcherPinchPopup;
+    const popupOpen = popup?.isOpen() === true;
+    const hasModifiers = event.altKey || event.metaKey || event.shiftKey;
+    if (hasModifiers && !popupOpen && !gesture.isConsumingPopupGesture()) {
+      gesture.reset();
+      return;
+    }
     const needsEligibility = gesture.needsEligibility(
       event.timeStamp,
       event.cancelable
     );
-    const scale = needsEligibility ? window.visualViewport?.scale : undefined;
+    const scale =
+      needsEligibility && !popupOpen ? window.visualViewport?.scale : undefined;
     const result = gesture.sample({
       time: event.timeStamp,
       delta: event.deltaY,
       cancelable: event.cancelable,
+      popupOpen,
       eligible:
         needsEligibility &&
+        !hasModifiers &&
         scale !== undefined &&
         Math.abs(scale - 1) <= 0.001 &&
-        !isPopupOpen() &&
+        !popupOpen &&
         !event.composedPath().some(isZoomTarget),
     });
     if (result === "ignore") return;
 
-    // Later updates may be non-cancelable after a directionless begin. They
-    // still identify an inward pinch at minimum scale, where native zoom stops.
+    // A popup gesture keeps consuming after cancellation so its tail cannot zoom.
     if (event.cancelable) event.preventDefault();
     event.stopImmediatePropagation();
+    if (result === "close") {
+      delete pinchWindow.__popupTabSwitcherPinchRequest;
+      popup?.cancel();
+      return;
+    }
     if (result !== "open") return;
+    const requestId = uuid();
+    pinchWindow.__popupTabSwitcherPinchRequest = requestId;
     void sendMessageAndGetResponse(
-      openPopupFromGesture({ x: event.clientX, y: event.clientY }),
+      openPopupFromGesture({ x: event.clientX, y: event.clientY }, requestId),
       10000
-    ).catch((error) => {
-      if (isInvalidated(error)) dispose();
-    });
+    )
+      .catch((error) => {
+        if (isInvalidated(error)) dispose();
+      })
+      .finally(() => {
+        if (pinchWindow.__popupTabSwitcherPinchRequest === requestId)
+          delete pinchWindow.__popupTabSwitcherPinchRequest;
+      });
   }
 
   function isZoomTarget(target: EventTarget): boolean {
     return target instanceof Element && target.matches(ZOOM_TARGETS);
-  }
-
-  function isPopupOpen(): boolean {
-    const overlay = document
-      .getElementById("popup-tab-switcher")
-      ?.shadowRoot?.querySelector<HTMLElement>(".overlay");
-    return overlay?.style.pointerEvents === "auto";
   }
 
   function isInvalidated(error: unknown): boolean {
@@ -276,7 +296,7 @@ function initializePinchGesture(): void {
     window.removeEventListener("wheel", onWheel, true);
     window.removeEventListener("keydown", onKey, true);
     window.removeEventListener("keyup", onKey, true);
-    window.removeEventListener("blur", reset);
+    window.removeEventListener("blur", onBlur);
   }
 
   function dispose(): void {
@@ -298,6 +318,8 @@ function initializePinchGesture(): void {
     if (pinchWindow.__popupTabSwitcherPinchCleanup === dispose) {
       delete pinchWindow.__popupTabSwitcherPinchCleanup;
       delete pinchWindow.__popupTabSwitcherPinchReady;
+      delete pinchWindow.__popupTabSwitcherPinchRequest;
+      delete pinchWindow.__popupTabSwitcherPinchClosing;
     }
   }
 }

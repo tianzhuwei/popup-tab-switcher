@@ -1,5 +1,16 @@
 export const PINCH_GESTURE_ORIGINS = ["http://*/*", "https://*/*"];
 
+export interface IPinchWindow extends Window {
+  __popupTabSwitcherPinchCleanup?: () => void;
+  __popupTabSwitcherPinchReady?: Promise<boolean>;
+  __popupTabSwitcherPinchRequest?: string;
+  __popupTabSwitcherPinchClosing?: (time: number) => boolean;
+  __popupTabSwitcherPinchPopup?: {
+    isOpen: () => boolean;
+    cancel: () => void;
+  };
+}
+
 const GESTURE_GAP = 240;
 const OPEN_COOLDOWN = 750;
 const MINIMUM_DELTA = 18;
@@ -8,6 +19,7 @@ interface IPinchSample {
   time: number;
   delta: number;
   eligible: boolean;
+  popupOpen: boolean;
   cancelable: boolean;
 }
 
@@ -19,12 +31,25 @@ export function createPinchGesture() {
   let allowed = false;
   let direction = 0;
   let consuming = false;
-  let opened = false;
+  let popupGesture = false;
+  let triggered = false;
   let distance = 0;
 
   return {
     needsEligibility(time: number, cancelable: boolean) {
       return isStarting(time, cancelable) || direction === 0;
+    },
+    isConsumingPopupGesture() {
+      return popupGesture && consuming;
+    },
+    isClosing(time: number) {
+      return (
+        popupGesture &&
+        consuming &&
+        !triggered &&
+        direction <= 0 &&
+        time - previousTime <= GESTURE_GAP
+      );
     },
     reset() {
       previousTime = -Infinity;
@@ -32,30 +57,43 @@ export function createPinchGesture() {
       allowed = false;
       direction = 0;
       consuming = false;
+      popupGesture = false;
     },
-    sample({ time, delta, eligible, cancelable }: IPinchSample) {
+    sample({ time, delta, eligible, popupOpen, cancelable }: IPinchSample) {
       if (isStarting(time, cancelable)) {
         distance = 0;
-        opened = false;
+        triggered = false;
         direction = 0;
-        consuming = false;
-        allowed = eligible && time - lastOpenedAt >= OPEN_COOLDOWN;
+        // Keep this mode for the whole gesture, including events after dismissal.
+        popupGesture = popupOpen;
+        allowed = popupGesture
+          ? cancelable
+          : eligible && time - lastOpenedAt >= OPEN_COOLDOWN;
+        // Reserve even a directionless begin before native zoom can take over.
+        consuming = popupGesture && allowed;
       } else if (direction === 0) {
         // A directionless begin may precede native smart zoom. Recheck its scale.
-        allowed = allowed && eligible;
+        allowed = allowed && (popupGesture ? popupOpen : eligible);
       }
       previousTime = time;
       previousCancelable = cancelable;
       if (direction === 0 && delta !== 0) {
         direction = Math.sign(delta);
-        consuming = allowed && direction > 0;
+        if (!popupGesture) consuming = allowed && direction > 0;
       }
       if (!consuming) return "ignore" as const;
 
-      distance = Math.max(0, distance + delta);
+      if (popupGesture && !popupOpen) allowed = false;
+      distance = Math.max(0, distance + (popupGesture ? -delta : delta));
       // Coalesced updates can already contain an intentional, full pinch.
-      if (!opened && distance >= MINIMUM_DELTA) {
-        opened = true;
+      if (
+        !triggered &&
+        allowed &&
+        (!popupGesture || direction < 0) &&
+        distance >= MINIMUM_DELTA
+      ) {
+        triggered = true;
+        if (popupGesture) return "close" as const;
         lastOpenedAt = time;
         return "open" as const;
       }

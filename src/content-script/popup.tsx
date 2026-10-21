@@ -32,6 +32,7 @@ import uuid from "../utils/uuid";
 import { SelectionAndFocus } from "./selection-and-focus";
 import { createThemeMode } from "../utils/use-theme-mode";
 import { getMinimumTabHeight } from "../utils/settings";
+import { IPinchWindow } from "../utils/pinch-gesture";
 
 type ITab = chrome.tabs.Tab;
 
@@ -69,6 +70,13 @@ function Popup({ element }: IProps) {
   // Settings previews stay open when focus moves back to the settings panel.
   let isSettingsDemo = false;
   let isGestureOpening = false;
+  const pinchWindow = window as IPinchWindow;
+  const pinchPopup = {
+    isOpen: (): boolean => isPopupReady() && store.isOpen && !isSettingsDemo,
+    cancel: (): void => {
+      if (pinchPopup.isOpen()) closePopup();
+    },
+  };
   // Resolves the effective theme (auto follows the OS, or a manual choice).
   const isDark = createThemeMode(() => store.settings.themeMode);
   const [isVisible, setIsVisible] = createSignal(false);
@@ -155,6 +163,7 @@ function Popup({ element }: IProps) {
   onMount(() => {
     log(`[start switcher]`);
     cleanUpListeners = setUpListeners();
+    pinchWindow.__popupTabSwitcherPinchPopup = pinchPopup;
     reducedMotion.addEventListener("change", onMotionPreferenceChange);
     notifyLifecycle(contentScriptStarted());
   });
@@ -162,6 +171,8 @@ function Popup({ element }: IProps) {
   onCleanup(() => {
     log(`[stop switcher]`);
     isDisposed = true;
+    if (pinchWindow.__popupTabSwitcherPinchPopup === pinchPopup)
+      delete pinchWindow.__popupTabSwitcherPinchPopup;
     popupRequestGeneration += 1;
     pendingPopupRequests = Promise.resolve();
     rankingOpening = undefined;
@@ -871,6 +882,7 @@ function Popup({ element }: IProps) {
   }
 
   function closePopup() {
+    delete pinchWindow.__popupTabSwitcherPinchRequest;
     // Invalidate the whole opening cycle, including requests still waiting to sync.
     popupRequestGeneration += 1;
     pendingPopupRequests = Promise.resolve();
@@ -906,7 +918,11 @@ function Popup({ element }: IProps) {
     setPreviewFocusedTabId(undefined);
   }
 
-  function requestPopup(increment?: number, gesturePoint?: IPopupPoint) {
+  function requestPopup(
+    increment?: number,
+    gesturePoint?: IPopupPoint,
+    gestureRequestId?: string
+  ) {
     if (!isPopupReady() || document.hidden) return Promise.resolve();
     const isGesture = gesturePoint !== undefined;
     if (isGesture && store.isOpen) return Promise.resolve();
@@ -932,7 +948,9 @@ function Popup({ element }: IProps) {
       isPopupReady() &&
       !document.hidden &&
       generation === popupRequestGeneration &&
-      rankingOpening === opening;
+      rankingOpening === opening &&
+      (!isGesture ||
+        pinchWindow.__popupTabSwitcherPinchRequest === gestureRequestId);
     // Preserve every repeat in arrival order, rather than replacing earlier requests.
     const request = pendingPopupRequests.then(async () => {
       if (!isCurrent() || (isGesture && store.isOpen)) {
@@ -1087,9 +1105,14 @@ function Popup({ element }: IProps) {
       // The lightweight gesture script handles this notification.
       [Message.SetPinchGestureState]: () => {},
       [Message.SELECT_TAB]: ({ increment }) => requestPopup(increment),
-      [Message.ShowPopupFromGesture]: async ({ point }) => {
-        if (!isPopupReady()) return false;
-        await requestPopup(undefined, point);
+      [Message.ShowPopupFromGesture]: async ({ point, requestId }) => {
+        if (
+          !isPopupReady() ||
+          typeof requestId !== "string" ||
+          pinchWindow.__popupTabSwitcherPinchRequest !== requestId
+        )
+          return false;
+        await requestPopup(undefined, point, requestId);
         return isPopupReady() && store.isOpen;
       },
     });
@@ -1297,6 +1320,8 @@ function Popup({ element }: IProps) {
     ) {
       return;
     }
+    // Releasing the shortcut must not confirm a tab mid-cancellation.
+    if (pinchWindow.__popupTabSwitcherPinchClosing?.(event.timeStamp)) return;
     if (isGroupingBusy || Date.now() < suppressAutoCloseUntil) {
       return;
     }

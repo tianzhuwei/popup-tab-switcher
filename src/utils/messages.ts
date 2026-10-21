@@ -64,12 +64,12 @@ export interface IPopupPoint {
   y: number;
 }
 
-export function openPopupFromGesture(point: IPopupPoint) {
-  return { type: Message.OpenPopupFromGesture, point } as const;
+export function openPopupFromGesture(point: IPopupPoint, requestId: string) {
+  return { type: Message.OpenPopupFromGesture, point, requestId } as const;
 }
 
-export function showPopupFromGesture(point: IPopupPoint) {
-  return { type: Message.ShowPopupFromGesture, point } as const;
+export function showPopupFromGesture(point: IPopupPoint, requestId: string) {
+  return { type: Message.ShowPopupFromGesture, point, requestId } as const;
 }
 
 export function probePopup() {

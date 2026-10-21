@@ -256,6 +256,7 @@ async function handleCommand(command: string) {
 
 async function openGesturePopup(
   point: IPopupPoint,
+  requestId: string,
   sender: chrome.runtime.MessageSender
 ): Promise<boolean> {
   const tabId = sender.tab?.id;
@@ -266,6 +267,8 @@ async function openGesturePopup(
     !point ||
     !Number.isFinite(point.x) ||
     !Number.isFinite(point.y) ||
+    typeof requestId !== "string" ||
+    requestId.length !== 36 ||
     gesturePopupRequests.has(tabId)
   )
     return false;
@@ -305,7 +308,7 @@ async function openGesturePopup(
         return (
           (await sendTabMessageAndGetResponse(
             tabId,
-            showPopupFromGesture(point),
+            showPopupFromGesture(point, requestId),
             target,
             POPUP_MESSAGE_TIMEOUT
           )) === true
@@ -466,8 +469,8 @@ function messageHandlers(): Partial<IHandlers> {
     [Message.SWITCH_TAB]: async ({ selectedTab }) => {
       await activateTab(selectedTab);
     },
-    [Message.OpenPopupFromGesture]: async ({ point }, sender) =>
-      openGesturePopup(point, sender),
+    [Message.OpenPopupFromGesture]: async ({ point, requestId }, sender) =>
+      openGesturePopup(point, requestId, sender),
     [Message.DEMO_SETTINGS]: async () => {
       const settings = await ServiceFactory.getSettings();
       const registry = await ServiceFactory.getTabRegistry();
