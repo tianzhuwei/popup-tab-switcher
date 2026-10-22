@@ -219,7 +219,7 @@ C1 的独立 IndexedDB 底座已接入 C2 决策记录闭环：后台负责采�
 
 调试构建使用独立名称 `Popup Tab Switcher - Debug` 和固定扩展 ID，输出到当前工作区的 `build-dev/`；不会覆盖已有稳定版，也不会打开 Chrome 或自动重新加载扩展。手动加载／重新加载即可。调试版的设置、权限、Key 和缓存与稳定版独立，建议放在单独的 Chrome 配置文件中使用，避免快捷键与捏合手势冲突。
 
-当前 `master` 已合入本轮基础设施改造，原开发 worktree 及 `popup-tab-switcher-dev/` 目录已移除，主目录中旧的 `build-dev/` 产物也已清理；旧稳定源码仍由 `stable/20261021.1` 标签保留。后续调试构建会在当前 checkout 重新生成 `build-dev/`。恢复方式和后续实施状态见 [架构与数据契约](docs/architecture-and-data-contracts.md#12-稳定基线开发隔离与恢复约定) 和 [实施进度](docs/implementation-progress.md)。A、B1、B2、C1、C2、C3 已由用户验收；源码 manifest 版本为 **20261022.4**。用户已移除调试扩展，当前仅保留 `/Applications/01-CrhomeExtension/TabPop` 中的稳定安装版 **20261021.1**，源码合入不自动更新该安装。E1 新增离线评估工具，实际效果统计待用户提供导出文件；没有修改线上排序或模型输入。
+当前 `master` 已合入本轮基础设施改造，原开发 worktree 及 `popup-tab-switcher-dev/` 目录已移除，主目录中旧的 `build-dev/` 产物也已清理；旧稳定源码仍由 `stable/20261021.1` 标签保留。后续调试构建会在当前 checkout 重新生成 `build-dev/`。恢复方式和后续实施状态见 [架构与数据契约](docs/architecture-and-data-contracts.md#12-稳定基线开发隔离与恢复约定) 和 [实施进度](docs/implementation-progress.md)。A、B1、B2、C1、C2、C3 已由用户验收；源码 manifest 及本次编译交付版本为 **20261022.5**，代码提交 `bfe2817`。用户已移除调试扩展，本轮按其要求编译并更新 `/Applications/01-CrhomeExtension/TabPop`，保留原扩展 ID、名称、权限及图标；待用户手动重新加载。E1 新增离线评估工具，实际效果统计待用户提供导出文件；没有修改线上排序或模型输入。
 
 可使用 `npm run evaluate:ranking -- --input /absolute/export.jsonl` 分析一份诊断导出，生成 MRU／实际顺序、模型候选召回、保护区和预测可用率的汇总；支持分享版，不读取 Chrome、Key 或其他目录。详见 [离线评估使用说明](docs/ranking-evaluation.md)。`npm run test:evaluation` 只运行相关合成代码用例。
 

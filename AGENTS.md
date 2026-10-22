@@ -131,6 +131,7 @@ Version in `src/app/manifest.json` follows `YYYYMMDD.N` format:
 - `build-dev/` — checkout-local debug output with a dedicated extension ID; removed during cleanup and recreated only by a future debug build
 - The former `../popup-tab-switcher-dev/` directory is fully removed. Do not recreate its retired output path; the user removed the debug extension and keeps the stable installation below.
 - `/Applications/01-CrhomeExtension/TabPop` — existing stable installation; do not overwrite without explicit authorization
+- Authorized stable updates preserve the installed manifest's identity key, name and action icon. Build production assets in temporary staging, verify them before copying to this path, and leave Chrome reload to the user. Do not apply the separate Debug identity.
 - `build-prod_<timestamp>/` — production build and ZIP archive (gitignored)
 - Debug builds use the name `Popup Tab Switcher - Debug` and a fixed public manifest key, separate from the stable extension
 - Builds never open Chrome or automatically reload extensions; loading and reloading are manual
