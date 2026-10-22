@@ -9,7 +9,7 @@ Built with SolidJS, TypeScript, SCSS, and Webpack.
 
 ```bash
 # Build
-npm run build:dev        # Dev build → /Applications/01-CrhomeExtension/TabPop
+npm run build:dev        # Debug build → this checkout's build-dev/
 npm run build:prod       # Production build → build-prod_<timestamp>/
 
 # Dev server (watch mode)
@@ -111,10 +111,13 @@ Version in `src/manifest.json` follows `YYYYMMDD.N` format:
 
 ## Build Output
 
-- `/Applications/01-CrhomeExtension/TabPop` — configured development output
+- `build-dev/` — checkout-local debug output with a dedicated extension ID
+- `/Applications/01-CrhomeExtension/TabPop` — existing stable installation; do not overwrite from this branch
 - `build-prod_<timestamp>/` — production build and ZIP archive (gitignored)
-- Load the configured development output as an unpacked extension in Chrome
-- Development builds include an automatic Chrome reload hook; disable it when only compilation is authorized
+- Debug builds use the name `Popup Tab Switcher - Debug` and a fixed public manifest key, separate from the stable extension
+- Builds never open Chrome or automatically reload extensions; loading and reloading are manual
+- Prefer a separate Chrome profile for debug to avoid shortcut and pinch gesture conflicts
+- Keep this worktree's dependencies independent; do not symlink `node_modules` to the stable checkout
 
 ## Key Patterns
 

@@ -32,7 +32,7 @@ npm ci
 npx webpack build --env production --output-path ./build
 ```
 
-此命令将扩展构建到仓库内的 `build/`，不会触发开发模式的自动重新加载钩子。
+此命令将生产构建输出到仓库内的 `build/`，供手动加载。
 
 1. 打开 `chrome://extensions/`。
 2. 开启右上角的「开发者模式」。
@@ -194,16 +194,18 @@ src/
 └── manifest.json              # 扩展清单与版本号
 ```
 
-| 命令                                                       | 用途                                     |
-| ---------------------------------------------------------- | ---------------------------------------- |
-| `npx webpack build --env production --output-path ./build` | 构建到仓库内，适合手动加载               |
-| `npm run build:prod`                                       | 构建并生成 ZIP，需要 `zip` 命令          |
-| `npm run build:dev`                                        | 开发构建，使用预设输出目录和重新加载钩子 |
-| `npm start`                                                | 监听源码变化并进行开发构建               |
-| `npm test`                                                 | 运行现有单元测试                         |
-| `npm run test:ts`                                          | 检查源码及测试的 TypeScript 类型         |
+| 命令                                                       | 用途                                      |
+| ---------------------------------------------------------- | ----------------------------------------- |
+| `npx webpack build --env production --output-path ./build` | 构建到仓库内，适合手动加载                |
+| `npm run build:prod`                                       | 构建并生成 ZIP，需要 `zip` 命令           |
+| `npm run build:dev`                                        | 调试构建，输出到当前工作区的 `build-dev/` |
+| `npm start`                                                | 监听源码变化并进行开发构建                |
+| `npm test`                                                 | 运行现有单元测试                          |
+| `npm run test:ts`                                          | 检查源码及测试的 TypeScript 类型          |
 
-开发构建目前仍包含本机 macOS 工作流：`webpack.config.js` 中的 `buildDevDir` 使用固定路径，构建后通过 `open` 命令触发扩展重新加载。使用开发模式前，请先调整输出目录和钩子；只需安装或手动加载时，使用上面的 production 构建命令即可。
+调试构建使用独立名称 `Popup Tab Switcher - Debug` 和固定扩展 ID，输出到当前工作区的 `build-dev/`；不会覆盖已有稳定版，也不会打开 Chrome 或自动重新加载扩展。手动加载／重新加载即可。调试版的设置、权限、Key 和缓存与稳定版独立，建议放在单独的 Chrome 配置文件中使用，避免快捷键与捏合手势冲突。
+
+当前稳定点、开发 worktree、恢复方式和后续实施状态见 [架构与数据契约](docs/architecture-and-data-contracts.md#12-稳定基线开发隔离与恢复约定) 和 [实施进度](docs/implementation-progress.md)。目录重构和新数据功能尚未开始。
 
 扩展版本以 `src/manifest.json` 为准，采用 `YYYYMMDD.N` 格式。`npm run lint` 仍保留，但目前未附项目规则配置，不作为现成的检查入口。
 
