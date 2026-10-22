@@ -56,7 +56,7 @@
 
 当前向服务商发送的是有界标题、域名和统计摘要，没有完整 URL、正文、截图、鼠标轨迹或输入内容。公开域名过滤不能可靠识别所有企业内部业务页面，后续数据设计要保留排除站点的能力。
 
-代码入口：[`policy.ts`](src/background/smart-ranking/policy.ts)、[`index.ts`](src/background/smart-ranking/index.ts)、[`tab-relations.ts`](src/background/smart-ranking/tab-relations.ts)、[`model-client.ts`](src/background/smart-ranking/model-client.ts)、[`模块说明`](src/background/smart-ranking/README.md)。
+代码入口：[`policy.ts`](src/modules/ranking/policy.ts)、[`service.ts`](src/modules/ranking/service.ts)、[`tab-relations.ts`](src/modules/ranking/tab-relations.ts)、[`model-client.ts`](src/modules/ranking/model-client.ts)、[`模块说明`](src/modules/ranking/README.md)。
 
 ### 3. Augur 值得借鉴什么
 
@@ -157,7 +157,7 @@ Augur 的推荐主要围绕“下一步访问哪个网站／域名”，还包�
 
 固定标签、当前标签和上一个标签的位置保护继续由展示策略控制。模型可以预测其中可参与预测的标签，但不能因为分数高就移动受保护位置。概率与最终视觉位置需要分别记录。
 
-推荐沿用 `src/background/smart-ranking/`，先提取小模块：`event-store` 管持久化，`feature-builder` 管特征与历史检索，`local-ranker` 管个人学习，`evaluator` 管效果统计；现有 `model-client` 继续封装服务商。没有第二种实现前不急着增加框架或多层抽象。
+推荐在 `src/modules/ranking/` 内继续迭代，先提取小模块：`event-store` 管持久化，`feature-builder` 管特征与历史检索，`local-ranker` 管个人学习，`evaluator` 管效果统计；现有 `model-client` 继续封装服务商。没有第二种实现前不急着增加框架或多层抽象。
 
 ### 7. 怎样更好地使用 Jev / System One
 
@@ -247,6 +247,6 @@ Jev 当前官方文档把 `confidence` 定义为从概率分布计算的统计�
 
 目录、功能接口、运行环境和后续执行边界统一记录在 [模块组织、功能接口与智能排序数据契约](docs/architecture-and-data-contracts.md)。最新方案采用 `app / ui / modules / platform / assets`：功能模块与界面分离，通过稳定 API 连接；悬停、选中、关闭、排序锁定和手势事件仍在前端即时处理。主题由 UI 统一应用，桌面端扩展暂不作为当前结构设计约束。
 
-该文档同时保留数据字段、存储生命周期与调试追踪设计，并列出文件迁移清单、风险、分批验收和后续 subagent 的交接约束。本文继续用于产品与算法研究；工程实施以该文档的最新版本为准。本轮仅更新文档，尚未迁移源码或启用新的数据采集。
+该文档同时保留数据字段、存储生命周期与调试追踪设计，并列出文件迁移清单、风险、分批验收和后续 subagent 的交接约束。本文继续用于产品与算法研究；工程实施以该文档的最新版本为准。A 批已按工程文档完成目录归位，接口／职责收敛和新的数据采集仍未实施。
 
 工程实施依据以 [架构与数据契约](docs/architecture-and-data-contracts.md) 为准，实际状态对照 [实施进度](docs/implementation-progress.md)。2026-10-22 已确认：新学习数据使用 IndexedDB ＋ idb；停用停止采集和预测但保留历史，清空是独立操作；原始样本、诊断日志和长期记忆分层保留；预算按真实样本体积校准。上文研究稿涉及旧的开关清理约定时，以工程文档第 7.3 节为准。上述仍是待实施方案；当前可用源码由 `stable/20261021.1` 标签保留，后续工作在 `refactor/architecture` 分支及独立 worktree 开展，调试构建不覆盖稳定版。重复归档已按用户要求移除，具体隔离与恢复方式见工程文档第 12 节。

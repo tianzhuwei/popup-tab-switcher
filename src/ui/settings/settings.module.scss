@@ -1,0 +1,291 @@
+@use '../theme/variables' as *;
+@use '../theme/color-theme-builder' as *;
+
+$settings-dark-background: #354157;
+$settings-dark-surface: #3c4961;
+$settings-dark-primary: #a4caff;
+$settings-dark-secondary: #d3c1f5;
+
+:global {
+  // Theme variables live on :root so the body and container share them.
+  :root {
+    --settings-background-color: #{$color-gray-50};
+    --settings-card-background: white;
+    --settings-border-color: #{$color-gray-200};
+    --settings-text-primary: #{$color-gray-800};
+    --settings-text-secondary: #{$color-gray-500};
+    --settings-accent-color: #{$color-blue-primary};
+    --settings-row-hover: #{$color-gray-100};
+  }
+
+  // Dark overrides are applied by toggling this class on the root element.
+  :root.theme-dark {
+    --settings-background-color: #{$settings-dark-background};
+    --settings-card-background: #{$settings-dark-surface};
+    --settings-border-color: rgba(176, 195, 240, 0.22);
+    --settings-text-primary: #e7ecfa;
+    --settings-text-secondary: #c0cbe2;
+    --settings-accent-color: #{$settings-dark-primary};
+    --settings-row-hover: #44516b;
+  }
+
+  html {
+    // Let the body's rounded corners show through.
+    background: transparent;
+  }
+
+  body {
+    margin: 0;
+    user-select: none;
+    width: 380px;
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell,
+      'Open Sans', 'Helvetica Neue', sans-serif;
+    // The body IS the visible panel — rounded corners here clip the entire
+    // popup surface including the four outer corners.
+    background-color: var(--settings-background-color);
+    border-radius: 12px;
+    max-height: 600px;
+    overflow-y: auto;
+    overflow-x: hidden;
+  }
+}
+
+// The visible rounded layer that sits behind the four cards. Its corners
+// are rounded so the whole panel reads as one rounded surface.
+.settings {
+  // Let the body's border-radius handle clipping; no extra radius needed here.
+  color: var(--settings-text-primary);
+  padding-bottom: 8px;
+
+  $theme-light: (
+    'primary': $color-blue-primary,
+    'secondary': $color-blue-light,
+    'background': $color-gray-50,
+    'surface': white,
+  );
+
+  $colors: get-theme-colors($theme-light);
+  @include theme-colors-as-custom-properties($colors);
+
+  &_dark {
+    $theme-dark: (
+      'primary': $settings-dark-primary,
+      'secondary': $settings-dark-secondary,
+      'background': $settings-dark-background,
+      'surface': $settings-dark-surface,
+    );
+
+    $colors: get-theme-colors($theme-dark);
+    @include theme-colors-as-custom-properties($colors);
+
+    :global(.mdc-switch:not(.mdc-switch--checked)) {
+      :global(.mdc-switch__track) {
+        background-color: #91a3c3;
+        border-color: #91a3c3;
+        opacity: 0.6;
+      }
+
+      :global(.mdc-switch__thumb) {
+        background-color: #d9e3f6;
+        border-color: #d9e3f6;
+      }
+    }
+
+    .segmented__option_active {
+      background: linear-gradient(105deg, #a4caff, #b9c8fa 62%, #d3c1f5);
+      color: #233b60;
+    }
+  }
+}
+
+.settings__row {
+  composes: mdc-form-field from global;
+
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 12px 16px;
+  height: auto;
+  min-height: 48px;
+  background: var(--settings-card-background);
+  border-radius: 12px;
+  margin-bottom: 8px;
+  transition: background-color 0.15s ease, transform 0.1s ease;
+  border: 1px solid var(--settings-border-color);
+
+  &:hover {
+    background-color: var(--settings-row-hover);
+  }
+
+  // A row that only hosts the segmented theme control: no inner split.
+  &_segmented {
+    padding: 8px 16px;
+    justify-content: stretch;
+  }
+}
+
+// A subtle full-width row used for destructive/reset actions inside a section.
+.resetRow {
+  all: unset;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  padding: 12px 16px;
+  margin-top: 4px;
+  min-height: 44px;
+  cursor: pointer;
+  border-radius: 8px;
+  border-top: 1px dashed var(--settings-border-color);
+  color: var(--settings-text-secondary);
+  font-size: 13px;
+  font-weight: 500;
+  transition: background-color 0.15s ease, color 0.15s ease;
+
+  .iconInLabel {
+    color: var(--settings-text-secondary);
+    font-size: 18px;
+  }
+
+  &:hover {
+    background-color: var(--settings-row-hover);
+    color: var(--settings-text-primary);
+
+    .iconInLabel {
+      color: var(--settings-accent-color);
+    }
+  }
+
+  &__text {
+    flex: 1;
+  }
+}
+
+.iconInLabel {
+  composes: materialIcon from global;
+
+  margin-right: 12px;
+  color: var(--settings-accent-color);
+  font-size: 20px;
+  opacity: 0.9;
+}
+
+.settings__label {
+  cursor: pointer;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--settings-text-primary);
+  letter-spacing: -0.01em;
+}
+
+// Collapsible section (second-level menu)
+.section {
+  margin-bottom: 8px;
+  background: var(--settings-card-background);
+  border: 1px solid var(--settings-border-color);
+  border-radius: 12px;
+  overflow: hidden;
+
+  &__header {
+    all: unset;
+    display: flex;
+    align-items: center;
+    width: 100%;
+    box-sizing: border-box;
+    padding: 12px 16px;
+    min-height: 48px;
+    cursor: pointer;
+    transition: background-color 0.15s ease;
+
+    &:hover {
+      background-color: var(--settings-row-hover);
+    }
+  }
+
+  &__title {
+    flex: 1;
+    min-width: 0;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--settings-text-primary);
+    letter-spacing: -0.01em;
+    white-space: nowrap;
+  }
+
+  &__chevron {
+    margin-right: 0;
+    transition: transform 0.2s ease;
+    color: var(--settings-text-secondary);
+  }
+
+  &_open &__chevron {
+    transform: rotate(180deg);
+  }
+
+  &__body {
+    padding: 4px 8px 8px;
+    border-top: 1px solid var(--settings-border-color);
+    // Bound section scrolling; the outer panel also scrolls when needed.
+    max-height: 320px;
+    overflow-y: auto;
+    overflow-x: hidden;
+
+    // Nested rows are flatter inside a group
+    .settings__row {
+      border: none;
+      background: transparent;
+      margin-bottom: 0;
+      border-radius: 8px;
+
+      &:hover {
+        background-color: var(--settings-row-hover);
+      }
+    }
+  }
+}
+
+// Segmented control for the theme mode (auto / light / dark)
+.segmented {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  width: 100%;
+  background: var(--settings-row-hover);
+  border-radius: 10px;
+  border: 1px solid var(--settings-border-color);
+
+  &__option {
+    all: unset;
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    padding: 6px 10px;
+    border-radius: 8px;
+    cursor: pointer;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--settings-text-secondary);
+    transition: background-color 0.15s ease, color 0.15s ease;
+    white-space: nowrap;
+
+    &:hover {
+      color: var(--settings-text-primary);
+    }
+
+    &_active {
+      background: var(--settings-card-background);
+      color: var(--settings-accent-color);
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+    }
+  }
+
+  &__icon {
+    composes: materialIcon from global;
+    font-size: 16px;
+  }
+}

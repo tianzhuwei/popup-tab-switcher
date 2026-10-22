@@ -6,23 +6,22 @@ const buildProdDir = path.join(__dirname, "build-prod");
 // Keep debug builds inside this checkout, separate from the stable installation.
 const buildDevDir = path.join(__dirname, "build-dev");
 const srcDir = path.join(__dirname, "src");
-const settingsDir = path.join(srcDir, "settings");
-const stylesDir = path.join(srcDir, "styles");
+const stylesDir = path.join(srcDir, "ui", "theme");
 const nodeModulesDir = path.join(__dirname, "node_modules");
 const conf = {
   mode: "development",
   devtool: false,
 
   entry: {
-    background: "./src/background.ts",
-    content: "./src/content-script/index.ts",
-    "pinch-gesture": "./src/content-script/pinch-gesture.ts",
+    background: "./src/app/background.ts",
+    content: "./src/app/content.ts",
+    "pinch-gesture": "./src/app/pinch.ts",
     settings: {
-      import: "./src/settings/index.ts",
+      import: "./src/app/settings/index.ts",
       filename: "settings/index.js",
     },
     preview: {
-      import: "./src/preview/index.ts",
+      import: "./src/app/preview/index.ts",
       filename: "preview/index.js",
     },
   },
@@ -75,7 +74,7 @@ const conf = {
       },
       {
         test: /\.scss$/,
-        exclude: settingsDir,
+        exclude: /\.module\.scss$/,
         type: "asset/source",
         use: [
           {
@@ -100,7 +99,8 @@ module.exports = (env) => {
   const copyWebpackPluginOptions = {
     patterns: [
       {
-        from: "src/manifest.json",
+        from: "src/app/manifest.json",
+        to: "manifest.json",
         transform: {
           transformer(content) {
             const original = JSON.parse(content.toString());
@@ -132,18 +132,23 @@ module.exports = (env) => {
       {
         from: "icon*.png",
         to: "images/",
-        context: "src/icons",
+        context: "src/assets/icons",
       },
       {
-        from: "src/settings/index.html",
+        from: "src/app/settings/index.html",
         to: "settings",
       },
       {
-        from: "src/preview/index.html",
+        from: "src/app/preview/index.html",
         to: "preview",
       },
       {
-        from: "src/settings/global-styles/",
+        from: "src/ui/theme/global-styles/",
+        to: "settings/global-styles",
+      },
+      {
+        from: "*.woff2",
+        context: "src/assets/fonts",
         to: "settings/global-styles",
       },
     ],

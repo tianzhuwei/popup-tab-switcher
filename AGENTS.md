@@ -24,7 +24,7 @@ npm run lint             # eslint --ext .ts,.js ./
 # Unit tests (mocha + ts-node)
 npm test                 # mocha --bail ./src/**/*-test.{js,ts}
 # Run a single test file:
-npx mocha --require ts-node/register --bail ./src/utils/tab-registry-test.js
+npx mocha --require ts-node/register --bail ./src/modules/tabs/tab-registry-test.js
 
 ```
 
@@ -32,22 +32,28 @@ npx mocha --require ts-node/register --bail ./src/utils/tab-registry-test.js
 
 ```
 src/
-├── background.ts              # Service worker entry
-├── background/                # Background helpers
-├── content-script/            # Popup overlay (SolidJS components + SCSS)
-│   ├── index.ts               # Content script entry
-│   ├── popup.tsx              # Main Popup component
-│   ├── popup-tab.tsx          # Individual tab item component
-│   ├── popup-store.ts         # Reactive store
-│   └── popup.scss             # Popup styles (non-module SCSS)
-├── settings/                  # Settings page (SolidJS)
-│   ├── solid-js/              # Settings UI components
-│   └── index.html             # Settings page HTML
-├── styles/                    # Shared SCSS variables/mixins
-├── utils/                     # Shared utilities, messages, settings
-├── icons/                     # Extension icons
-└── manifest.json              # Chrome extension manifest
+├── app/                       # Extension entries, page lifecycle, assembly
+│   ├── background.ts
+│   ├── content.ts
+│   ├── pinch.ts
+│   ├── settings/
+│   ├── preview/
+│   └── manifest.json
+├── ui/                        # Rendering and immediate interaction
+│   ├── switcher/
+│   ├── settings/
+│   ├── preview/
+│   ├── components/
+│   └── theme/
+├── modules/                   # Tabs, switcher, ranking, previews, settings
+├── platform/                  # Chrome helpers, legacy messaging, logging
+├── assets/                    # Icons and fonts; published URLs stay unchanged
+└── solid-jsx.d.ts
 ```
+
+Phase A only relocates existing code. `app/services-legacy.ts` and
+`platform/messaging/messages-legacy.ts` retain their mixed responsibilities until
+phases B1/B2; do not add new features to these transitional files.
 
 ## Code Style
 
@@ -59,7 +65,7 @@ src/
 
 ### Imports
 
-- Use relative paths (`../utils/messages`, `./popup-tab`)
+- Use relative paths (`../../platform/messaging/messages-legacy`, `./popup-tab`)
 - Group: SolidJS → local styles → utilities → types
 - Named exports preferred; default exports only for legacy modules
 
@@ -91,7 +97,7 @@ src/
 ### Error Handling
 
 - No global error boundary; rely on Chrome extension error reporting
-- Use `log()` from `utils/logger` for debug logging
+- Use `log()` from `platform/logging/logger` for debug logging
 - Guard against undefined with early returns
 
 ### Formatting
@@ -103,7 +109,7 @@ src/
 
 ## Version Numbering
 
-Version in `src/manifest.json` follows `YYYYMMDD.N` format:
+Version in `src/app/manifest.json` follows `YYYYMMDD.N` format:
 
 - `YYYYMMDD` = date of change
 - `N` = sequential number for that day (1, 2, 3, ...)
@@ -121,8 +127,8 @@ Version in `src/manifest.json` follows `YYYYMMDD.N` format:
 
 ## Key Patterns
 
-- **Message passing**: `handleMessage()` + `Message` enum in `utils/messages.ts`
-- **Settings**: `ISettings` interface in `utils/settings.ts`, reactive store in popup
-- **Store**: `createPopupStore()` returns reactive state + actions
+- **Message passing**: `handleMessage()` + `Message` enum in `platform/messaging/messages-legacy.ts`
+- **Settings**: `ISettings` interface in `modules/settings/settings.ts`, reactive store in popup
+- **Store**: `createPopupStore()` in `ui/switcher/popup-store.ts` returns reactive state + actions
 - **Shadow DOM**: Popup renders inside shadow root for style isolation
-- **SCSS variables**: Theme colors defined in `src/styles/_variables.scss` via mixins
+- **SCSS variables**: Theme colors defined in `src/ui/theme/_variables.scss` via mixins

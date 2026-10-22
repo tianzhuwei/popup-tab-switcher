@@ -121,7 +121,7 @@ macOS 上的 `Alt` 对应 `Option`。未启用 **Stay open** 时，松开切换�
 
 请求直接发送到所选服务商。Key 保存在扩展本地存储中，未做额外加密；它不会提供给网页内容脚本。关闭智能排序会停止后台预测，清理访问／切换历史、标签关联统计和预测缓存；已保存的服务商配置与当天请求计数仍会保留。
 
-模型输入字段、缓存策略和模块职责见 [智能排序模块说明](src/background/smart-ranking/README.md)。
+模型输入字段、缓存策略和模块职责见 [智能排序模块说明](src/modules/ranking/README.md)。
 
 ## 手势与网站分组
 
@@ -183,16 +183,20 @@ macOS 上的 `Alt` 对应 `Option`。未启用 **Stay open** 时，松开切换�
 
 ```text
 src/
-├── background.ts              # Service worker 入口
-├── background/                # 截图、分组、权限与后台生命周期
-│   └── smart-ranking/         # 排序策略、模型客户端与统计
-├── content-script/            # 浮窗、列表、动效与捏合识别
-├── preview/                   # 截图展示页面
-├── settings/                  # 设置界面
-├── styles/                    # 共享样式
-├── utils/                     # 消息、设置与公共逻辑
-└── manifest.json              # 扩展清单与版本号
+├── app/                       # 扩展入口、页面生命周期与装配
+├── ui/
+│   ├── switcher/              # 浮窗、列表、动效与即时交互
+│   ├── settings/              # 设置表单与编辑状态
+│   ├── preview/               # 截图卡片与 iframe 展示
+│   ├── components/            # 通用控件与图标
+│   └── theme/                 # 主题、公共样式与全局 CSS
+├── modules/                   # tabs、switcher、ranking、previews、settings
+├── platform/                  # Chrome 适配、过渡消息与日志
+├── assets/                    # 图标与字体
+└── solid-jsx.d.ts
 ```
+
+本批只完成文件归位与路径适配。`app/services-legacy.ts` 和 `platform/messaging/messages-legacy.ts` 暂时保留原职责，后续按文档收敛；尚未新增功能 API 或学习数据库。
 
 | 命令                                                       | 用途                                      |
 | ---------------------------------------------------------- | ----------------------------------------- |
@@ -205,9 +209,9 @@ src/
 
 调试构建使用独立名称 `Popup Tab Switcher - Debug` 和固定扩展 ID，输出到当前工作区的 `build-dev/`；不会覆盖已有稳定版，也不会打开 Chrome 或自动重新加载扩展。手动加载／重新加载即可。调试版的设置、权限、Key 和缓存与稳定版独立，建议放在单独的 Chrome 配置文件中使用，避免快捷键与捏合手势冲突。
 
-当前稳定点、开发 worktree、恢复方式和后续实施状态见 [架构与数据契约](docs/architecture-and-data-contracts.md#12-稳定基线开发隔离与恢复约定) 和 [实施进度](docs/implementation-progress.md)。目录重构和新数据功能尚未开始。
+当前稳定点、开发 worktree、恢复方式和后续实施状态见 [架构与数据契约](docs/architecture-and-data-contracts.md#12-稳定基线开发隔离与恢复约定) 和 [实施进度](docs/implementation-progress.md)。目录归位已完成，接口／职责收敛和新数据功能尚未开始；Chrome 行为待用户手动验收。
 
-扩展版本以 `src/manifest.json` 为准，采用 `YYYYMMDD.N` 格式。`npm run lint` 仍保留，但目前未附项目规则配置，不作为现成的检查入口。
+扩展版本以 `src/app/manifest.json` 为准，采用 `YYYYMMDD.N` 格式。`npm run lint` 仍保留，但目前未附项目规则配置，不作为现成的检查入口。
 
 ## 已知边界与反馈
 

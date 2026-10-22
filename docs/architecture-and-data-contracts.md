@@ -1,10 +1,10 @@
 # 模块组织、功能接口与智能排序数据契约
 
-状态：**目录架构与数据存储方向已确认，源码迁移与新数据功能尚未实施。** 更新时间：2026-10-22。稳定源码基线：`bf002b2`，扩展版本 `20261021.1`。实施状态统一记录在 [实施进度](implementation-progress.md)。
+状态：**A 批目录归位已完成；接口／职责收敛与新数据功能尚未实施，Chrome 行为待用户手动验收。** 更新时间：2026-10-22。稳定源码基线：`bf002b2`，扩展版本 `20261021.1`。实施状态统一记录在 [实施进度](implementation-progress.md)。
 
 本文是工程设计与后续执行参考，覆盖目标目录、功能接口、运行环境、状态归属、文件迁移、数据字段、存储生命周期、调试追踪和分阶段验收。`idea.md` 保留产品想法与算法研究；本文记录当前工程方案。
 
-**本轮仅建立稳定 Git 标签、独立开发 worktree 与调试构建隔离，并同步文档。** 已按用户要求删除额外归档。不实施源码迁移、不启用新采集或调整算法；仅核对构建配置与调试编译，不运行项目功能测试或操作 Chrome。Git 引用、验证与提交状态见进度表；没有远程推送。容量与窗口采用本文的初始预算，后续根据真实样本体积校准，调整时记录依据和版本。
+**本批完成第 4 节 A 阶段目录归位、最小引用／构建适配及文档同步。** 只调整位置与路径，不改变功能、界面、排序或数据；运行必要类型检查、调试构建和三组现有路径相关测试，不运行完整测试集或操作 Chrome。Git 引用、验证与提交状态见进度表；没有远程推送。容量与窗口采用本文的初始预算，后续根据真实样本体积校准，调整时记录依据和版本。
 
 本版替代此前“运行环境在外、功能在内”的目标目录，以及“一个功能目录同时包含 UI”的中间方案。旧方案不再是迁移依据。本文保留当前实现事实与既有数据契约，并用第 3、4、10 节统一新的工程边界。
 
@@ -42,24 +42,24 @@
 
 ### 2.1 五个实际入口
 
-| 当前源码入口                          | 构建产物            | 环境与职责                                 |
-| ------------------------------------- | ------------------- | ------------------------------------------ |
-| `src/background.ts`                   | `background.js`     | MV3 worker，命令／消息、标签操作、后台协调 |
-| `src/content-script/index.ts`         | `content.js`        | 注入网页，在 Shadow DOM 中显示浮窗         |
-| `src/content-script/pinch-gesture.ts` | `pinch-gesture.js`  | 独立注册／注入的轻量手势监听               |
-| `src/settings/index.ts`               | `settings/index.js` | 工具栏图标打开的设置面板及演示             |
-| `src/preview/index.ts`                | `preview/index.js`  | 扩展来源的截图 iframe，不是主浮窗入口      |
+| 当前源码入口                | 构建产物            | 环境与职责                                 |
+| --------------------------- | ------------------- | ------------------------------------------ |
+| `src/app/background.ts`     | `background.js`     | MV3 worker，命令／消息、标签操作、后台协调 |
+| `src/app/content.ts`        | `content.js`        | 注入网页，在 Shadow DOM 中显示浮窗         |
+| `src/app/pinch.ts`          | `pinch-gesture.js`  | 独立注册／注入的轻量手势监听               |
+| `src/app/settings/index.ts` | `settings/index.js` | 工具栏图标打开的设置面板及演示             |
+| `src/app/preview/index.ts`  | `preview/index.js`  | 扩展来源的截图 iframe，不是主浮窗入口      |
 
 ### 2.2 当前依赖图
 
-下图描述主要源码依赖；消息通道单独标注。此前该基线的相对路径静态导入检查未发现环路，此结果不意味着异步消息和状态没有耦合，本次文档更新未重新运行项目依赖测试。
+下图描述 A 批归位后的主要源码依赖；消息通道单独标注。58 个代码文件的 AST 与依赖目标已逐一核对为仅有路径变化；这不表示混合职责已经拆分，也不代表 Chrome 功能已经验收。
 
 ```mermaid
 flowchart TD
-  B[background.ts] --> S[ServiceFactory]
-  S --> SET[utils/settings：配置与存储]
+  B[app/background.ts] --> S[app/services-legacy：ServiceFactory]
+  S --> SET[modules/settings：配置与存储]
   S --> T[TabRegistry / Factory / PinRecovery]
-  B --> R[smart-ranking/index]
+  B --> R[modules/ranking/service]
   B --> G[后台手势]
   B --> W[网站分组]
   B --> P[截图服务]
@@ -69,7 +69,7 @@ flowchart TD
   R --> RP[policy / tab-relations / model-client]
   UI[popup.tsx] --> STORE[popup-store]
   UI --> VIEW[行 / 选中层 / 截图 / 分组 / 关闭布局]
-  UI --> MSG[utils/messages：契约与传输]
+  UI --> MSG[platform/messaging/messages-legacy：契约与传输]
   SETTINGS[设置页] --> MSG
   FRAME[截图 iframe] --> MSG
   MSG -. Chrome 消息 .-> B
@@ -77,18 +77,18 @@ flowchart TD
 
 ### 2.3 当前职责交织与需要保留的行为
 
-| 位置                         | 当前事实                                                   | 目标与迁移注意点                                                                  |
-| ---------------------------- | ---------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| `background.ts`              | 初始化、事件、消息路由、呼出请求、快照、激活集中           | 入口最终只装配；业务逐步归 `modules/switcher`、`modules/tabs` 等                  |
-| `ServiceFactory`             | 配置缓存、标签初始化、恢复固定、刷新、持久化共用一个管理器 | 可临时保留，最终交回配置与标签模块；保留并发初始化去重和写入顺序                  |
-| `smart-ranking/index.ts`     | 配置、监听、观察队列、调度、重试、缓存、统计和存储交织     | 模块内按实际变化需要拆分；UI 不接触这些实现                                       |
-| `policy.ts / popup-store.ts` | 后台 `applyRanking` 与前端 `orderPopupTabs` 都影响最终顺序 | 先列清规则再合并；前端还处理分区、取消固定后的顺序恢复，不能视为简单重复代码      |
-| `popup.tsx`                  | 渲染、输入、开关、即时锁定、补排、位置、关闭动画混合       | 组件／控制器仍在 UI；纯政策可提到模块并本地运行；不得把同步锁定变为等待后台       |
-| `utils/settings.ts`          | 配置类型、默认值、校验和 Chrome 存储混合                   | 模块内分开契约与服务；UI 表单调用 API，不自己维护另一份业务默认值                 |
-| `utils/messages.ts`          | 消息定义、返回类型、payload 工厂、通信和分发混合           | 功能契约归模块；前端客户端归 `ui/api`；通用传输归 `platform/messaging`            |
-| `utils/tab-registry.ts`      | 标签注册表还包含注入 `content.js` 的操作                   | 归位后再把注入／投递交给 switcher 与 Chrome 适配，避免 tabs 反向依赖整个 switcher |
-| `utils/pinch-gesture.ts`     | 权限常量、窗口桥接、识别状态混合                           | 分清纯状态机、前端事件接入、后台注入权限，保留双 bundle 协作                      |
-| 设置 UI 与预览 iframe        | 部分直接调用 Chrome、修改窗口高度、跟踪消息和主题          | 分离页面生命周期、功能 API 与渲染；主题的多个根节点需分别接入                     |
+| 位置                                    | 当前事实                                                   | 目标与迁移注意点                                                                  |
+| --------------------------------------- | ---------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| `app/background.ts`                     | 初始化、事件、消息路由、呼出请求、快照、激活集中           | 入口最终只装配；业务逐步归 `modules/switcher`、`modules/tabs` 等                  |
+| `ServiceFactory`                        | 配置缓存、标签初始化、恢复固定、刷新、持久化共用一个管理器 | 可临时保留，最终交回配置与标签模块；保留并发初始化去重和写入顺序                  |
+| `modules/ranking/service.ts`            | 配置、监听、观察队列、调度、重试、缓存、统计和存储交织     | 模块内按实际变化需要拆分；UI 不接触这些实现                                       |
+| `policy.ts / popup-store.ts`            | 后台 `applyRanking` 与前端 `orderPopupTabs` 都影响最终顺序 | 先列清规则再合并；前端还处理分区、取消固定后的顺序恢复，不能视为简单重复代码      |
+| `popup.tsx`                             | 渲染、输入、开关、即时锁定、补排、位置、关闭动画混合       | 组件／控制器仍在 UI；纯政策可提到模块并本地运行；不得把同步锁定变为等待后台       |
+| `modules/settings/settings.ts`          | 配置类型、默认值、校验和 Chrome 存储混合                   | 模块内分开契约与服务；UI 表单调用 API，不自己维护另一份业务默认值                 |
+| `platform/messaging/messages-legacy.ts` | 消息定义、返回类型、payload 工厂、通信和分发混合           | 功能契约归模块；前端客户端归 `ui/api`；通用传输归 `platform/messaging`            |
+| `modules/tabs/tab-registry.ts`          | 标签注册表还包含注入 `content.js` 的操作                   | 归位后再把注入／投递交给 switcher 与 Chrome 适配，避免 tabs 反向依赖整个 switcher |
+| `modules/switcher/pinch-gesture.ts`     | 权限常量、窗口桥接、识别状态混合                           | 分清纯状态机、前端事件接入、后台注入权限，保留双 bundle 协作                      |
+| 设置 UI 与预览 iframe                   | 部分直接调用 Chrome、修改窗口高度、跟踪消息和主题          | 分离页面生命周期、功能 API 与渲染；主题的多个根节点需分别接入                     |
 
 现有即时关闭／固定反馈、选中 ID 保持、一次补排、鼠标关闭位置补偿、捏合尾部事件消费都属于迁移约束。后台和排序目前分别订阅 Chrome 事件，先保留已有观察串行化、监听顺序、请求合并与初始化语义；不能把目录迁移顺便变成事件系统重写。
 
@@ -320,13 +320,13 @@ interface IRankingResult {
 
 ## 4. 文件迁移清单与兼容约束
 
-清单逐项覆盖当前 `src` 的 **82 个文件**。路径相对 `src/`；A 是“归位／最小引用适配”，B 是“接口与职责收敛”，对应第 10 节。A 阶段的落点不等于最终职责已经拆分完毕。
+清单逐项覆盖 A 批执行前 `src` 的 **82 个文件**，已按表完成 **81 个文件迁移＋ 1 个声明文件保留原位**。路径相对 `src/`；左列保留迁移前路径供审查，右列为当前 A 阶段落点。A 是“归位／最小引用适配”，B 是“接口与职责收敛”，对应第 10 节。A 阶段落点不等于最终职责已经拆分完毕。
 
 混合文件不能靠改路径自动变成纯模块。A 阶段允许少量明确的过渡状态，例如 `app/services-legacy.ts`、`platform/messaging/messages-legacy.ts`、暂未抽薄的 app 入口，以及 UI 中尚未被客户端替换的 Chrome 调用。必须列明 B 阶段的责任人和删除／迁出条件；不能把过渡目录作为新的公共 API，也不能在其中继续扩充功能。最终以第 3 节边界验收。
 
 ### 4.1 后台入口与功能
 
-| 当前路径                                                    | A 阶段落点                                         | 后续处理／约束                                                         |
+| 迁移前路径                                                  | A 阶段落点                                         | 后续处理／约束                                                         |
 | ----------------------------------------------------------- | -------------------------------------------------- | ---------------------------------------------------------------------- |
 | `background.ts`                                             | `app/background.ts`                                | A：归位；B：仅留监听注册、装配和路由，业务交回所属模块                 |
 | `service-factory.ts`                                        | `app/services-legacy.ts`                           | A：临时保留初始化语义；B：配置与标签服务接管后删除该过渡文件           |
@@ -355,7 +355,7 @@ interface IRankingResult {
 
 ### 4.2 契约与技术支撑
 
-| 当前路径                               | A 阶段落点                                       | 后续处理／约束                                                                 |
+| 迁移前路径                             | A 阶段落点                                       | 后续处理／约束                                                                 |
 | -------------------------------------- | ------------------------------------------------ | ------------------------------------------------------------------------------ |
 | `utils/check-tab.ts`                   | `modules/tabs/check-tab.ts`                      | A：移动；B：纯 ITab 契约提到 modules/tabs/contracts.ts                         |
 | `utils/settings.ts`                    | `modules/settings/settings.ts`                   | A：移动；B：分离 contracts.ts 与 service.ts，保留 key 和默认值                 |
@@ -372,7 +372,7 @@ interface IRankingResult {
 
 ### 4.3 界面与页面入口
 
-| 当前路径                                                             | A 阶段落点                                            | 后续处理／约束                                                                    |
+| 迁移前路径                                                           | A 阶段落点                                            | 后续处理／约束                                                                    |
 | -------------------------------------------------------------------- | ----------------------------------------------------- | --------------------------------------------------------------------------------- |
 | `content-script/index.ts`                                            | `app/content.ts`                                      | 保持 polyfill 与启动顺序                                                          |
 | `content-script/pinch-gesture.ts`                                    | `app/pinch.ts`                                        | A：独立入口归位；B：事件识别与文档状态归 ui/switcher/pinch-gesture.ts，入口仅挂载 |
@@ -408,7 +408,7 @@ interface IRankingResult {
 
 ### 4.4 主题与静态资源
 
-| 当前路径                                                | A 阶段落点                                    | 后续处理／约束                                                   |
+| 迁移前路径                                              | A 阶段落点                                    | 后续处理／约束                                                   |
 | ------------------------------------------------------- | --------------------------------------------- | ---------------------------------------------------------------- |
 | `styles/_variables.scss`                                | `ui/theme/_variables.scss`                    | 只改 import／Sass 查找路径，不改颜色、变量值或动效               |
 | `styles/color-theme-builder.scss`                       | `ui/theme/color-theme-builder.scss`           | 只改 import／Sass 查找路径，不改颜色、变量值或动效               |
@@ -435,10 +435,10 @@ interface IRankingResult {
 3. 字体与图标源文件可以归入 assets；发布时通过 Copy 映射保持原 URL。`font.css / material.css` 与字体拆开源目录后，最终输出位置仍能解析现有相对引用。
 4. `content.js` 与 `pinch-gesture.js` 通过 isolated world 的 `__popupTabSwitcherPinch*` 属性协作。保留属性名、请求 token、实例所有者与清理规则；不能因为导入同一纯文件就误以为两个 bundle 共享一个模块单例。
 5. 监听注册与异步恢复职责明确；保持必要的同步注册，初始化不重复，清理只清自己创建的实例。现有串行观察、刷新合并、储存写入队列和请求取消顺序逐一保留。
-6. 测试随被测功能移动，保留 `*-test.ts/js` 发现规则，更新 `require.resolve / require.cache` 与 ServiceFactory 缓存清理路径。本轮不运行这些测试。
+6. 测试随被测功能移动，保留 `*-test.ts/js` 发现规则，更新 `require.resolve / require.cache` 与 ServiceFactory 缓存清理路径。本批仅运行三组现有路径／初始化相关测试（13 项），不运行完整测试集。
 7. `webpack.config.js`、README、AGENTS 中的源码结构说明和必要的脚本引用在真正迁移时同步；`package.json`、tsconfig 只在实际路径发现需要时修改，不升级依赖或测试框架。
 8. 正式迁移不改变安装身份、配置 key／值、API Key、权限、功能开关、模型协议、排序规则、主题和动画。新 schema、日志和数据清理另列批次，不借搬迁上线。
-9. 开发构建当前含 Chrome reload hook，验证编译时应选择／配置不会打开或重载 Chrome 的路径。未经当次授权不复制安装目录、不操作浏览器，也不提交生成目录。
+9. G1 已移除开发构建的 Chrome 打开／重载 hook。A 批继续只输出当前 worktree 的 build-dev，保持独立调试 ID；不复制稳定安装目录、不操作浏览器，也不提交生成目录。
 
 ### 4.6 归位之后按职责新增／提取的文件
 
@@ -828,8 +828,8 @@ d-123  shortcut  首次显示 11:40:01.130
 
 | 批次               | 内容                                                           | 完成条件                                                          |
 | ------------------ | -------------------------------------------------------------- | ----------------------------------------------------------------- |
-| 本批：设计文档     | 本文、82 文件清单、功能 API、运行边界、数据与追踪约定          | 只更新文档；当前源码、配置、Key、运行状态不变                     |
-| 第二批 A：归位     | 按第 4 节移动、最小导入／构建／资源映射适配；列明过渡例外      | 产物 URL、入口、样式处理、权限、配置不变；每组可独立审查          |
+| 设计文档（已完成） | 本文、82 文件清单、功能 API、运行边界、数据与追踪约定          | 只更新文档；当前源码、配置、Key、运行状态不变                     |
+| A：归位（本批）    | 按第 4 节移动、最小导入／构建／资源映射适配；列明过渡例外      | 产物 URL、入口、样式处理、权限、配置不变；每组可独立审查          |
 | 第二批 B1：接口    | 功能契约、前端客户端、后台路由与模块装配                       | 原消息兼容；没有新增无意义的 RPC；前端不引入后台实现／Key         |
 | 第二批 B2：职责    | 排序政策收敛、前端本地控制器、配置／标签服务接管、主题统一接入 | 单一规则来源，清除旧桥接与 legacy；保留即时响应和完整行为         |
 | 第三批 A：数据底座 | epoch、数据库、schema、仓储、保留策略、身份映射                | 能持久化、去重、恢复、清理；失败不阻塞 UI；Key 与现有存储不受影响 |
@@ -868,7 +868,7 @@ d-123  shortcut  首次显示 11:40:01.130
 
 ### 10.3 最小验收清单
 
-以下是未来实现时需要覆盖的行为，不是本次已执行的测试。浏览器部分交用户验证；纯政策与接口可在获授权的检查范围内独立核对。
+以下是各阶段需要覆盖的行为，不表示本次已逐项执行。浏览器部分交用户验证；纯政策与接口可在获授权的检查范围内独立核对。
 
 | 范围       | 必须保持／验证                                                                             |
 | ---------- | ------------------------------------------------------------------------------------------ |
@@ -906,7 +906,7 @@ d-123  shortcut  首次显示 11:40:01.130
 
 ## 11. 来源、事实范围与待实施事项
 
-- 当前源码：[background.ts](../src/background.ts)、[ServiceFactory](../src/service-factory.ts)、[popup.tsx](../src/content-script/popup.tsx)、[popup-store.ts](../src/content-script/popup-store.ts)、[ranking service（当前路径）](../src/background/smart-ranking/index.ts)、[ranking policy](../src/background/smart-ranking/policy.ts)、[messages.ts](../src/utils/messages.ts)、[tab-previews.ts](../src/background/tab-previews.ts)、[主题变量](../src/styles/_variables.scss)、[主题解析](../src/utils/use-theme-mode.ts)、[webpack.config.js](../webpack.config.js)。迁移后同步更新这些链接。
+- 当前源码：[background.ts](../src/app/background.ts)、[ServiceFactory](../src/app/services-legacy.ts)、[popup.tsx](../src/ui/switcher/popup.tsx)、[popup-store.ts](../src/ui/switcher/popup-store.ts)、[ranking service（当前路径）](../src/modules/ranking/service.ts)、[ranking policy](../src/modules/ranking/policy.ts)、[messages.ts](../src/platform/messaging/messages-legacy.ts)、[tab-previews.ts](../src/modules/previews/service.ts)、[主题变量](../src/ui/theme/_variables.scss)、[主题解析](../src/ui/theme/use-theme-mode.ts)、[webpack.config.js](../webpack.config.js)。迁移后同步更新这些链接。
 - [idea.md](../idea.md)：产品与算法研究，保留原始想法；本文是当前目录、接口与执行边界的依据。
 - [Chrome 消息通信](https://developer.chrome.com/docs/extensions/develop/concepts/messaging)：前后台异步通信、序列化与响应边界；客户端函数封装不能消除这些语义。
 - [Chrome storage](https://developer.chrome.com/docs/extensions/reference/api/storage)：local／session 生命周期与访问边界。
@@ -919,7 +919,7 @@ d-123  shortcut  首次显示 11:40:01.130
 - [Feature-Sliced Design 的模块／公开 API 原则](https://feature-sliced.design/docs/reference/slices-segments)：参考内聚和公开边界，本项目未采用其完整层级或同层导入规则。
 - [VS Code 源码组织说明](https://github.com/microsoft/vscode/blob/main/.github/instructions/source-code-organization.instructions.md)：参考运行环境与依赖边界，不引入其服务容器或完整目录体系。
 
-文中“当前”来自上述代码基线的静态核对；新接口示例、目录迁移、数据库与诊断入口均尚未实现。目录、存储方向、停用保留／独立清空和初始预算已确认，实际实施及预算校准记录在进度表。本轮只建立 Git 恢复点、开发隔离及文档记录，没有读取用户保存的 Key 或真实浏览数据库；调试编译与静态核对不等于 Chrome 功能验收。
+文中“当前”来自上述代码基线的静态核对；目录归位已按第 4 节完成；新接口示例、数据库与诊断入口尚未实现。目录、存储方向、停用保留／独立清空和初始预算已确认，实际实施及预算校准记录在进度表。本批只调整文件位置、引用与构建映射，没有读取用户保存的 Key 或真实浏览数据库。类型／构建、13 项现有测试、AST 与资源核对均通过，Chrome 功能仍交用户验收。
 
 ## 12. 稳定基线、开发隔离与恢复约定
 
@@ -945,7 +945,7 @@ d-123  shortcut  首次显示 11:40:01.130
 | 配置与数据   | 原有存储保持不变                                               | 独立的权限、设置、Key、截图与运行数据；不自动复制    |
 | 重载         | 现有安装与稳定源码不修改                                       | 仅手动加载／重新加载，不打开浏览器，不监听原重载地址 |
 
-开发分支的 `npm run build:dev` 和 `npm start` 默认输出到当前检出的 `build-dev/`，不再写入稳定安装目录。调试 manifest 使用固定的公开 RSA key，使调试扩展 ID 在重新编译和工作目录变化后保持一致；该 key 不是模型 API Key，也不包含私钥。生产构建的 manifest 与打包方式保持原样，`src/manifest.json` 的功能版本仍为 `20261021.1`。
+开发分支的 `npm run build:dev` 和 `npm start` 默认输出到当前检出的 `build-dev/`，不再写入稳定安装目录。调试 manifest 使用固定的公开 RSA key，使调试扩展 ID 在重新编译和工作目录变化后保持一致；该 key 不是模型 API Key，也不包含私钥。生产构建的 manifest 与打包方式保持原样，`src/app/manifest.json` 的功能版本仍为 `20261021.1`，A 批迁移保持 manifest 内容原样。
 
 独立 ID 允许安装两版扩展；日常稳定版与调试版优先使用不同的 Chrome 配置文件。同一配置文件中启用两版仍可能争用快捷键和网页捏合事件，Git 分支或独立 ID 不能自动消除这些冲突。本轮不加载任何扩展，也不复制稳定版设置或 Key。
 
@@ -961,7 +961,7 @@ npm run build:dev
 
 ### 12.3 分批实施与恢复
 
-- 后续改动只在开发 worktree 的 `refactor/architecture` 分支进行，按进度表拆成可审查的提交；未经授权不开始 A／B／C／E 阶段。
+- 后续改动只在开发 worktree 的 `refactor/architecture` 分支进行，按进度表拆成可审查的提交；A 批已按第 4 节归位；未经授权不开始 B／C／E 阶段。
 - 稳定标签和 master 暂时保留原提交，不移动标签，不覆盖安装目录，不合并未验收的开发结果。
 - 需要查看稳定源码时，直接使用稳定目录；需要独立恢复目录时，从仓库中执行：
 
