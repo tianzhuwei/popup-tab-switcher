@@ -28,11 +28,11 @@ export class TabService {
     if (!TabService.registryInitialization) {
       TabService.registryInitialization = Promise.all([
         SettingsService.getSettings(),
-        getOpenTabs(),
+        getOpenTabState(),
         chrome.storage.local.get(['tabs', 'pinnedTabIds', 'pinRecovery']),
         getSessionInfo(),
       ])
-        .then(([settings, openTabs, saved, session]) => {
+        .then(([settings, { tabs: openTabs, activeTabId }, saved, session]) => {
           const savedTabs: ITab[] = saved.tabs || []
           const savedPins: number[] = saved.pinnedTabIds || []
           const savedRecovery: IPinRecoveryState | undefined = saved.pinRecovery
@@ -51,6 +51,7 @@ export class TabService {
             numberOfTabsToShow: settings.numberOfTabsToShow,
             openTabs,
             savedTabs,
+            activeTabId,
             pinnedTabIds: pins,
             onTabsUpdate: () => TabService.saveRegistry(),
             onPinnedUpdate: () => TabService.saveRegistry(),
@@ -100,16 +101,25 @@ export class TabService {
   static async replaceTab(addedId: number, removedId: number): Promise<void> {
     TabService.refreshRevision += 1
     const registry = await TabService.getTabRegistry()
-    const tab = checkTab(await chrome.tabs.get(addedId))
+    const removed = registry.getTabs().find((tab) => tab.id === removedId)
+    // Replace identity before the lookup so a concurrent removal targets this row.
     TabService.pinRecovery?.replace(removedId, addedId)
-    registry.replaceTab(removedId, tab)
-    TabService.scheduleRegistryRefresh()
+    if (removed) registry.replaceTab(removedId, { ...removed, id: addedId })
+    try {
+      registry.update(checkTab(await chrome.tabs.get(addedId)))
+    } catch (error) {
+      TabService.cancelPinRecovery(addedId, true)
+      registry.remove(addedId)
+      throw error
+    } finally {
+      TabService.scheduleRegistryRefresh()
+    }
   }
 
   private static async refreshRegistry(): Promise<void> {
     const registry = await TabService.getTabRegistry()
     const revision = TabService.refreshRevision
-    const tabs = await getOpenTabs()
+    const { tabs } = await getOpenTabState()
     if (revision !== TabService.refreshRevision) {
       return
     }
@@ -190,7 +200,15 @@ async function getSessionInfo(): Promise<{
   return { id: fallback, legacySameSession: false }
 }
 
-async function getOpenTabs(): Promise<ITab[]> {
+async function getOpenTabState(): Promise<{
+  tabs: ITab[]
+  activeTabId: number | undefined
+}> {
   const windows = await chrome.windows.getAll({ populate: true })
-  return windows.flatMap((window) => window.tabs || []).map(checkTab)
+  return {
+    tabs: windows.flatMap((window) => window.tabs || []).map(checkTab),
+    activeTabId: windows
+      .find((window) => window.focused)
+      ?.tabs?.find((tab) => tab.active)?.id,
+  }
 }

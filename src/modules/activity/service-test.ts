@@ -86,6 +86,36 @@ describe("Activity storage assembly", () => {
     await deleteDB(ACTIVITY_DATABASE_NAME);
   });
 
+  it("retries a failed startup on a later call and shares the recovered service", async () => {
+    let reads = 0;
+    chrome.storage.session.get = (async () => {
+      if (++reads === 1) throw new Error("temporary storage failure");
+      return structuredClone(session);
+    }) as typeof chrome.storage.session.get;
+    const { getActivityService, getActivityStorageStatus } =
+      require("./service") as typeof import("./service");
+    const failed = getActivityService();
+    assert.strictEqual(getActivityService(), failed);
+    assert.strictEqual(await failed, null);
+    assert.strictEqual(reads, 1);
+
+    const retry = getActivityService();
+    assert.notStrictEqual(retry, failed);
+    assert.strictEqual(getActivityService(), retry);
+    services = await retry;
+    assert(services);
+    assert.strictEqual(reads, 2);
+    assert.strictEqual(await getActivityService(), services);
+    assert.deepStrictEqual(getActivityStorageStatus(), {
+      state: "ready",
+      code: null,
+    });
+    assert.strictEqual(
+      (await services.repository.getControl()).collectionEnabled,
+      false
+    );
+  });
+
   it("rotates page and tab identities together at an explicit clear boundary", async () => {
     const { getActivityService } =
       require("./service") as typeof import("./service");

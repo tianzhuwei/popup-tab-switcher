@@ -22,6 +22,9 @@ export function getActivityService(): Promise<IActivityServices | null> {
   if (!initialization) {
     status = { state: "initializing", code: null };
     initialization = initialize().catch((error: unknown) => {
+      // A later caller may retry once storage recovers. Keep concurrent callers
+      // on this attempt, without scheduling retries in the background.
+      initialization = undefined;
       // Do not persist an error about failing storage back into that storage.
       status = {
         state: "unavailable",

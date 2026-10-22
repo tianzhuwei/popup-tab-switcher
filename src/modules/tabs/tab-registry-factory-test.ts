@@ -29,6 +29,33 @@ describe(TabRegistryFactory.name, () => {
       ]
       assert.deepStrictEqual(mapToResult(result), mapToResult(expected))
     })
+
+    it('uses the explicit active tab while retaining saved MRU and pin order', () => {
+      const openTabs = [
+        getTab({ id: 1001, url: 'focused', active: true, windowId: 1 }),
+        getTab({ id: 1002, url: 'background', active: true, windowId: 2 }),
+        getTab({ id: 1003, url: 'older', windowId: 1 }),
+      ]
+      const savedTabs = [
+        getTab({ id: 2003, url: 'older' }),
+        getTab({ id: 2001, url: 'focused' }),
+        getTab({ id: 2002, url: 'background' }),
+      ]
+      const registry = TabRegistryFactory.create({
+        numberOfTabsToShow: 5,
+        openTabs,
+        savedTabs,
+        activeTabId: 1001,
+        pinnedTabIds: [1003],
+      })
+      assert.deepStrictEqual(
+        registry.getTabs().map((tab) => tab.id),
+        [1003, 1002, 1001]
+      )
+      assert.strictEqual(registry.getActive()?.id, 1001)
+      assert.strictEqual(registry.getPreviouslyActive()?.id, 1002)
+      assert.deepStrictEqual(registry.getPinnedTabIds(), [1003])
+    })
   })
 
   describe(`sortTabs`, () => {

@@ -24,6 +24,7 @@ interface IQueueItem {
 }
 
 const MAX_PENDING = 128;
+const CONFIGURE_RETRY_DELAY = 5_000;
 
 /** A bounded backend queue. Display and tab operations never wait for it. */
 export class ActivityCollection {
@@ -32,6 +33,8 @@ export class ActivityCollection {
   private initialized = false;
   private context: IActivityContext | null = null;
   private services: IActivityServices | null = null;
+  private configuringGeneration: number | undefined;
+  private retryAfter = 0;
   private hooks: ICollectionHooks = {};
   private items: IQueueItem[] = [];
   private running = false;
@@ -42,7 +45,8 @@ export class ActivityCollection {
 
   constructor(
     private load = getActivityService,
-    private liveTabs = () => chrome.tabs.query({})
+    private liveTabs = () => chrome.tabs.query({}),
+    private now = Date.now
   ) {}
 
   initialize(hooks: ICollectionHooks): void {
@@ -69,6 +73,12 @@ export class ActivityCollection {
 
   private configure(enabled: boolean): void {
     const generation = this.generation;
+    this.configuringGeneration = generation;
+    const finish = () => {
+      if (this.configuringGeneration !== generation) return;
+      this.configuringGeneration = undefined;
+      this.retryAfter = this.now() + CONFIGURE_RETRY_DELAY;
+    };
     // Start the persistent revision barrier immediately, before a slow queued
     // HMAC/request continuation can try to commit using the old collection round.
     const barrier = (
@@ -88,33 +98,37 @@ export class ActivityCollection {
       });
     this.enqueue(
       async () => {
-        const prepared = await barrier;
-        if (!prepared || generation !== this.generation) return;
-        const { services, control } = prepared;
-        const session = await services.runtime.initialize(control);
-        if (!session || generation !== this.generation) return;
-        const context: IActivityContext = {
-          services,
-          control,
-          session,
-          generation,
-          configRevision: await services.repository.getConfigRevision(),
-        };
-        if (!enabled) {
-          await this.hooks.interrupt?.(context);
-          return;
+        try {
+          const prepared = await barrier;
+          if (!prepared || generation !== this.generation) return;
+          const { services, control } = prepared;
+          const session = await services.runtime.initialize(control);
+          if (!session || generation !== this.generation) return;
+          const context: IActivityContext = {
+            services,
+            control,
+            session,
+            generation,
+            configRevision: await services.repository.getConfigRevision(),
+          };
+          if (!enabled) {
+            await this.hooks.interrupt?.(context);
+            return;
+          }
+          const tabs = await this.liveTabs();
+          if (generation !== this.generation) return;
+          const ids = tabs.flatMap((tab) =>
+            tab.id === undefined ? [] : [tab.id]
+          );
+          if (!(await services.runtime.reconcileTabs(ids, control))) return;
+          await this.hooks.recover?.(context);
+          if (generation === this.generation && !this.clearing)
+            this.context = context;
+        } finally {
+          finish();
         }
-        const tabs = await this.liveTabs();
-        if (generation !== this.generation) return;
-        const ids = tabs.flatMap((tab) =>
-          tab.id === undefined ? [] : [tab.id]
-        );
-        if (!(await services.runtime.reconcileTabs(ids, control))) return;
-        await this.hooks.recover?.(context);
-        if (generation === this.generation && !this.clearing)
-          this.context = context;
       },
-      () => {},
+      finish,
       true
     );
   }
@@ -123,6 +137,16 @@ export class ActivityCollection {
     task: (context: IActivityContext) => Promise<T>
   ): Promise<T | null> {
     if (!this.enabled || this.clearing) return Promise.resolve(null);
+    if (
+      this.initialized &&
+      !this.context &&
+      this.configuringGeneration !== this.generation &&
+      this.now() >= this.retryAfter
+    ) {
+      // Retry on new activity only. Do not retain or replay events dropped while
+      // storage was unavailable, and do not poll an unavailable database.
+      this.configure(true);
+    }
     const generation = this.generation;
     return new Promise((resolve) => {
       this.enqueue(

@@ -2,6 +2,7 @@ import { createSignal, onCleanup, onMount } from "solid-js";
 import { Show } from "solid-js/web";
 import styles from "./settings.module.scss";
 import rankingStyles from "./smart-ranking-settings.module.scss";
+import type { ISettingsResetTarget } from "./settings-reset";
 import { MSwitch } from "../components/m-switch";
 import {
   getSmartRankingSettings,
@@ -25,6 +26,7 @@ import type {
 
 interface IProps {
   active: boolean;
+  onResetReady?: (target: ISettingsResetTarget) => void;
 }
 
 export function SmartRankingSettings(props: IProps) {
@@ -51,10 +53,17 @@ export function SmartRankingSettings(props: IProps) {
   let disposed = false;
   let settingsRevision = 0;
   let operationId = 0;
+  let saving = Promise.resolve();
   let statusTimer: ReturnType<typeof setInterval> | undefined;
   let stopWatching = () => {};
 
   onMount(() => {
+    props.onResetReady?.({
+      prepare: prepareReset,
+      reload: () => {
+        if (!disposed) void loadSettings();
+      },
+    });
     stopWatching = subscribeRankingSettingsChanged(onStorageChanged);
     statusTimer = setInterval(() => void refreshStatus(), 3000);
     void loadSettings();
@@ -261,8 +270,20 @@ export function SmartRankingSettings(props: IProps) {
   }
 
   function onStorageChanged() {
-    if (pending() || dirty || testResult()) return;
+    if (pending() || dirty) return;
     void loadSettings();
+  }
+
+  async function prepareReset() {
+    // Invalidate permission callbacks, loads and Test results before resetting.
+    operationId++;
+    settingsRevision++;
+    dirty = false;
+    setTestResult(undefined);
+    setError("");
+    setPendingAction("load");
+    setPending(true);
+    await saving;
   }
 
   async function loadSettings() {
@@ -308,7 +329,7 @@ export function SmartRankingSettings(props: IProps) {
     setPendingAction(action);
     setPending(true);
     if (action === "save" && !next.enabled) {
-      void performAction(action, next, profiles, operation, revision);
+      runAction();
       return;
     }
     try {
@@ -325,7 +346,7 @@ export function SmartRankingSettings(props: IProps) {
             setPending(false);
             return;
           }
-          void performAction(action, next, profiles, operation, revision);
+          runAction();
         }
       );
     } catch (reason) {
@@ -336,6 +357,17 @@ export function SmartRankingSettings(props: IProps) {
         );
         setPending(false);
       }
+    }
+
+    function runAction() {
+      const completion = performAction(
+        action,
+        next,
+        profiles,
+        operation,
+        revision
+      );
+      if (action === "save") saving = completion;
     }
   }
 

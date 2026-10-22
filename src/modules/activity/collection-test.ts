@@ -168,6 +168,79 @@ describe("Activity collection boundaries", () => {
     assert.strictEqual(collection.getStatus().failures, 1);
   });
 
+  it("retries unavailable startup on new activity with a cooldown and no replay", async () => {
+    let now = 0;
+    let attempts = 0;
+    let available = false;
+    let recovered = 0;
+    collection = new ActivityCollection(
+      async () => {
+        attempts++;
+        return available ? services : null;
+      },
+      async () => [],
+      () => now
+    );
+    collection.initialize({
+      recover: async () => {
+        recovered++;
+      },
+    });
+    collection.setEnabled(true);
+    let staleRuns = 0;
+    const stale = collection.request(async () => ++staleRuns);
+    assert.strictEqual(await stale, null);
+    await collection.whenIdle();
+    assert.strictEqual(attempts, 1);
+    available = true;
+    assert.strictEqual(await collection.request(async () => "too early"), null);
+    assert.strictEqual(attempts, 1);
+
+    now = 5_000;
+    const next = collection.request(
+      async (context) => context.control.dataEpoch
+    );
+    const concurrent = collection.request(async () => "new activity");
+    assert.strictEqual(await next, "epoch");
+    assert.strictEqual(await concurrent, "new activity");
+    assert.strictEqual(attempts, 2);
+    assert.strictEqual(recovered, 1);
+    assert.strictEqual(staleRuns, 0);
+  });
+
+  it("preserves a pause while a startup retry is still loading", async () => {
+    let now = 0;
+    let attempts = 0;
+    let release!: (value: IActivityServices) => void;
+    const retry = new Promise<IActivityServices>((resolve) => {
+      release = resolve;
+    });
+    collection = new ActivityCollection(
+      async () => (++attempts === 1 ? null : retry),
+      async () => [],
+      () => now
+    );
+    let recovered = 0;
+    collection.initialize({
+      recover: async () => {
+        recovered++;
+      },
+    });
+    collection.setEnabled(true);
+    await collection.whenIdle();
+    now = 5_000;
+    const pending = collection.request(async () => "old generation");
+    collection.setEnabled(false);
+    release(services);
+    assert.strictEqual(await pending, null);
+    await collection.whenIdle();
+    assert.strictEqual(recovered, 0);
+    assert.strictEqual(collection.isEnabled(), false);
+    assert.strictEqual(collection.getToken(), null);
+    assert.strictEqual(control.collectionEnabled, false);
+    assert.strictEqual(await collection.request(async () => "paused"), null);
+  });
+
   it("reconciles a new epoch without admitting the task from before the clear", async () => {
     collection.initialize({});
     collection.setEnabled(true);

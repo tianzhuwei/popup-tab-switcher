@@ -12,6 +12,7 @@ import type {
 } from "../../modules/settings/contracts";
 import { MNumberInput } from "../components/m-text-field/m-number-input";
 import { SmartRankingSettings } from "./smart-ranking-settings";
+import { resetSettings, ISettingsResetTarget } from "./settings-reset";
 import { requestPinchPermission } from "../api/switcher";
 import { requestTabPreviewPermission } from "../api/previews";
 import { openDiagnostics, openShortcutSettings } from "../api/settings";
@@ -21,7 +22,7 @@ interface IProps {
   setKeyboardShortcutsEnabled: (enabled: boolean) => void;
   setShortcutsBannerVisible: (visible: boolean) => void;
   setSettingsOptions: (options: Partial<ISettings>) => Promise<void>;
-  restoreDefaultSettings: () => void;
+  restoreDefaultSettings: () => Promise<void>;
 }
 
 interface IThemeOption {
@@ -97,6 +98,8 @@ export function SettingsForm(props: IProps) {
   const [previewPermissionError, setPreviewPermissionError] = createSignal("");
   const [pinchPendingValue, setPinchPendingValue] = createSignal<boolean>();
   const [pinchPermissionError, setPinchPermissionError] = createSignal("");
+  const [resetPending, setResetPending] = createSignal(false);
+  let rankingResetTarget: ISettingsResetTarget | undefined;
 
   return (
     <form>
@@ -262,7 +265,10 @@ export function SettingsForm(props: IProps) {
         isOpen={expandedSection() === "smart-ranking"}
         onToggle={() => toggleSection("smart-ranking")}
       >
-        <SmartRankingSettings active={expandedSection() === "smart-ranking"} />
+        <SmartRankingSettings
+          active={expandedSection() === "smart-ranking"}
+          onResetReady={(target) => (rankingResetTarget = target)}
+        />
       </Section>
 
       {/* Appearance (layout in px) */}
@@ -513,7 +519,8 @@ export function SettingsForm(props: IProps) {
           type="button"
           class={styles.resetRow}
           title="Restore every setting to its default value"
-          onClick={props.restoreDefaultSettings}
+          disabled={resetPending()}
+          onClick={() => void restoreDefaults()}
         >
           <i class={styles.iconInLabel}>restore</i>
           <span class={styles.resetRow__text}>Reset all to defaults</span>
@@ -526,6 +533,18 @@ export function SettingsForm(props: IProps) {
     setExpandedSection((current) =>
       current === section ? undefined : section
     );
+  }
+
+  async function restoreDefaults() {
+    if (resetPending()) return;
+    setResetPending(true);
+    try {
+      await resetSettings(props.restoreDefaultSettings, rankingResetTarget);
+    } catch (error) {
+      console.warn("Could not reset settings", error);
+    } finally {
+      setResetPending(false);
+    }
   }
 
   function toggleTabPreviews() {

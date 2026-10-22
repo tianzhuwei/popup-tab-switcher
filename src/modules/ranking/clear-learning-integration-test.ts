@@ -8,7 +8,6 @@ import type { ITab } from "../tabs/contracts";
 import * as modelClient from "./model-client";
 import * as inferenceRecorder from "../activity/inference-recorder";
 import * as activityCollection from "../activity/collection";
-import * as activityService from "../activity/service";
 
 function deferred() {
   let resolve!: () => void;
@@ -35,7 +34,8 @@ describe("smart ranking learning-data clear", () => {
   const originalFinish = inferenceRecorder.finishRankingInference;
   const originalCollection = activityCollection.setActivityCollectionEnabled;
   const originalRevision = activityCollection.advanceActivityConfigRevision;
-  const originalActivityService = activityService.getActivityService;
+  let activityService: typeof import("../activity/service");
+  let originalActivityService: typeof activityService.getActivityService;
   let ranking: typeof import("./service");
   let local: Record<string, unknown>;
   let session: Record<string, unknown>;
@@ -47,6 +47,7 @@ describe("smart ranking learning-data clear", () => {
   let historyGate: ReturnType<typeof deferred> | undefined;
   let windowGate: ReturnType<typeof deferred> | undefined;
   let removeGate: ReturnType<typeof deferred> | undefined;
+  let recoveryGate: ReturnType<typeof deferred> | undefined;
   let removeFailure: Error | undefined;
   let requestFailure: modelClient.RankingRequestError | undefined;
   let tabs: ITab[];
@@ -99,6 +100,25 @@ describe("smart ranking learning-data clear", () => {
     await settle();
   }
 
+  async function reloadWorker() {
+    await settle();
+    timers.clear();
+    activated = event();
+    Object.assign(chrome.tabs, {
+      onActivated: activated,
+      onCreated: event(),
+      onUpdated: event(),
+      onRemoved: event(),
+      onReplaced: event(),
+    });
+    Object.assign(chrome.windows, { onFocusChanged: event() });
+    Object.assign(chrome.permissions, { onRemoved: event() });
+    delete require.cache[require.resolve("./service")];
+    ranking = require("./service");
+    ranking.initSmartRanking();
+    await flush();
+  }
+
   function candidates() {
     const state = ranking.freezeRankingPlanForActivity(input())!.state as {
       candidates: (IRankingTabFeatures & { domainVisits: number })[];
@@ -107,9 +127,16 @@ describe("smart ranking learning-data clear", () => {
   }
 
   beforeEach(() => {
+    // Other suites reload this module; patch the same instance ranking imports.
+    activityService = require("../activity/service");
+    originalActivityService = activityService.getActivityService;
     requests = 0;
     signals = [];
-    modelGate = historyGate = windowGate = removeGate = undefined;
+    modelGate = undefined;
+    historyGate = undefined;
+    windowGate = undefined;
+    removeGate = undefined;
+    recoveryGate = undefined;
     removeFailure = requestFailure = undefined;
     timers = new Map();
     activated = event();
@@ -209,7 +236,14 @@ describe("smart ranking learning-data clear", () => {
     ranking.initSmartRanking();
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    modelGate?.resolve();
+    historyGate?.resolve();
+    windowGate?.resolve();
+    removeGate?.resolve();
+    recoveryGate?.resolve();
+    await ranking.getSmartRankingSettings();
+    await settle();
     globalThis.chrome = originalChrome;
     globalThis.setTimeout = originalSetTimeout;
     globalThis.clearTimeout = originalClearTimeout;
@@ -239,7 +273,11 @@ describe("smart ranking learning-data clear", () => {
     assert(session.smartRankingCache);
     await ranking.clearSmartRankingLearningData();
     assert.deepStrictEqual(local, preserved);
-    assert.deepStrictEqual(session, { unrelated: "session value" });
+    assert.deepStrictEqual(Object.keys(session).sort(), [
+      "smartRankingRequestControl",
+      "unrelated",
+    ]);
+    assert.strictEqual(session.unrelated, "session value");
     assert.strictEqual(
       (await ranking.getSmartRankingSettings()).config.enabled,
       true
@@ -357,7 +395,10 @@ describe("smart ranking learning-data clear", () => {
       await ranking.requestSmartRankingSnapshot(input());
       await settle();
       const counter = { ...(local.smartRankingDailyUsage as object) };
+      const control = structuredClone(session.smartRankingRequestControl);
       await ranking.clearSmartRankingLearningData();
+      assert.deepStrictEqual(session.smartRankingRequestControl, control);
+      await reloadWorker();
       requestFailure = undefined;
       assert.strictEqual(
         await ranking.requestSmartRankingSnapshot(input()),
@@ -399,7 +440,7 @@ describe("smart ranking learning-data clear", () => {
     session.smartRankingTabRelations = { old: "identity mapping" };
     const savedConfig = local.smartRankingConfig;
     const savedCounter = local.smartRankingDailyUsage;
-    const gate = deferred();
+    const gate = (recoveryGate = deferred());
     let repositoryClears = 0;
     const collectionStates: boolean[] = [];
     Object.assign(activityService, {
@@ -491,5 +532,130 @@ describe("smart ranking learning-data clear", () => {
     assert(local.smartRankingHistory);
     assert(await ranking.requestSmartRankingSnapshot(input()));
     assert.strictEqual(requests, 1);
+  });
+
+  describe("request-control recovery", () => {
+    for (const kind of ["auth", "config", "rate", "network"] as const) {
+      it(`retains ${kind} suppression across a worker restart without exposing credentials`, async () => {
+        await flush();
+        const savedConfig = structuredClone(local.smartRankingConfig);
+        requestFailure = new modelClient.RankingRequestError(
+          "fixture error",
+          kind
+        );
+        await ranking.requestSmartRankingSnapshot(input());
+        assert.strictEqual(requests, 1);
+        const control = structuredClone(session.smartRankingRequestControl);
+        assert(control);
+        assert(!JSON.stringify(control).includes("fixture-key"));
+        requestFailure = undefined;
+        await reloadWorker();
+        assert.strictEqual(
+          await ranking.requestSmartRankingSnapshot(input()),
+          undefined
+        );
+        assert.strictEqual(requests, 1);
+        assert.deepStrictEqual(session.smartRankingRequestControl, control);
+        assert.deepStrictEqual(local.smartRankingConfig, savedConfig);
+        if (kind === "auth" || kind === "config") {
+          assert.match(
+            (await ranking.getSmartRankingSettings()).status.message,
+            /paused until settings change/
+          );
+        }
+      });
+    }
+
+    it("clears a restored authentication pause when new credentials are saved", async () => {
+      await flush();
+      requestFailure = new modelClient.RankingRequestError(
+        "fixture error",
+        "auth"
+      );
+      await ranking.requestSmartRankingSnapshot(input());
+      await reloadWorker();
+      requestFailure = undefined;
+      await ranking.saveSmartRankingConfig({
+        ...defaultSmartRankingConfig,
+        enabled: true,
+        apiKey: "replacement-fixture-key",
+      });
+      assert(await ranking.requestSmartRankingSnapshot(input()));
+      assert.strictEqual(requests, 2);
+      assert(!JSON.stringify(session).includes("replacement-fixture-key"));
+    });
+
+    for (const change of ["apiKey", "provider", "endpoint"] as const) {
+      it(`ignores persisted controls for a different ${change}`, async () => {
+        await flush();
+        requestFailure = new modelClient.RankingRequestError(
+          "fixture error",
+          "auth"
+        );
+        await ranking.requestSmartRankingSnapshot(input());
+        const changed = {
+          ...defaultSmartRankingConfig,
+          enabled: true,
+          apiKey: "fixture-key",
+        };
+        if (change === "apiKey") changed.apiKey = "replacement-fixture-key";
+        if (change === "provider") {
+          changed.provider = "jev";
+          changed.endpoint = defaultSmartRankingProviders.jev.endpoint;
+        }
+        if (change === "endpoint")
+          changed.endpoint =
+            "https://dashscope-intl.aliyuncs.com/compatible-mode/v1/systemone";
+        local.smartRankingConfig = changed;
+        requestFailure = undefined;
+        await reloadWorker();
+        assert(await ranking.requestSmartRankingSnapshot(input()));
+        assert.strictEqual(requests, 2);
+      });
+    }
+
+    it("retains exponential rate backoff while allowing a request after its deadline", async () => {
+      const originalNow = Date.now;
+      let now = originalNow();
+      Date.now = () => now;
+      try {
+        await flush();
+        requestFailure = new modelClient.RankingRequestError(
+          "fixture error",
+          "rate"
+        );
+        await ranking.requestSmartRankingSnapshot(input());
+        const first = session.smartRankingRequestControl as {
+          retryAfter: number;
+          rateLimitDelay: number;
+        };
+        assert.strictEqual(first.retryAfter, now + 60_000);
+        assert.strictEqual(first.rateLimitDelay, 120_000);
+        await reloadWorker();
+        now += 60_001;
+        await ranking.requestSmartRankingSnapshot(input());
+        const second = session.smartRankingRequestControl as typeof first;
+        assert.strictEqual(requests, 2);
+        assert.strictEqual(second.retryAfter, now + 120_000);
+        assert.strictEqual(second.rateLimitDelay, 240_000);
+        await reloadWorker();
+        now += 119_999;
+        requestFailure = undefined;
+        assert.strictEqual(
+          await ranking.requestSmartRankingSnapshot(input()),
+          undefined
+        );
+        assert.strictEqual(requests, 2);
+        now += 2;
+        assert(await ranking.requestSmartRankingSnapshot(input()));
+        assert.strictEqual(requests, 3);
+        assert.strictEqual(
+          (session.smartRankingRequestControl as typeof first).rateLimitDelay,
+          60_000
+        );
+      } finally {
+        Date.now = originalNow;
+      }
+    });
   });
 });

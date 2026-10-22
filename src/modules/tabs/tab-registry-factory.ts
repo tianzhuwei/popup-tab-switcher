@@ -4,6 +4,7 @@ import TabRegistry from './tab-registry'
 interface ITabRegistryFactoryParams {
   openTabs: ITab[]
   savedTabs: ITab[]
+  activeTabId?: number
   numberOfTabsToShow: number
   pinnedTabIds?: number[]
   onTabsUpdate?: (tabs: ITab[]) => void
@@ -15,11 +16,12 @@ export class TabRegistryFactory {
     numberOfTabsToShow,
     openTabs,
     savedTabs,
+    activeTabId,
     pinnedTabIds = [],
     onTabsUpdate,
     onPinnedUpdate,
   }: ITabRegistryFactoryParams): TabRegistry {
-    const tabs = TabRegistryFactory.sortTabs(openTabs, savedTabs)
+    const tabs = TabRegistryFactory.sortTabs(openTabs, savedTabs, activeTabId)
     return new TabRegistry({
       tabs,
       numberOfTabsToShow,
@@ -29,7 +31,11 @@ export class TabRegistryFactory {
     })
   }
 
-  static sortTabs(openTabs: ITab[], savedTabs: ITab[]): ITab[] {
+  static sortTabs(
+    openTabs: ITab[],
+    savedTabs: ITab[],
+    activeTabId?: number
+  ): ITab[] {
     const openKeys = this.getCreationKeys(openTabs)
     const savedKeys = this.getCreationKeys(savedTabs)
     const unmatched = new Map(
@@ -47,7 +53,9 @@ export class TabRegistryFactory {
     // Unmatched tabs retain their strip order; restored tabs retain saved MRU order.
     const tabs = [...unmatched.values(), ...restored]
     for (let i = tabs.length - 1; i >= 0; i -= 1) {
-      if (tabs[i].active) {
+      if (
+        activeTabId === undefined ? tabs[i].active : tabs[i].id === activeTabId
+      ) {
         tabs.push(...tabs.splice(i, 1))
         break
       }

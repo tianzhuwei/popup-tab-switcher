@@ -43,6 +43,7 @@ const HISTORY_KEY = "smartRankingHistory";
 const CACHE_KEY = "smartRankingCache";
 const TAB_RELATIONS_KEY = "smartRankingTabRelations";
 const USAGE_COUNTER_KEY = "smartRankingDailyUsage";
+const REQUEST_CONTROL_KEY = "smartRankingRequestControl";
 const LEARNING_CLEAR_PENDING_KEY = "activityLearningClearPending";
 const REQUEST_INTERVAL = 10_000;
 const CACHE_DURATION = 10 * 60_000;
@@ -68,6 +69,14 @@ interface ICachedRanking {
   probabilities: Record<string, number>;
   confidence: number;
   createdAt: number;
+}
+
+interface IRequestControl {
+  identity: string;
+  paused: boolean;
+  retryAfter: number;
+  rateLimitDelay: number;
+  lastRequest: number;
 }
 
 interface IRankingSnapshot {
@@ -112,6 +121,7 @@ let retryAfter = 0;
 let rateLimitDelay = RETRY_DELAY;
 // Auth/config failures pause requests until the configuration changes.
 let pausedRevision: number | undefined;
+let requestControlIdentity = "";
 let dailyUsage = { day: "", count: 0 };
 let lastObserved: { id: number; domain: string } | undefined;
 let saveQueue = Promise.resolve();
@@ -263,7 +273,10 @@ function initialize(): Promise<void> {
       const session = await chrome.storage.session.get([
         CACHE_KEY,
         TAB_RELATIONS_KEY,
+        REQUEST_CONTROL_KEY,
       ]);
+      requestControlIdentity = await getRequestControlIdentity(config);
+      restoreRequestControl(session[REQUEST_CONTROL_KEY]);
       if (config.enabled) {
         relations.restore(
           session[TAB_RELATIONS_KEY],
@@ -315,12 +328,18 @@ function initialize(): Promise<void> {
           }
         }
       }
-      status = config.enabled
-        ? {
-            state: "waiting",
-            message: "Waiting for a prediction for the active tab.",
-          }
-        : { state: "off", message: "Smart ranking is off." };
+      status =
+        config.enabled && pausedRevision === revision
+          ? {
+              state: "error",
+              message: "Requests are paused until settings change.",
+            }
+          : config.enabled
+          ? {
+              state: "waiting",
+              message: "Waiting for a prediction for the active tab.",
+            }
+          : { state: "off", message: "Smart ranking is off." };
     })().catch(() => {
       if (learningClearPending) setActivityCollectionEnabled(false);
       status = {
@@ -360,6 +379,7 @@ export async function saveSmartRankingConfig(
       if (!(await chrome.permissions.contains({ origins: [origin] })))
         throw new Error("Grant access to the selected provider before saving.");
     }
+    const nextRequestControlIdentity = await getRequestControlIdentity(next);
     await chrome.storage.local.set({
       [CONFIG_KEY]: next,
       [PROVIDERS_KEY]: nextProviders,
@@ -367,6 +387,7 @@ export async function saveSmartRankingConfig(
     await observationQueue;
     config = next;
     providers = nextProviders;
+    requestControlIdentity = nextRequestControlIdentity;
     advanceActivityConfigRevision();
     setActivityCollectionEnabled(next.enabled && !learningClearPending);
     revision += 1;
@@ -378,6 +399,7 @@ export async function saveSmartRankingConfig(
     rateLimitDelay = RETRY_DELAY;
     pausedRevision = undefined;
     lastRequest = 0;
+    await persistRequestControl();
     persistCache();
     if (!next.enabled) {
       relations.clear();
@@ -910,6 +932,7 @@ async function runPrediction(
       message: `Prediction ready. ${dailyUsage.count} requests today.`,
       updatedAt: Date.now(),
     };
+    await persistRequestControl();
     return prediction;
   } catch (error) {
     if (inferenceId && !inferenceFinished) {
@@ -932,6 +955,7 @@ async function runPrediction(
     )
       return;
     handleRequestError(error, request.revision);
+    await persistRequestControl();
   } finally {
     if (timeout !== undefined) clearTimeout(timeout);
   }
@@ -960,6 +984,58 @@ function handleRequestError(error: unknown, requestRevision: number): void {
     retryAfter = Date.now() + RETRY_DELAY;
   }
   status = { state: "error", message };
+}
+
+async function getRequestControlIdentity(
+  value: ISmartRankingConfig
+): Promise<string> {
+  // Session state must not duplicate the credential stored in trusted local storage.
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(
+      JSON.stringify([value.provider, value.endpoint, value.apiKey])
+    )
+  );
+  return Array.from(new Uint8Array(digest), (byte) =>
+    byte.toString(16).padStart(2, "0")
+  ).join("");
+}
+
+function restoreRequestControl(value: unknown): void {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return;
+  const saved = value as IRequestControl;
+  if (
+    saved.identity !== requestControlIdentity ||
+    typeof saved.paused !== "boolean" ||
+    !Number.isFinite(saved.retryAfter) ||
+    saved.retryAfter < 0 ||
+    saved.retryAfter > Date.now() + MAX_RATE_LIMIT_DELAY ||
+    !Number.isFinite(saved.rateLimitDelay) ||
+    saved.rateLimitDelay < RETRY_DELAY ||
+    saved.rateLimitDelay > MAX_RATE_LIMIT_DELAY ||
+    !Number.isFinite(saved.lastRequest) ||
+    saved.lastRequest < 0 ||
+    saved.lastRequest > Date.now()
+  )
+    return;
+  retryAfter = saved.retryAfter;
+  rateLimitDelay = saved.rateLimitDelay;
+  lastRequest = saved.lastRequest;
+  if (saved.paused) pausedRevision = revision;
+}
+
+function persistRequestControl(): Promise<void> {
+  const snapshot: IRequestControl = {
+    identity: requestControlIdentity,
+    paused: pausedRevision === revision,
+    retryAfter,
+    rateLimitDelay,
+    lastRequest,
+  };
+  saveQueue = saveQueue
+    .then(() => chrome.storage.session.set({ [REQUEST_CONTROL_KEY]: snapshot }))
+    .catch(() => {});
+  return saveQueue;
 }
 
 function getDay(): string {
