@@ -1,8 +1,5 @@
-import {
-  getRankingPermissionOrigin,
-  ISmartRankingTestResult,
-  normalizeSmartRankingConfig,
-} from "./config"
+import { getRankingPermissionOrigin, normalizeSmartRankingConfig } from "./config";
+import type { ISmartRankingTestResult } from "./contracts";
 import { requestTabRanking } from "./model-client";
 
 let testing = false;

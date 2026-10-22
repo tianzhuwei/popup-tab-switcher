@@ -1,57 +1,7 @@
+import type { ISettings } from "./contracts";
+import { defaultSettings, getMinimumTabHeight } from "./config";
+
 type LocalStorageArea = chrome.storage.LocalStorageArea;
-
-export type ThemeMode = "auto" | "light" | "dark";
-export type PopupPosition = "center" | "mouse";
-
-export interface ISettings {
-  textScrollDelay: number;
-  textScrollSpeed: number;
-  numberOfTabsToShow: number;
-  themeMode: ThemeMode;
-  isVisualEffectsEnabled: boolean;
-  isPinchGestureEnabled: boolean;
-  isTabPreviewEnabled: boolean;
-  isTabPreviewAutoEnabled: boolean;
-  popupWidth: number;
-  popupPosition: PopupPosition;
-  tabHeight: number;
-  fontSize: number;
-  iconSize: number;
-  opacity: number;
-  isSwitchingToPreviouslyUsedTab: boolean;
-  isStayingOpen: boolean;
-  isHoverSelectingTab: boolean;
-  isShowingTabsFromAllWindows: boolean;
-}
-
-export const defaultSettings: ISettings = {
-  textScrollDelay: 1000,
-  textScrollSpeed: 1,
-  numberOfTabsToShow: 7,
-  themeMode: "auto",
-  isVisualEffectsEnabled: false,
-  isPinchGestureEnabled: false,
-  isTabPreviewEnabled: false,
-  isTabPreviewAutoEnabled: true,
-  popupWidth: 420,
-  popupPosition: "center",
-  tabHeight: 46,
-  fontSize: 16,
-  iconSize: 24,
-  opacity: 100,
-  isSwitchingToPreviouslyUsedTab: true,
-  isStayingOpen: false,
-  isHoverSelectingTab: false,
-  isShowingTabsFromAllWindows: true,
-};
-
-export function getMinimumTabHeight(
-  settings: Pick<ISettings, "fontSize" | "iconSize">
-): number {
-  return Math.ceil(
-    Math.max(46, settings.fontSize * 1.8 + 12, settings.iconSize + 16)
-  );
-}
 
 function normalizeSettings(settings: ISettings): void {
   function normalizeNumber(

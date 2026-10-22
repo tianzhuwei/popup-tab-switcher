@@ -1,6 +1,6 @@
 import assert from 'assert'
 import {TabRegistryFactory} from './tab-registry-factory'
-import {ITab} from './check-tab'
+import type {ITab} from './contracts'
 
 function getTab(params: Partial<ITab>): ITab {
   const result: Partial<ITab> = {active: false, ...params}

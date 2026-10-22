@@ -1,5 +1,7 @@
-import { IHandlers, Message } from "../../platform/messaging/messages-legacy";
-import { IWebsiteGroupingResult } from "./grouping-contracts";
+import type { IHandlers } from "../../platform/messaging/dispatcher";
+import { TabsMessage as Message } from "./contracts";
+import type { ITabsMessages, ITabsResponses } from "./contracts";
+import type { IWebsiteGroupingResult } from "./contracts";
 import { log } from "../../platform/logging/logger";
 import {
   getWebsiteGroupingState,
@@ -7,7 +9,9 @@ import {
   undoWebsiteGrouping,
 } from "./grouping";
 
-export const websiteGroupingHandlers: Partial<IHandlers> = {
+export const websiteGroupingHandlers: Partial<
+  IHandlers<ITabsMessages, ITabsResponses>
+> = {
   [Message.GetWebsiteGroupingState]: async (_message, sender) => {
     const windowId = getOwnerWindowId(sender);
     if (windowId === undefined) return { canUndo: false };

@@ -1,0 +1,128 @@
+import type { ISettings } from "../settings/contracts";
+
+export interface IPopupPoint {
+  x: number;
+  y: number;
+}
+
+export interface IPopupModel {
+  settings: ISettings;
+  tabs: chrome.tabs.Tab[];
+  zoomFactor: number;
+  pinnedTabIds: number[];
+  activeTabId: number | undefined;
+  previousTabId: number | undefined;
+  tabVisitRanks: Record<string, number>;
+  tabProbabilities: Record<string, number>;
+  tabPreviewIds: number[];
+  rankingPending: boolean;
+}
+
+export enum SwitcherMessage {
+  DEMO_SETTINGS = "DEMO_SETTINGS",
+  SELECT_TAB = "SELECT_TAB",
+  OpenPopupFromGesture = "OpenPopupFromGesture",
+  ShowPopupFromGesture = "ShowPopupFromGesture",
+  ProbePopup = "ProbePopup",
+  GetPinchGestureState = "GetPinchGestureState",
+  SetPinchGestureState = "SetPinchGestureState",
+  CLOSE_POPUP = "CLOSE_POPUP",
+  ContentScriptStarted = "ContentScriptStarted",
+  ContentScriptStopped = "ContentScriptStopped",
+  GET_MODEL = "GET_MODEL",
+}
+
+export function demoSettings() {
+  return { type: SwitcherMessage.DEMO_SETTINGS } as const;
+}
+
+export function selectTab(increment: number) {
+  return {
+    type: SwitcherMessage.SELECT_TAB,
+    increment,
+  } as const;
+}
+
+export function openPopupFromGesture(point: IPopupPoint, requestId: string) {
+  return {
+    type: SwitcherMessage.OpenPopupFromGesture,
+    point,
+    requestId,
+  } as const;
+}
+
+export function showPopupFromGesture(point: IPopupPoint, requestId: string) {
+  return {
+    type: SwitcherMessage.ShowPopupFromGesture,
+    point,
+    requestId,
+  } as const;
+}
+
+export function probePopup() {
+  return { type: SwitcherMessage.ProbePopup } as const;
+}
+
+export function getPinchGestureState() {
+  return { type: SwitcherMessage.GetPinchGestureState } as const;
+}
+
+export function setPinchGestureState(enabled: boolean) {
+  return { type: SwitcherMessage.SetPinchGestureState, enabled } as const;
+}
+
+export function closePopup() {
+  return { type: SwitcherMessage.CLOSE_POPUP } as const;
+}
+
+export function contentScriptStarted() {
+  return { type: SwitcherMessage.ContentScriptStarted } as const;
+}
+
+export function contentScriptStopped() {
+  return { type: SwitcherMessage.ContentScriptStopped } as const;
+}
+
+export function getModel(popupId?: string) {
+  return { type: SwitcherMessage.GET_MODEL, popupId } as const;
+}
+
+export interface ISwitcherMessages {
+  [SwitcherMessage.DEMO_SETTINGS]: ReturnType<typeof demoSettings>;
+  [SwitcherMessage.SELECT_TAB]: ReturnType<typeof selectTab>;
+  [SwitcherMessage.OpenPopupFromGesture]: ReturnType<
+    typeof openPopupFromGesture
+  >;
+  [SwitcherMessage.ShowPopupFromGesture]: ReturnType<
+    typeof showPopupFromGesture
+  >;
+  [SwitcherMessage.ProbePopup]: ReturnType<typeof probePopup>;
+  [SwitcherMessage.GetPinchGestureState]: ReturnType<
+    typeof getPinchGestureState
+  >;
+  [SwitcherMessage.SetPinchGestureState]: ReturnType<
+    typeof setPinchGestureState
+  >;
+  [SwitcherMessage.CLOSE_POPUP]: ReturnType<typeof closePopup>;
+  [SwitcherMessage.ContentScriptStarted]: ReturnType<
+    typeof contentScriptStarted
+  >;
+  [SwitcherMessage.ContentScriptStopped]: ReturnType<
+    typeof contentScriptStopped
+  >;
+  [SwitcherMessage.GET_MODEL]: ReturnType<typeof getModel>;
+}
+
+export interface ISwitcherResponses {
+  [SwitcherMessage.DEMO_SETTINGS]: void;
+  [SwitcherMessage.SELECT_TAB]: void;
+  [SwitcherMessage.OpenPopupFromGesture]: boolean;
+  [SwitcherMessage.ShowPopupFromGesture]: boolean;
+  [SwitcherMessage.ProbePopup]: boolean;
+  [SwitcherMessage.GetPinchGestureState]: boolean;
+  [SwitcherMessage.SetPinchGestureState]: void;
+  [SwitcherMessage.CLOSE_POPUP]: void;
+  [SwitcherMessage.ContentScriptStarted]: void;
+  [SwitcherMessage.ContentScriptStopped]: void;
+  [SwitcherMessage.GET_MODEL]: IPopupModel;
+}

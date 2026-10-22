@@ -2,10 +2,9 @@ import { createEffect, createSignal, on, onCleanup } from "solid-js";
 import {
   getWebsiteGroupingState,
   groupTabsByWebsite,
-  sendMessageAndGetResponse,
   undoWebsiteGrouping,
-} from "../../platform/messaging/messages-legacy";
-import { IWebsiteGroupingResult } from "../../modules/tabs/grouping-contracts";
+} from "../api/tabs";
+import type { IWebsiteGroupingResult } from "../../modules/tabs/contracts";
 
 interface IProps {
   isOpen: boolean;
@@ -28,7 +27,7 @@ export function WebsiteGrouping(props: IProps) {
       (isOpen) => {
         const revision = ++requestRevision;
         if (!isOpen) return;
-        void sendMessageAndGetResponse(getWebsiteGroupingState())
+        void getWebsiteGroupingState()
           .then((state) => {
             if (!isDisposed && revision === requestRevision)
               updateUndoAvailability(state?.canUndo || false);
@@ -140,9 +139,9 @@ export function WebsiteGrouping(props: IProps) {
     setFeedback("");
     props.onBusyChange(true);
     try {
-      const result = await sendMessageAndGetResponse(
-        undo ? undoWebsiteGrouping() : groupTabsByWebsite()
-      );
+      const result = await (undo
+        ? undoWebsiteGrouping()
+        : groupTabsByWebsite());
       if (isDisposed) return;
       if (!result)
         throw new Error("The extension is unavailable. Reopen the switcher.");

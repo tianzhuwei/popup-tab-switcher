@@ -1,7 +1,7 @@
 import assert from "assert";
 import { IRankingInput, IRankingTabFeatures } from "./policy";
 import { ITabRelationsState } from "./tab-relations";
-import { ITab } from "../tabs/check-tab";
+import type { ITab } from "../tabs/contracts";
 import { defaultSmartRankingConfig } from "./config";
 
 interface IEvent {

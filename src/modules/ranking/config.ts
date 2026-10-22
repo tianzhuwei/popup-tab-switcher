@@ -1,39 +1,9 @@
-export type RankingProvider = "bailian" | "jev";
-
-export interface ISmartRankingConfig {
-  enabled: boolean;
-  provider: RankingProvider;
-  endpoint: string;
-  apiKey: string;
-}
-
-export interface ISmartRankingProviderConfig {
-  endpoint: string;
-  apiKey: string;
-}
-
-export type ISmartRankingProviders = Record<
+import type {
   RankingProvider,
-  ISmartRankingProviderConfig
->;
-
-export interface ISmartRankingStatus {
-  state: "off" | "unconfigured" | "waiting" | "ready" | "error";
-  message: string;
-  updatedAt?: number;
-}
-
-export interface ISmartRankingSettings {
-  config: ISmartRankingConfig;
-  providers: ISmartRankingProviders;
-  status: ISmartRankingStatus;
-}
-
-export interface ISmartRankingTestResult {
-  ok: boolean;
-  message: string;
-  elapsedMs?: number;
-}
+  ISmartRankingConfig,
+  ISmartRankingProviderConfig,
+  ISmartRankingProviders,
+} from "./contracts";
 
 export const defaultSmartRankingProviders: ISmartRankingProviders = {
   bailian: {

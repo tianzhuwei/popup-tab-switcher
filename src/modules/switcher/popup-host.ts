@@ -1,7 +1,5 @@
-import {
-  probePopup,
-  sendTabMessageAndGetResponse,
-} from "../../platform/messaging/messages-legacy";
+import { probePopup } from "./contracts";
+import { sendTabMessageAndGetResponse } from "../../platform/messaging/transport";
 
 export interface IPopupMessageTarget extends chrome.tabs.MessageSendOptions {
   documentId?: string;
@@ -16,7 +14,7 @@ export async function probePopupHost(
 ): Promise<boolean | undefined> {
   try {
     return (
-      (await sendTabMessageAndGetResponse(
+      (await sendTabMessageAndGetResponse<boolean>(
         tabId,
         probePopup(),
         target,

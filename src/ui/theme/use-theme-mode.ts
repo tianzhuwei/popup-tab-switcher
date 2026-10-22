@@ -1,5 +1,5 @@
 import { createSignal, onCleanup } from "solid-js";
-import { ThemeMode } from "../../modules/settings/settings";
+import type { ThemeMode } from "../../modules/settings/contracts";
 
 /**
  * Tracks the OS color-scheme and resolves the effective theme.

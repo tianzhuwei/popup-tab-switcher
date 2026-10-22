@@ -1,6 +1,6 @@
 import assert from 'assert'
 import {afterEach, beforeEach, describe, it} from 'mocha'
-import {ITab} from './check-tab'
+import type {ITab} from './contracts'
 import TabRegistry from './tab-registry'
 
 describe('Tab initialization', () => {

@@ -25,8 +25,11 @@ transform animation (skipped for reduced motion).
   settings change; rate limits back off exponentially (1 to 30 minutes); other
   failures back off one minute. Prefetches stop after 300 requests per day and
   all requests after 500.
-- `config.ts`: configuration types and official endpoint
-  validation shared with the settings page.
+- `contracts.ts`: pure configuration/status/result types and the unchanged wire
+  messages. This file has no Chrome, storage, network or UI side effects.
+- `config.ts`: pure defaults, normalization and official endpoint validation
+  shared with the settings page. The settings UI uses `ui/api/ranking.ts` for
+  requests; it does not import the background service.
 
 All predicted ordinary candidates are sorted by descending probability into
 the reorderable slots; equal probabilities, including zeros, retain

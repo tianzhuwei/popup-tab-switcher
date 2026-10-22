@@ -1,14 +1,11 @@
 import { batch } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
-import {
-  closeTab,
-  getModel,
-  IPopupRankingUpdate,
-  sendMessageAndGetResponse,
-  togglePinTab,
-} from "../../platform/messaging/messages-legacy";
+import { getPopupModel } from "../api/switcher";
+import { closeTab, togglePinTab } from "../api/tabs";
+import type { IPopupRankingUpdate } from "../../modules/ranking/contracts";
 import { log } from "../../platform/logging/logger";
-import { defaultSettings, ISettings } from "../../modules/settings/settings";
+import { defaultSettings } from "../../modules/settings/config";
+import type { ISettings } from "../../modules/settings/contracts";
 
 interface IStore {
   tabs: chrome.tabs.Tab[];
@@ -53,7 +50,7 @@ export function createPopupStore() {
     isCurrent = () => true,
     popupId?: string
   ) => {
-    const model = await sendMessageAndGetResponse(getModel(popupId), 5000);
+    const model = await getPopupModel(popupId);
     if (!isCurrent()) {
       return;
     }
@@ -119,7 +116,7 @@ export function createPopupStore() {
   };
 
   const togglePin = (tabId: number) => {
-    chrome.runtime.sendMessage(togglePinTab(tabId));
+    togglePinTab(tabId);
     const newPinnedTabIds = new Set(store.pinnedTabIds);
     if (newPinnedTabIds.has(tabId)) {
       newPinnedTabIds.delete(tabId);
@@ -178,7 +175,7 @@ export function createPopupStore() {
     }
     setStore("tabs", newTabs);
     setStore("selectedTabIndex", newSelectedIndex);
-    chrome.runtime.sendMessage(closeTab(tabId));
+    closeTab(tabId);
   };
 
   return {

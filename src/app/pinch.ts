@@ -1,15 +1,13 @@
+import { getPinchGestureState, openPopupFromGesture } from "../ui/api/switcher";
 import {
-  getPinchGestureState,
-  Message,
-  openPopupFromGesture,
-  sendMessageAndGetResponse,
+  SwitcherMessage as Message,
   setPinchGestureState,
-} from "../platform/messaging/messages-legacy"
+} from "../modules/switcher/contracts";
 import {
   createPinchGesture,
   IPinchWindow,
-} from "../modules/switcher/pinch-gesture"
-import uuid from "../platform/uuid"
+} from "../modules/switcher/pinch-gesture";
+import uuid from "../platform/uuid";
 
 const ZOOM_TARGETS = [
   "canvas",
@@ -70,10 +68,7 @@ function initializePinchGesture(): void {
     const request = (async () => {
       try {
         // Local storage is restricted to trusted extension contexts.
-        const value: unknown = await sendMessageAndGetResponse(
-          getPinchGestureState(),
-          1500
-        );
+        const value: unknown = await getPinchGestureState();
         if (disposed || revision !== settingsRevision) return;
         if (typeof value !== "boolean") {
           throw new Error("Pinch gesture state is unavailable");
@@ -263,10 +258,7 @@ function initializePinchGesture(): void {
     if (result !== "open") return;
     const requestId = uuid();
     pinchWindow.__popupTabSwitcherPinchRequest = requestId;
-    void sendMessageAndGetResponse(
-      openPopupFromGesture({ x: event.clientX, y: event.clientY }, requestId),
-      10000
-    )
+    void openPopupFromGesture({ x: event.clientX, y: event.clientY }, requestId)
       .catch((error) => {
         if (isInvalidated(error)) dispose();
       })

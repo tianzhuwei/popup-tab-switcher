@@ -10,17 +10,14 @@ import {
 } from "solid-js";
 import styles from "./popup.scss";
 import {
-  contentScriptStarted,
-  contentScriptStopped,
-  closeTabPreview,
-  createTab,
-  getSmartRankingUpdate,
-  handleMessage,
-  IPopupPoint,
-  Message,
-  sendMessageAndGetResponse,
-  switchTab,
-} from "../../platform/messaging/messages-legacy";
+  notifyContentScriptStarted,
+  notifyContentScriptStopped,
+  subscribePopupCommands,
+} from "../api/switcher";
+import { switchTab, createTab } from "../api/tabs";
+import { closeTabPreview } from "../api/previews";
+import { getSmartRankingUpdate } from "../api/ranking";
+import type { IPopupPoint } from "../../modules/switcher/contracts";
 import { log } from "../../platform/logging/logger";
 import { createPopupStore } from "./popup-store";
 import { PopupTab } from "./popup-tab";
@@ -31,7 +28,7 @@ import { createTabCloseLayout } from "./tab-close-layout";
 import uuid from "../../platform/uuid";
 import { SelectionAndFocus } from "./selection-and-focus";
 import { createThemeMode } from "../theme/use-theme-mode";
-import { getMinimumTabHeight } from "../../modules/settings/settings";
+import { getMinimumTabHeight } from "../../modules/settings/config";
 import { IPinchWindow } from "../../modules/switcher/pinch-gesture";
 
 type ITab = chrome.tabs.Tab;
@@ -165,7 +162,7 @@ function Popup({ element }: IProps) {
     cleanUpListeners = setUpListeners();
     pinchWindow.__popupTabSwitcherPinchPopup = pinchPopup;
     reducedMotion.addEventListener("change", onMotionPreferenceChange);
-    notifyLifecycle(contentScriptStarted());
+    notifyLifecycle(notifyContentScriptStarted);
   });
 
   onCleanup(() => {
@@ -187,7 +184,7 @@ function Popup({ element }: IProps) {
     clearMouseIdleTimeout();
     clearFocusLossTimeout();
     restorePageSelection();
-    notifyLifecycle(contentScriptStopped());
+    notifyLifecycle(notifyContentScriptStopped);
   });
 
   createEffect(() => {
@@ -442,14 +439,9 @@ function Popup({ element }: IProps) {
     onCleanup(() => observer.disconnect());
   }
 
-  function notifyLifecycle(
-    message:
-      | ReturnType<typeof contentScriptStarted>
-      | ReturnType<typeof contentScriptStopped>
-      | ReturnType<typeof closeTabPreview>
-  ): void {
+  function notifyLifecycle(notify: () => Promise<void>): void {
     try {
-      void chrome.runtime.sendMessage(message).catch((error) => {
+      void notify().catch((error) => {
         log("[Popup lifecycle notification unavailable]", error);
       });
     } catch (error) {
@@ -806,7 +798,7 @@ function Popup({ element }: IProps) {
   function requestRankingUpdate(opening: IRankingOpening) {
     if (opening.updateRequested) return;
     opening.updateRequested = true;
-    void sendMessageAndGetResponse(getSmartRankingUpdate(opening.id))
+    void getSmartRankingUpdate(opening.id)
       .then((update) => {
         if (
           !update ||
@@ -898,7 +890,7 @@ function Popup({ element }: IProps) {
     resetManualPreview();
     if (!isDisposed) {
       closeStorePopup();
-      notifyLifecycle(closeTabPreview());
+      notifyLifecycle(closeTabPreview);
     }
   }
 
@@ -1011,13 +1003,13 @@ function Popup({ element }: IProps) {
   }
 
   function switchTo(selectedTab: ITab) {
-    chrome.runtime.sendMessage(switchTab(selectedTab));
+    switchTab(selectedTab);
     closeWithoutAnimation = true;
     closePopup();
   }
 
   function openNewTab() {
-    chrome.runtime.sendMessage(createTab());
+    createTab();
     closeWithoutAnimation = true;
     closePopup();
   }
@@ -1098,14 +1090,12 @@ function Popup({ element }: IProps) {
     document.addEventListener("visibilitychange", onVisibilityChange);
     window.addEventListener("pagehide", dismissInactivePopup);
 
-    const messageListener = handleMessage({
-      [Message.ProbePopup]: async () => isPopupReady(),
-      [Message.DEMO_SETTINGS]: () => requestPopup(),
-      [Message.CLOSE_POPUP]: closePopup,
-      // The lightweight gesture script handles this notification.
-      [Message.SetPinchGestureState]: () => {},
-      [Message.SELECT_TAB]: ({ increment }) => requestPopup(increment),
-      [Message.ShowPopupFromGesture]: async ({ point, requestId }) => {
+    const disposeMessageListener = subscribePopupCommands({
+      probe: async () => isPopupReady(),
+      demo: () => requestPopup(),
+      close: closePopup,
+      select: (increment) => requestPopup(increment),
+      showGesture: async (point, requestId) => {
         if (
           !isPopupReady() ||
           typeof requestId !== "string" ||
@@ -1116,7 +1106,6 @@ function Popup({ element }: IProps) {
         return isPopupReady() && store.isOpen;
       },
     });
-    chrome.runtime.onMessage.addListener(messageListener);
 
     const disposeFixUnfocusedDocumentInPdfFiles =
       fixUnfocusedDocumentInPdfFiles();
@@ -1147,7 +1136,7 @@ function Popup({ element }: IProps) {
       document.removeEventListener("visibilitychange", onVisibilityChange);
       window.removeEventListener("pagehide", dismissInactivePopup);
       try {
-        chrome.runtime.onMessage.removeListener(messageListener);
+        disposeMessageListener();
       } catch {
         // Finish local cleanup even after an extension reload invalidates Chrome APIs.
       }

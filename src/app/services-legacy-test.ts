@@ -1,6 +1,6 @@
 import assert from 'assert'
-import { ServiceFactory } from './services-legacy'
-import { ITab } from '../modules/tabs/check-tab'
+import {ServiceFactory} from './services-legacy'
+import type {ITab} from '../modules/tabs/contracts'
 
 describe('Service factory registry startup', () => {
   const globalNames = ['chrome', 'PRODUCTION', 'self'] as const

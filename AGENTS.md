@@ -44,16 +44,20 @@ src/
 │   ├── settings/
 │   ├── preview/
 │   ├── components/
-│   └── theme/
+│   ├── theme/
+│   └── api/                   # Feature clients; preserve synchronous UI behavior
 ├── modules/                   # Tabs, switcher, ranking, previews, settings
 ├── platform/                  # Chrome helpers, legacy messaging, logging
 ├── assets/                    # Icons and fonts; published URLs stay unchanged
 └── solid-jsx.d.ts
 ```
 
-Phase A only relocates existing code. `app/services-legacy.ts` and
-`platform/messaging/messages-legacy.ts` retain their mixed responsibilities until
-phases B1/B2; do not add new features to these transitional files.
+Phase A relocated existing files and was accepted by the user. B1 adds pure
+feature contracts, UI clients and explicit background message assembly.
+`app/services-legacy.ts` remains transitional until B2; do not extend it.
+UI components call `ui/api` for business operations and may import pure public
+contracts/configuration. Keep selection, locking, cancellation and animation local.
+Permission adapters must call Chrome synchronously within the native click stack.
 
 ## Code Style
 
@@ -65,7 +69,7 @@ phases B1/B2; do not add new features to these transitional files.
 
 ### Imports
 
-- Use relative paths (`../../platform/messaging/messages-legacy`, `./popup-tab`)
+- Use relative paths (`../api/tabs`, `../../modules/tabs/contracts`, `./popup-tab`)
 - Group: SolidJS → local styles → utilities → types
 - Named exports preferred; default exports only for legacy modules
 
@@ -127,8 +131,8 @@ Version in `src/app/manifest.json` follows `YYYYMMDD.N` format:
 
 ## Key Patterns
 
-- **Message passing**: `handleMessage()` + `Message` enum in `platform/messaging/messages-legacy.ts`
-- **Settings**: `ISettings` interface in `modules/settings/settings.ts`, reactive store in popup
+- **Message passing**: feature enums/contracts in `modules/*/contracts.ts`; generic dispatch/transport in `platform/messaging`; registry and handlers in `app/message-handlers.ts`
+- **Settings**: `ISettings` interface in `modules/settings/contracts.ts`, pure defaults in `modules/settings/config.ts`, storage in `modules/settings/settings.ts`
 - **Store**: `createPopupStore()` in `ui/switcher/popup-store.ts` returns reactive state + actions
 - **Shadow DOM**: Popup renders inside shadow root for style isolation
 - **SCSS variables**: Theme colors defined in `src/ui/theme/_variables.scss` via mixins

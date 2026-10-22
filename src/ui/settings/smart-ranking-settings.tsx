@@ -7,17 +7,21 @@ import {
   getSmartRankingSettings,
   setSmartRankingConfig,
   testSmartRankingConfig,
-} from "../../platform/messaging/messages-legacy";
+  requestRankingPermission,
+  subscribeRankingSettingsChanged,
+} from "../api/ranking";
 import {
   defaultSmartRankingConfig,
   defaultSmartRankingProviders,
   getRankingPermissionOrigin,
+  normalizeSmartRankingProviders,
+} from "../../modules/ranking/config";
+import type {
   ISmartRankingConfig,
   ISmartRankingSettings,
   ISmartRankingTestResult,
-  normalizeSmartRankingProviders,
   RankingProvider,
-} from "../../modules/ranking/config";
+} from "../../modules/ranking/contracts";
 
 interface IProps {
   active: boolean;
@@ -48,16 +52,17 @@ export function SmartRankingSettings(props: IProps) {
   let settingsRevision = 0;
   let operationId = 0;
   let statusTimer: ReturnType<typeof setInterval> | undefined;
+  let stopWatching = () => {};
 
   onMount(() => {
-    chrome.storage.onChanged.addListener(onStorageChanged);
+    stopWatching = subscribeRankingSettingsChanged(onStorageChanged);
     statusTimer = setInterval(() => void refreshStatus(), 3000);
     void loadSettings();
   });
   onCleanup(() => {
     disposed = true;
     if (statusTimer !== undefined) clearInterval(statusTimer);
-    chrome.storage.onChanged.removeListener(onStorageChanged);
+    stopWatching();
   });
 
   return (
@@ -225,7 +230,7 @@ export function SmartRankingSettings(props: IProps) {
     const revision = settingsRevision;
     try {
       const settings: ISmartRankingSettings | undefined =
-        await chrome.runtime.sendMessage(getSmartRankingSettings());
+        await getSmartRankingSettings();
       if (
         !props.active ||
         pending() ||
@@ -255,18 +260,8 @@ export function SmartRankingSettings(props: IProps) {
     }
   }
 
-  function onStorageChanged(
-    changes: { [key: string]: chrome.storage.StorageChange },
-    areaName: string
-  ) {
-    if (
-      areaName !== "local" ||
-      (!changes.smartRankingConfig && !changes.smartRankingProviders) ||
-      pending() ||
-      dirty ||
-      testResult()
-    )
-      return;
+  function onStorageChanged() {
+    if (pending() || dirty || testResult()) return;
     void loadSettings();
   }
 
@@ -276,9 +271,7 @@ export function SmartRankingSettings(props: IProps) {
     setPendingAction("load");
     setPending(true);
     try {
-      const settings = await chrome.runtime.sendMessage(
-        getSmartRankingSettings()
-      );
+      const settings = await getSmartRankingSettings();
       if (isCurrentOperation(operation, revision)) applySettings(settings);
     } catch (reason) {
       if (isCurrentOperation(operation, revision)) {
@@ -320,10 +313,9 @@ export function SmartRankingSettings(props: IProps) {
     }
     try {
       // Keep either permission request inside its native button click.
-      chrome.permissions.request(
-        { origins: [permissionOrigin!] },
-        (granted) => {
-          const permissionError = chrome.runtime.lastError;
+      requestRankingPermission(
+        permissionOrigin!,
+        (granted, permissionError) => {
           if (!isCurrentOperation(operation, revision)) return;
           if (permissionError || !granted) {
             reportActionError(
@@ -356,8 +348,9 @@ export function SmartRankingSettings(props: IProps) {
   ) {
     try {
       if (action === "test") {
-        const result: ISmartRankingTestResult =
-          await chrome.runtime.sendMessage(testSmartRankingConfig(next));
+        const result: ISmartRankingTestResult = await testSmartRankingConfig(
+          next
+        );
         if (!isCurrentOperation(operation, revision)) return;
         if (!result || typeof result.ok !== "boolean") {
           throw new Error(
@@ -366,9 +359,7 @@ export function SmartRankingSettings(props: IProps) {
         }
         setTestResult(result);
       } else {
-        const settings = await chrome.runtime.sendMessage(
-          setSmartRankingConfig(next, profiles)
-        );
+        const settings = await setSmartRankingConfig(next, profiles);
         if (!isCurrentOperation(operation, revision)) return;
         if (!settings?.config || !settings.status) {
           throw new Error(

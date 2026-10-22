@@ -1,8 +1,5 @@
 import styles from "../../ui/preview/preview.scss";
-import {
-  getTabPreview,
-  sendMessageAndGetResponse,
-} from "../../platform/messaging/messages-legacy";
+import { getTabPreview } from "../../ui/api/previews";
 
 interface IPreviewTarget {
   channel: string;
@@ -189,9 +186,7 @@ async function showPreview(target: IPreviewTarget) {
   isLoading = true;
 
   try {
-    const preview = await sendMessageAndGetResponse(
-      getTabPreview(target.token, target.tabId)
-    );
+    const preview = await getTabPreview(target.token, target.tabId);
     if (revision !== requestRevision || isDisabled) {
       return;
     }

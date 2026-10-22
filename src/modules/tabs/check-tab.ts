@@ -1,14 +1,6 @@
-type Tab = chrome.tabs.Tab
+import type { ITab } from "./contracts";
 
-/**
- * Internal tab shape used by the registry. checkTab warns about missing API
- * fields before narrowing to this shape; it does not populate those fields.
- * */
-export interface ITab extends Tab {
-  id: number
-  url: string
-  windowId: number
-}
+type Tab = chrome.tabs.Tab
 
 export function checkTab(tab: Tab): ITab {
   if (!tab.id) {

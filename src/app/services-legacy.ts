@@ -1,6 +1,7 @@
 import {getSettings, ISettingsService} from '../modules/settings/settings'
 import TabRegistry from '../modules/tabs/tab-registry'
-import {checkTab, ITab} from '../modules/tabs/check-tab'
+import {checkTab} from '../modules/tabs/check-tab'
+import type {ITab} from '../modules/tabs/contracts'
 import {TabRegistryFactory} from '../modules/tabs/tab-registry-factory'
 import {IPinRecoveryState, PinRecovery} from '../modules/tabs/pin-recovery'
 import {log} from '../platform/logging/logger'

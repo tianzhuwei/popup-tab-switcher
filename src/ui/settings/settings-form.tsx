@@ -4,15 +4,17 @@ import { ISettingsStoreObject } from "./settings-store";
 import { MBanner } from "../components/m-banner/m-banner";
 import styles from "./settings.module.scss";
 import { MSwitch } from "../components/m-switch";
-import {
-  getMinimumTabHeight,
+import { getMinimumTabHeight } from "../../modules/settings/config";
+import type {
   ISettings,
   PopupPosition,
   ThemeMode,
-} from "../../modules/settings/settings";
+} from "../../modules/settings/contracts";
 import { MNumberInput } from "../components/m-text-field/m-number-input";
 import { SmartRankingSettings } from "./smart-ranking-settings";
-import { PINCH_GESTURE_ORIGINS } from "../../modules/switcher/pinch-gesture";
+import { requestPinchPermission } from "../api/switcher";
+import { requestTabPreviewPermission } from "../api/previews";
+import { openShortcutSettings } from "../api/settings";
 
 interface IProps {
   store: ISettingsStoreObject;
@@ -110,10 +112,7 @@ export function SettingsForm(props: IProps) {
           actionMessage="Set up shortcuts"
           onAction={() => {
             props.setShortcutsBannerVisible(false);
-            chrome.tabs.create({
-              active: true,
-              url: "chrome://extensions/shortcuts#:~:text=Popup%20Tab%20Switcher",
-            });
+            openShortcutSettings();
           }}
           onDismiss={() => {
             props.setShortcutsBannerVisible(false);
@@ -531,8 +530,7 @@ export function SettingsForm(props: IProps) {
     }
     try {
       // Keep the permission request inside the native click event.
-      chrome.permissions.request({ origins: ["<all_urls>"] }, (granted) => {
-        const error = chrome.runtime.lastError;
+      requestTabPreviewPermission((granted, error) => {
         if (error || !granted) {
           setPreviewPermissionError(
             error?.message ||
@@ -562,22 +560,18 @@ export function SettingsForm(props: IProps) {
     }
     try {
       // Request directly from the native click, before any asynchronous work.
-      chrome.permissions.request(
-        { origins: PINCH_GESTURE_ORIGINS },
-        (granted) => {
-          const error = chrome.runtime.lastError;
-          if (error || !granted) {
-            setPinchPermissionError(
-              error?.message ||
-                "Website access was not granted. Pinch to open remains off."
-            );
-            setPinchPendingValue(undefined);
-            restorePinchSwitch();
-            return;
-          }
-          void savePinchGesture(true);
+      requestPinchPermission((granted, error) => {
+        if (error || !granted) {
+          setPinchPermissionError(
+            error?.message ||
+              "Website access was not granted. Pinch to open remains off."
+          );
+          setPinchPendingValue(undefined);
+          restorePinchSwitch();
+          return;
         }
-      );
+        void savePinchGesture(true);
+      });
     } catch (error) {
       setPinchPermissionError(String(error));
       setPinchPendingValue(undefined);

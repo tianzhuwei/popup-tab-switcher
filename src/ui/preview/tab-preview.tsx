@@ -1,8 +1,5 @@
 import { createEffect, on, onCleanup, onMount } from "solid-js";
-import {
-  openTabPreview,
-  sendMessageAndGetResponse,
-} from "../../platform/messaging/messages-legacy";
+import { openTabPreview } from "../api/previews";
 
 interface IProps {
   element: HTMLElement;
@@ -124,7 +121,7 @@ export function TabPreview(props: IProps) {
     sessionPending = true;
     token = undefined;
     clearPreview();
-    void sendMessageAndGetResponse(openTabPreview())
+    void openTabPreview()
       .then(
         (session) => {
           if (disposed || sessionRefreshRequested) return;

@@ -1,5 +1,5 @@
 import assert from "assert";
-import { ITab } from "../tabs/check-tab";
+import type { ITab } from "../tabs/contracts";
 import { parseRankingResponse } from "./model-client";
 import { TabRelations } from "./tab-relations";
 import {

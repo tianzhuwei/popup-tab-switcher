@@ -189,14 +189,15 @@ src/
 │   ├── settings/              # 设置表单与编辑状态
 │   ├── preview/               # 截图卡片与 iframe 展示
 │   ├── components/            # 通用控件与图标
-│   └── theme/                 # 主题、公共样式与全局 CSS
+│   ├── theme/                 # 主题、公共样式与全局 CSS
+│   └── api/                   # 功能客户端与可释放的消息／设置订阅
 ├── modules/                   # tabs、switcher、ranking、previews、settings
 ├── platform/                  # Chrome 适配、过渡消息与日志
 ├── assets/                    # 图标与字体
 └── solid-jsx.d.ts
 ```
 
-本批只完成文件归位与路径适配。`app/services-legacy.ts` 和 `platform/messaging/messages-legacy.ts` 暂时保留原职责，后续按文档收敛；尚未新增功能 API 或学习数据库。
+目录归位与 B1 功能接口已完成：纯类型和现有消息契约归各功能的 `contracts.ts`，前端调用集中到 `ui/api`，通用传输／分发留在 `platform/messaging`，后台处理装配位于 `app/message-handlers.ts`。旧消息文件已移除。`app/services-legacy.ts` 仍保留原初始化和持久化职责，B2 再收敛；尚未引入学习数据库或改动排序策略。
 
 | 命令                                                       | 用途                                      |
 | ---------------------------------------------------------- | ----------------------------------------- |
@@ -209,7 +210,7 @@ src/
 
 调试构建使用独立名称 `Popup Tab Switcher - Debug` 和固定扩展 ID，输出到当前工作区的 `build-dev/`；不会覆盖已有稳定版，也不会打开 Chrome 或自动重新加载扩展。手动加载／重新加载即可。调试版的设置、权限、Key 和缓存与稳定版独立，建议放在单独的 Chrome 配置文件中使用，避免快捷键与捏合手势冲突。
 
-当前稳定点、开发 worktree、恢复方式和后续实施状态见 [架构与数据契约](docs/architecture-and-data-contracts.md#12-稳定基线开发隔离与恢复约定) 和 [实施进度](docs/implementation-progress.md)。目录归位已完成，接口／职责收敛和新数据功能尚未开始；Chrome 行为待用户手动验收。
+当前稳定点、开发 worktree、恢复方式和后续实施状态见 [架构与数据契约](docs/architecture-and-data-contracts.md#12-稳定基线开发隔离与恢复约定) 和 [实施进度](docs/implementation-progress.md)。目录归位已由用户验收，B1 接口开发完成待手动验证；B2 职责收敛与新数据功能尚未开始。
 
 扩展版本以 `src/app/manifest.json` 为准，采用 `YYYYMMDD.N` 格式。`npm run lint` 仍保留，但目前未附项目规则配置，不作为现成的检查入口。
 

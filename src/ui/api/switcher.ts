@@ -1,0 +1,72 @@
+import * as messages from "../../modules/switcher/contracts";
+import type {
+  IPopupModel,
+  IPopupPoint,
+} from "../../modules/switcher/contracts";
+import { PINCH_GESTURE_ORIGINS } from "../../modules/switcher/pinch-gesture";
+import { handleMessage } from "../../platform/messaging/dispatcher";
+import {
+  sendMessage,
+  sendMessageAndGetResponse,
+} from "../../platform/messaging/transport";
+import {
+  requestPermissions,
+  PermissionCallback,
+} from "../../platform/chrome/permissions";
+
+export function getPopupModel(popupId?: string): Promise<IPopupModel> {
+  return sendMessageAndGetResponse(messages.getModel(popupId), 5000);
+}
+
+export function getPinchGestureState(): Promise<boolean> {
+  return sendMessageAndGetResponse(messages.getPinchGestureState(), 1500);
+}
+
+export function openPopupFromGesture(point: IPopupPoint, requestId: string) {
+  return sendMessageAndGetResponse<boolean>(
+    messages.openPopupFromGesture(point, requestId),
+    10000
+  );
+}
+
+export function notifyContentScriptStarted() {
+  return sendMessage(messages.contentScriptStarted());
+}
+
+export function notifyContentScriptStopped() {
+  return sendMessage(messages.contentScriptStopped());
+}
+
+export function requestPinchPermission(callback: PermissionCallback): void {
+  requestPermissions({ origins: PINCH_GESTURE_ORIGINS }, callback);
+}
+
+interface IPopupCommands {
+  probe: () => Promise<boolean>;
+  demo: () => void | Promise<void>;
+  close: () => void;
+  select: (increment: number) => void | Promise<void>;
+  showGesture: (point: IPopupPoint, requestId: string) => Promise<boolean>;
+}
+
+export function subscribePopupCommands(commands: IPopupCommands) {
+  const listener = handleMessage<
+    messages.ISwitcherMessages,
+    messages.ISwitcherResponses
+  >(
+    {
+      [messages.SwitcherMessage.ProbePopup]: commands.probe,
+      [messages.SwitcherMessage.DEMO_SETTINGS]: commands.demo,
+      [messages.SwitcherMessage.CLOSE_POPUP]: commands.close,
+      // The lightweight gesture script handles the same notification.
+      [messages.SwitcherMessage.SetPinchGestureState]: () => {},
+      [messages.SwitcherMessage.SELECT_TAB]: ({ increment }) =>
+        commands.select(increment),
+      [messages.SwitcherMessage.ShowPopupFromGesture]: ({ point, requestId }) =>
+        commands.showGesture(point, requestId),
+    },
+    { messageTypes: Object.values(messages.SwitcherMessage) }
+  );
+  chrome.runtime.onMessage.addListener(listener);
+  return () => chrome.runtime.onMessage.removeListener(listener);
+}

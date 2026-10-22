@@ -1,4 +1,4 @@
-import { ITab } from "../tabs/check-tab";
+import type { ITab } from "../tabs/contracts";
 
 // Keep candidate selection, model context and promotion rules in this module.
 const MAX_CANDIDATES = 20;

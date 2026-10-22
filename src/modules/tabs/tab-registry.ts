@@ -1,5 +1,5 @@
 /* eslint-disable no-restricted-globals */
-import {ITab} from './check-tab'
+import type {ITab} from './contracts'
 import {log} from '../../platform/logging/logger'
 
 interface ITabRegistryOptions {

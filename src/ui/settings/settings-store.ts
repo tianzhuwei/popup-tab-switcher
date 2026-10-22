@@ -1,18 +1,11 @@
 import {createStore} from 'solid-js/store'
-import {ISettings} from '../../modules/settings/settings'
-
-export interface IStoreSettingsService {
-  update(settings: Partial<ISettings>): Promise<void>
-  reset(): Promise<void>
-  getSettingsObject(): Promise<ISettings>
-  preview?: () => void
-}
+import type {ISettings, ISettingsClient} from '../../modules/settings/contracts'
 
 interface ISettingsStoreProps {
   areShortcutsEnabled: boolean
   isShortcutsBannerVisible: boolean
   initialSettings: ISettings
-  settingsService: IStoreSettingsService
+  settingsService: ISettingsClient
 }
 
 export interface ISettingsStore {

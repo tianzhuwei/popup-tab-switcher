@@ -1,16 +1,7 @@
 import { ServiceFactory } from "../../app/services-legacy";
-import { ITab } from "../tabs/check-tab";
-import {
-  defaultSmartRankingConfig,
-  defaultSmartRankingProviders,
-  getRankingPermissionOrigin,
-  ISmartRankingConfig,
-  ISmartRankingSettings,
-  ISmartRankingStatus,
-  isValidRankingProbabilitySum,
-  normalizeSmartRankingConfig,
-  normalizeSmartRankingProviders,
-} from "./config";
+import type { ITab } from "../tabs/contracts";
+import { defaultSmartRankingConfig, defaultSmartRankingProviders, getRankingPermissionOrigin, isValidRankingProbabilitySum, normalizeSmartRankingConfig, normalizeSmartRankingProviders } from "./config";
+import type { ISmartRankingConfig, ISmartRankingSettings, ISmartRankingStatus } from "./contracts";
 import { TabRelations } from "./tab-relations";
 import { RankingRequestError, requestTabRanking } from "./model-client";
 import {

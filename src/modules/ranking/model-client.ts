@@ -1,4 +1,5 @@
-import { getRankingPermissionOrigin, ISmartRankingConfig } from "./config"
+import { getRankingPermissionOrigin } from "./config";
+import type { ISmartRankingConfig } from "./contracts";
 
 interface IRankingResponse {
   probabilities: Record<string, number>;

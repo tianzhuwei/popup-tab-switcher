@@ -1,8 +1,5 @@
 import { ServiceFactory } from "../../app/services-legacy";
-import {
-  IWebsiteGroupingResult,
-  IWebsiteGroupingState,
-} from "./grouping-contracts";
+import type { IWebsiteGroupingResult, IWebsiteGroupingState } from "./contracts";
 
 interface ICreatedGroup {
   id?: number;

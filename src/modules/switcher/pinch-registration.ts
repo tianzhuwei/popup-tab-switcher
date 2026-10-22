@@ -1,6 +1,6 @@
 import { ServiceFactory } from "../../app/services-legacy";
 import { log } from "../../platform/logging/logger";
-import { setPinchGestureState } from "../../platform/messaging/messages-legacy";
+import { setPinchGestureState } from "./contracts";
 import { PINCH_GESTURE_ORIGINS } from "./pinch-gesture";
 
 const SCRIPT_ID = "popup-tab-switcher-pinch";

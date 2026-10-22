@@ -1,4 +1,4 @@
-import { ITab } from './check-tab'
+import type { ITab } from './contracts'
 import TabRegistry from './tab-registry'
 
 interface ITabRegistryFactoryParams {

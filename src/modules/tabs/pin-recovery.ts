@@ -1,4 +1,4 @@
-import {ITab} from './check-tab'
+import type {ITab} from './contracts'
 
 interface IRecoveryTab {
   url: string

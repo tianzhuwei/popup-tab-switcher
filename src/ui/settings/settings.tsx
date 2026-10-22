@@ -1,13 +1,14 @@
 import { render } from "solid-js/web";
 import { createEffect, onCleanup, onMount } from "solid-js";
 import styles from "./settings.module.scss";
-import {
-  createSettingsStore,
-  ISettingsStore,
-  IStoreSettingsService,
-} from "./settings-store";
+import { createSettingsStore, ISettingsStore } from "./settings-store";
 import { SettingsForm } from "./settings-form";
-import areShortcutsSet from "../../platform/chrome/shortcuts";
+import {
+  areShortcutsSet,
+  getShortcutsBannerSeen,
+  markShortcutsBannerSeen,
+} from "../api/settings";
+import type { ISettingsClient } from "../../modules/settings/contracts";
 import { createThemeMode } from "../theme/use-theme-mode";
 
 interface ISettingsProps {
@@ -71,9 +72,7 @@ function Settings(props: ISettingsProps) {
   );
 }
 
-export async function renderSettingsPage(
-  settingsService: IStoreSettingsService
-) {
+export async function renderSettingsPage(settingsService: ISettingsClient) {
   const [initialSettings, areShortcutsEnabled, shortcutsBannerSeen] =
     await Promise.all([
       settingsService.getSettingsObject(),
@@ -82,7 +81,7 @@ export async function renderSettingsPage(
     ]);
   const isShortcutsBannerVisible = !areShortcutsEnabled && !shortcutsBannerSeen;
   if (isShortcutsBannerVisible) {
-    chrome.storage.local.set({ shortcutsBannerSeen: true });
+    markShortcutsBannerSeen();
   }
   const settingsStore = createSettingsStore({
     settingsService,
@@ -91,11 +90,4 @@ export async function renderSettingsPage(
     isShortcutsBannerVisible,
   });
   render(() => <Settings settingsStore={settingsStore} />, document.body);
-}
-
-async function getShortcutsBannerSeen(): Promise<boolean> {
-  const { shortcutsBannerSeen } = await chrome.storage.local.get(
-    "shortcutsBannerSeen"
-  );
-  return Boolean(shortcutsBannerSeen);
 }
