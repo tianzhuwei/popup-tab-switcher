@@ -214,7 +214,7 @@ C1 的独立 IndexedDB 底座已接入 C2 决策记录闭环：后台负责采�
 
 调试构建使用独立名称 `Popup Tab Switcher - Debug` 和固定扩展 ID，输出到当前工作区的 `build-dev/`；不会覆盖已有稳定版，也不会打开 Chrome 或自动重新加载扩展。手动加载／重新加载即可。调试版的设置、权限、Key 和缓存与稳定版独立，建议放在单独的 Chrome 配置文件中使用，避免快捷键与捏合手势冲突。
 
-当前稳定点、开发 worktree、恢复方式和后续实施状态见 [架构与数据契约](docs/architecture-and-data-contracts.md#12-稳定基线开发隔离与恢复约定) 和 [实施进度](docs/implementation-progress.md)。A、B1、B2、C1 已由用户验收；本批 C2 调试版本为 **20261022.3**，具体检查、提交与人工验收状态以进度文档为准。
+当前稳定点、开发 worktree、恢复方式和后续实施状态见 [架构与数据契约](docs/architecture-and-data-contracts.md#12-稳定基线开发隔离与恢复约定) 和 [实施进度](docs/implementation-progress.md)。A、B1、B2、C1、C2 已由用户验收；当前 C2 调试版本为 **20261022.3**，具体检查、提交与人工验收状态以进度文档为准。
 
 扩展版本以 `src/app/manifest.json` 为准，采用 `YYYYMMDD.N` 格式。`npm run lint` 仍保留，但目前未附项目规则配置，不作为现成的检查入口。
 

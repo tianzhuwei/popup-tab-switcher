@@ -52,7 +52,7 @@ src/
 └── solid-jsx.d.ts
 ```
 
-Phases A, B1, B2 and C1 were accepted by the user. C2 connects the activity
+Phases A, B1, B2, C1 and C2 were accepted by the user. C2 connects the activity
 storage foundation to browser events, predictions and actual popup decisions.
 Diagnostics UI/export remains C3; prediction policy changes remain E.
 `app/services-legacy.ts` is removed. Settings and tab services own initialization
