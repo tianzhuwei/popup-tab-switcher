@@ -1,10 +1,10 @@
 # 模块组织、功能接口与智能排序数据契约
 
-状态：**A、B1、B2 已由用户验收；C1 数据存储底座开发完成待用户验收。采集与算法功能尚未接入。** 更新时间：2026-10-22。稳定源码基线：`bf002b2`（`20261021.1`）；本批调试版本：`20261022.2`，代码提交 `c9a9728`。实施状态统一记录在 [实施进度](implementation-progress.md)。
+状态：**A、B1、B2、C1 已由用户验收；C2 决策记录闭环开发完成待用户验收。诊断入口与算法迭代尚未开始。** 更新时间：2026-10-22。稳定源码基线：`bf002b2`（`20261021.1`）；本批调试版本：`20261022.3`，代码提交 `4f0214f`。实施状态统一记录在 [实施进度](implementation-progress.md)。
 
 本文是工程设计与后续执行参考，覆盖目标目录、功能接口、运行环境、状态归属、文件迁移、数据字段、存储生命周期、调试追踪和分阶段验收。`idea.md` 保留产品想法与算法研究；本文记录当前工程方案。
 
-**本批完成 C1：独立数据库、记录契约、事务仓储、保留策略和身份映射。** 原消息、模型输入、权限时机、排序语义和界面保持；真实采集留 C2，诊断入口留 C3。28 项针对性代码测试、类型检查与调试构建通过，Chrome 由用户验收。容量与保留窗口是初始预算，不承诺留足 30 天。
+**C1 已验收，本批接入 C2 决策记录闭环。** 原功能消息兼容，新增有界追踪消息；模型输入、权限时机、排序语义和界面保持。诊断入口留 C3，算法迭代留 E。
 
 本版替代此前“运行环境在外、功能在内”的目标目录，以及“一个功能目录同时包含 UI”的中间方案。旧方案不再是迁移依据。本文保留当前实现事实与既有数据契约，并用第 3、4、10 节统一新的工程边界。
 
@@ -466,7 +466,7 @@ interface IRankingResult {
 | `ui/theme/apply-theme.ts`                                                                 | 多渲染根的统一应用与释放机制；保留现有主题传输方式               | B                         |
 | `modules/activity/contracts.ts / identity.ts / runtime.ts / service.ts`                  | 记录契约、页面／实例身份与后台初始化                             | C1 已实现，见第 4.9 节    |
 | `modules/activity/database.ts / repository.ts / retention.ts`                             | 学习数据库、schema／索引、关系、版本、清理与事务仓储             | C1 已实现，不另建空层次   |
-| `modules/activity/collector.ts / decision-recorder.ts`                                    | 实际行为、冻结决策、渲染与结果采集                               | C2 按实际接入需要创建     |
+| `modules/activity/collector.ts / decision-recorder.ts`                                    | 实际行为、冻结决策、渲染与结果采集                               | C2 已接入，见第 4.10 节     |
 | `modules/activity/diagnostics/`                                                           | 查询、时间线、受控导出和结构化诊断记录                           | 查询导出                  |
 | `platform/storage/`                                                                       | 仅提取无业务含义且实际复用的连接／事务基础工具                   | 按需，不强制包装所有 CRUD |
 | `ui/settings/diagnostics.tsx`                                                             | 本地诊断 UI，功能经 activity API 调用                            | 查询导出，界面另行确认    |
@@ -525,9 +525,33 @@ B2 源码／构建版本为 `20261022.1`，代码提交 `e72d5c0`。33 项有针
 | `modules/activity/runtime.ts` | 独立 session、worker 与标签实例映射 | 不订阅 Chrome 事件；由 C2 在观察前核对 live tabs |
 | `modules/activity/service.ts` | 初始化合并、错误隔离和后台诊断状态 | 现有监听注册后异步启动，不阻塞浮窗 |
 
-C1 默认 `collectionEnabled=false`，不会读取排序配置来开启采集，不会创建行为事件、候选快照或推理记录。`getPending()` 只读查询待续接记录，不把未知状态判为用户取消。所有者校验、旧运行期中断收尾、停用时取消推理以及停用／恢复与现有开关的协调，仍由 C2 接入；诊断 UI／导出留 C3。后台仓储 API 不通过任意读写消息暴露给网页。
+C1 交付时默认 `collectionEnabled=false`，未采集行为或决策。C2 随现有 Smart ranking 开关协调采集、所有者核对和待续接记录管理，见下节；诊断 UI／导出留 C3。后台仓储 API 不通过任意读写消息暴露给网页。
 
 本批不新增 `platform/storage`：当前只有一个业务库，没有复用需要。运行依赖锁定 `idb@8.0.4`，`fake-indexeddb@6.2.6` 只供本地代码检查，不进入扩展 bundle。事务完成和升级连接管理遵循 [idb 官方 API](https://github.com/jakearchibald/idb#api)。
+
+### 4.10 C2 决策闭环的实际接入
+
+| 文件 | 职责与边界 |
+| --- | --- |
+| `modules/activity/collection.ts` | 有界串行后台写队列；开关轮次即时失效、数据库 revision 屏障、恢复／中断装配；失败不阻塞原功能 |
+| `modules/activity/collector.ts` | 独立订阅原始 Chrome 标签／窗口事件，合格页面身份与焦点区间估计，不借用可能跳过事件的 MRU 处理器 |
+| `modules/activity/trace-contracts.ts`、`handlers.ts` | BeginDecision／RecordDecision／ProbeDecision 类型化边界；sender、顶层 frame、文档、producer、epoch／revision 与候选所有权校验 |
+| `modules/activity/decision-recorder.ts` | 冻结候选／特征，实际展示和锁定，意图／激活事实，推理关联与 session journal 恢复；不执行或重放浏览器动作 |
+| `modules/activity/inference-recorder.ts`、`versions.ts` | 实际模型请求记录，缓存复用 inferenceId，原始有效概率／最终概率和变换、受控错误与版本；Test 示例请求不采集 |
+| `ui/api/activity.ts`、`ui/switcher/decision-trace.ts` | 本文档 producer、同 ID 有限补传、实际列表版本与低频计数；选择动作立即发送，遥测补传不会重放动作 |
+| `app/background.ts`、功能 handlers | 保留现有初始化与浏览器动作，显式装配采集及恢复；GET_MODEL、SWITCH_TAB、补排只加可选元数据 |
+
+实际传输保留原 GET_MODEL／补排形状，增加可选 `rankingTrace`；epoch／collectionRevision 通过独立 BeginDecision 握手返回，握手不阻塞 GET_MODEL。不可变 decisionId 对应初始上下文，inferenceId 对应一次真实模型请求，displayRevision 对应实际渲染；不额外填造第 3.4 节示意接口的 contextRevision／resultRevision。
+
+请求开始即关联 decision 与 inference，因失败或两秒期限未交付的请求也能定位。`inferenceLinks.status` 增加 `requested`；交付、采用和未采用分别记录，实际已采用事实不被迟到重复回执降级。旧缓存缺 inferenceId 时保留原显示，并标记来源缺口。输入／输出记录不增加模型请求字段，也不改变排序、缓存期限或请求次数。
+
+UI 仅在 DOM 行与本地列表一致时记录展示；初始选择完成后才发回执。固定／关闭行及成功补排递增 displayRevision，纯选中变化只记操作。footer 无高亮时 selectedTabKey 为 null。设置演示不采集；分组是非终结动作，不能关闭浮窗或覆盖随后选择。关闭后的选择收尾不重复生成取消；API resolve、真实 onActivated 与 already_current 分开。只收到意图不能让后来的 SWITCH_TAB 被错误去重，只有实际动作请求才建立激活关联。
+
+后台事件只采集公开合格页面，跨无痕／排除页、停用和失焦打断观察链；不把未知 Chrome 切换猜成 popup_confirm。焦点时长是前一已知区间的估计：切换／导航／窗口焦点事件链接 previousTabKey／previousPageKey，关闭／失焦链接自身区间；不是阅读时长，时间异常保留 unknown。URL 变化本身不证明新文档，navigationKind 保持 unknown；文档校验使用 documentId，缺失时以 producer 身份降级，不依赖 SPA URL 相等。
+
+C2 沿用旧域名统计和 session 关系作为当前模型特征，并冻结实际数值；未将旧统计伪造成新事件。`legacy_feature_lineage_unavailable` 明确这些特征还不能仅从新库 observationSeq 重建。候选上限 200、展示版本上限 128，快照受 128 KB 限制；截断、丢回执和缺预测来源都有缺失标记，不改变真实 UI 候选。
+
+`activityDecisionJournal` 只保存有界 owner／私有实例映射、轮次与选择状态，不含原始 URL／Key。worker 恢复时查询具体文档与 opening，确认仍打开才续接；无法确认或新 runtime 标 interrupted／unknown，未完成请求不重放。停用管理事务只收尾已接纳记录，仍拒绝新增浏览记录。producer 回执台账及 configRevision 保存在现有 meta 并计入预算，没有新 store 或权限；原始数据与 Key、截图的清理职责保持分离。
 
 ## 5. 数据模型的基础约定
 
@@ -839,7 +863,7 @@ decision_attempted
 | 现有位置                                            | 后续接法                                                                                  |
 | --------------------------------------------------- | ----------------------------------------------------------------------------------------- |
 | `requestPopup()` 先创建 opening，再发 GET_MODEL     | 沿用 opening ID 关联 decision_attempted；失败也能诊断，但不算展示                         |
-| `GET_MODEL` 与后台快照                              | 返回附带 epoch、上下文版本和 inference 引用；不把 GET_MODEL 响应当曝光                    |
+| `GET_MODEL` 与后台快照                              | 返回附带 inference 引用；epoch／revision 由独立非阻塞握手返回；不把 GET_MODEL 响应当曝光                    |
 | UI 真正提交初始／更新列表之后（当前在 popup-store） | 收敛政策后仍由 UI 确认实际 orderedTabKeys 与 displayRevision；后台结果不能代替展示回执    |
 | `applyRankingUpdate()`                              | 成功才记 ranking_applied；被锁定等丢弃时记明确原因                                        |
 | 第一次键盘／鼠标／滚动锁定                          | 记录 lockReason 与当前 displayRevision，不发送高频移动坐标                                |
@@ -902,8 +926,8 @@ d-123  shortcut  首次显示 11:40:01.130
 | A：归位（已验收）  | 按第 4 节移动、最小导入／构建／资源映射适配；列明过渡例外      | 产物 URL、入口、样式处理、权限、配置不变；每组可独立审查          |
 | B1：接口（已验收） | 功能契约、前端客户端、后台路由与模块装配                       | 原消息兼容；没有新增无意义的 RPC；前端不引入后台实现／Key         |
 | B2：职责（已验收） | 排序政策收敛、前端本地控制器、配置／标签服务接管、主题统一接入 | 单一规则来源，清除旧桥接与 legacy；保留即时响应和完整行为         |
-| C1：数据底座（本批） | epoch、数据库、schema、仓储、保留策略、身份映射              | 能持久化、去重、恢复、清理；失败不阻塞 UI；Key 与现有存储不受影响 |
-| C2：记录闭环       | 行为、候选／特征、推理、实际展示、锁定、意图与结果             | 完整决策可串起全链路；缺失明确标记；预测输入和排序行为保持        |
+| C1：数据底座（已验收） | epoch、数据库、schema、仓储、保留策略、身份映射              | 能持久化、去重、恢复、清理；失败不阻塞 UI；Key 与现有存储不受影响 |
+| C2：记录闭环（本批） | 行为、候选／特征、推理、实际展示、锁定、意图与结果             | 完整决策可串起全链路；缺失明确标记；预测输入和排序行为保持        |
 | C3：诊断入口       | 时间线、单次调试包、JSONL 导出                                 | 能解释一次未排序／未采用原因；界面按单独确认的方案接入            |
 | E：效果迭代        | 基线、个人模型、System One 记忆／融合                          | 按时间先预测再更新；同时比较命中、召回、可用率、成本和操作体验    |
 
