@@ -54,9 +54,10 @@ src/
 └── solid-jsx.d.ts
 ```
 
-Phases A, B1, B2, C1 and C2 were accepted by the user. C2 connects the activity
+Phases A, B1, B2, C1, C2 and C3 were accepted by the user. C2 connects the activity
 storage foundation to browser events, predictions and actual popup decisions.
-C3 adds diagnostics UI/export; prediction policy changes remain E.
+C3 adds diagnostics UI/export. E1 adds explicit-file offline evaluation;
+prediction policy, new model input and online experiments remain later E work.
 `app/services-legacy.ts` is removed. Settings and tab services own initialization
 and persistence; `modules/switcher/popup-host.ts` owns content-script readiness.
 UI components use `ui/api` and local controllers. Keep selection, locking,
