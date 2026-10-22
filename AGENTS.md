@@ -38,11 +38,13 @@ src/
 │   ├── pinch.ts
 │   ├── settings/
 │   ├── preview/
+│   ├── diagnostics/            # Dedicated extension tab, separate from popup lifecycle
 │   └── manifest.json
 ├── ui/                        # Rendering and immediate interaction
 │   ├── switcher/
 │   ├── settings/
 │   ├── preview/
+│   ├── diagnostics/            # Local decision timeline, queries, exports and clear
 │   ├── components/
 │   ├── theme/
 │   └── api/                   # Feature clients; preserve synchronous UI behavior
@@ -54,7 +56,7 @@ src/
 
 Phases A, B1, B2, C1 and C2 were accepted by the user. C2 connects the activity
 storage foundation to browser events, predictions and actual popup decisions.
-Diagnostics UI/export remains C3; prediction policy changes remain E.
+C3 adds diagnostics UI/export; prediction policy changes remain E.
 `app/services-legacy.ts` is removed. Settings and tab services own initialization
 and persistence; `modules/switcher/popup-host.ts` owns content-script readiness.
 UI components use `ui/api` and local controllers. Keep selection, locking,
@@ -141,4 +143,5 @@ Version in `src/app/manifest.json` follows `YYYYMMDD.N` format:
 - **Opening**: `modules/switcher/opening-policy.ts` is pure local ownership/locking; backend document snapshots live in `modules/switcher/service.ts`
 - **Ordering**: `modules/ranking/ordering.ts` shares slot ranking between backend candidate promotion and local protected-row projection
 - **Activity storage**: backend-only `modules/activity`, separate IndexedDB and session identity; never wait for it in popup/gesture paths. C2 follows the Smart ranking switch: pause stops collection/prediction and keeps history. Preserve explicit event ownership, actual presentation receipts and evidence-based activation outcomes. Keep identity keys private and learning-data clearing separate from settings, provider keys and previews.
+- **Diagnostics**: `Advanced → Diagnostics` opens an extension-owned tab. Queries/details/exports/clear accept only its top-level sender; UI never reads IndexedDB. Query pages scan at most 200 decisions, detail responses at most 2 MiB. Exports default to consistent pseudonyms; full local export requires explicit selection. Explicit learning clear records a durable pending marker and preserves credentials/settings/request budgets.
 - **SCSS variables**: Theme colors defined in `src/ui/theme/_variables.scss` via mixins

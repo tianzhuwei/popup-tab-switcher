@@ -1,10 +1,10 @@
 # 模块组织、功能接口与智能排序数据契约
 
-状态：**A、B1、B2、C1、C2 已由用户验收；下一步为 C3 诊断与导出，入口界面方案待确认。算法迭代尚未开始。** 更新时间：2026-10-22。稳定源码基线：`bf002b2`（`20261021.1`）；当前调试版本：`20261022.3`，代码提交 `4f0214f`。实施状态统一记录在 [实施进度](implementation-progress.md)。
+状态：**A、B1、B2、C1、C2 已由用户验收；C3 诊断与导出按已确认的独立标签页方案开发完成待用户验收。算法迭代尚未开始。** 更新时间：2026-10-22。稳定源码基线：`bf002b2`（`20261021.1`）；本批调试版本：`20261022.4`，代码提交 `0a711b2`，详见 [实施进度](implementation-progress.md)。
 
 本文是工程设计与后续执行参考，覆盖目标目录、功能接口、运行环境、状态归属、文件迁移、数据字段、存储生命周期、调试追踪和分阶段验收。`idea.md` 保留产品想法与算法研究；本文记录当前工程方案。
 
-**C1 数据底座与 C2 决策记录闭环均已验收。** 原功能消息兼容，新增有界追踪消息；模型输入、权限时机、排序语义和界面保持。诊断入口留 C3，算法迭代留 E。
+**C1 数据底座与 C2 决策记录闭环均已验收。** C3 新增可信独立诊断页、查询／导出和学习数据清空，不调整模型输入、排序政策或浮窗。算法迭代留 E。
 
 本版替代此前“运行环境在外、功能在内”的目标目录，以及“一个功能目录同时包含 UI”的中间方案。旧方案不再是迁移依据。本文保留当前实现事实与既有数据契约，并用第 3、4、10 节统一新的工程边界。
 
@@ -121,7 +121,7 @@ src/
 │   ├── ranking/                  # 候选、特征、预测、排序、调度与缓存
 │   ├── previews/                 # 截图采集、缓存、清理和读取授权
 │   ├── settings/                 # 普通配置的读取、校验、保存、迁移
-│   └── activity/                 # C1 存储与身份、C2 采集；诊断留 C3
+│   └── activity/                 # 存储、身份、采集与 diagnostics 查询／导出
 ├── platform/                     # 具体技术支撑，按实际复用需要建立
 │   ├── chrome/                   # Chrome API、权限、注入等基础能力
 │   ├── messaging/                # 通用传输、超时与消息处理辅助
@@ -467,9 +467,9 @@ interface IRankingResult {
 | `modules/activity/contracts.ts / identity.ts / runtime.ts / service.ts`                  | 记录契约、页面／实例身份与后台初始化                             | C1 已实现，见第 4.9 节    |
 | `modules/activity/database.ts / repository.ts / retention.ts`                             | 学习数据库、schema／索引、关系、版本、清理与事务仓储             | C1 已实现，不另建空层次   |
 | `modules/activity/collector.ts / decision-recorder.ts`                                    | 实际行为、冻结决策、渲染与结果采集                               | C2 已接入，见第 4.10 节     |
-| `modules/activity/diagnostics/`                                                           | 查询、时间线、受控导出和结构化诊断记录                           | 查询导出                  |
+| `modules/activity/diagnostics/`                                                           | 纯契约、可信处理器与受控导出；查询仍归已有 repository             | C3 已接入，见第 4.11 节   |
 | `platform/storage/`                                                                       | 仅提取无业务含义且实际复用的连接／事务基础工具                   | 按需，不强制包装所有 CRUD |
-| `ui/settings/diagnostics.tsx`                                                             | 本地诊断 UI，功能经 activity API 调用                            | 查询导出，界面另行确认    |
+| `app/diagnostics/`、`ui/diagnostics/`、`ui/api/diagnostics.ts`                               | 独立诊断页生命周期、展示和类型化客户端，Advanced 增加入口        | C3 用户已确认的界面方案   |
 
 后续实际文件命名可以在不改变职责的前提下微调，但需同步清单。文件很多不等于架构更好；不为凑目录拆出没有独立职责的小包装。
 
@@ -552,6 +552,24 @@ UI 仅在 DOM 行与本地列表一致时记录展示；初始选择完成后才
 C2 沿用旧域名统计和 session 关系作为当前模型特征，并冻结实际数值；未将旧统计伪造成新事件。`legacy_feature_lineage_unavailable` 明确这些特征还不能仅从新库 observationSeq 重建。候选上限 200、展示版本上限 128，快照受 128 KB 限制；截断、丢回执和缺预测来源都有缺失标记，不改变真实 UI 候选。
 
 `activityDecisionJournal` 只保存有界 owner／私有实例映射、轮次与选择状态，不含原始 URL／Key。worker 恢复时查询具体文档与 opening，确认仍打开才续接；无法确认或新 runtime 标 interrupted／unknown，未完成请求不重放。停用管理事务只收尾已接纳记录，仍拒绝新增浏览记录。producer 回执台账及 configRevision 保存在现有 meta 并计入预算，没有新 store 或权限；原始数据与 Key、截图的清理职责保持分离。
+
+### 4.11 C3 诊断与导出的实际接入
+
+| 位置 | 职责与边界 |
+| --- | --- |
+| `modules/activity/repository.ts`、`database.ts` | 分页摘要、按需详情、只读容量状态；数据库 v2 增加稳定排序与关联查询索引，原 v1 数据和密钥保留，recordVersion／control.schemaVersion 仍为 1 |
+| `modules/activity/diagnostics/contracts.ts`、`handlers.ts` | Query／Detail／Status／ExportPage／Clear 纯协议；只接受独立诊断页的本扩展、精确 URL、顶层 frame sender，内容脚本／设置弹窗无该能力 |
+| `modules/activity/diagnostics/export.ts` | 记录与嵌套模型输入的白名单投影，版本化 JSON／单记录 JSONL；分享版按本次 exportId 加盐 SHA-256 一致映射标题、域名、运行 ID、概率字典键及缺失标记中的 ID |
+| `app/diagnostics-handlers.ts`、`activity/collection.ts`、`ranking/service.ts` | 应用层协调 epoch 与内存失效、持久 pending 标记、学习库及旧统计清理，完成后恢复用户原启用状态；失败不冒充成功，不触碰 Key／配置／请求预算 |
+| `app/diagnostics/`、`ui/diagnostics/`、`ui/api/diagnostics.ts` | 独立标签页、明暗主题、摘要／详情、证据时间线、明确导出／取消与二次确认清空；不建立设置预览 port，不读写 IndexedDB，不轮询 |
+
+查询每页最多返回 50 条、最多扫描 200 条决策；稳定游标使用 `[attemptedAt, decisionId]`。筛选未命中仍可返回下一游标，不能把空扫描页当成查询结束。按 decisionId、inferenceId、时间范围或错误 code 查询；关联推理从 decision 和真实 presentation 取得，过滤时只读展示关联索引键，不加载所有展示正文。
+
+单次详情用同一只读事务，优先保留 decision／outcome；最多 128 个展示、200 条日志、累计不超过 2 MiB。缺预测、缺展示、缺终态、数据到期与响应截断均显式标记。目标是否属于模型选项依据实际冻结 criteria，缺记录时为 unknown；渲染回执始终只证明 rendered_list。
+
+导出页每次最多 3 条决策，批量下载最多 5,000 条或 50 MB；单个调试包和每条 JSONL 均有版本、记录数、缺失／截断、身份映射和回放限制。分享版 criteria 文本替换为中性选项名，窗口数字 ID 移除；保留数值特征、概率、保护角色和版本。原始截图、headers、Key、identity 密钥和非白名单字段不导出。显式完整本地版保留允许的标题／域名／ID。整个导出固定起始时间上界，但每条决策分别读取，并非数据库级同一时刻快照；dataEpoch 改变时取消整份下载。
+
+清空先使旧 producer／回执与请求失效，并在 local 写 `activityLearningClearPending=true`，再原子清学习库／轮换 epoch 与 HMAC，等待旧域名历史和 session 关系／预测缓存删除成功后移除标记。后台被终止时下次初始化续做；恢复失败保留凭据与启用配置，暂时停止采集／预测，显式重试成功后恢复。多存储不具备跨库事务，错误界面提示可能已部分清理，刷新状态后重试；不承诺失败回滚已删除数据。
 
 ## 5. 数据模型的基础约定
 
@@ -747,6 +765,7 @@ C1 将 `stateSnapshot` 类型对齐当前 `createRankingPlan()` 的实际 state 
 | session：`tabPreviewSessions`                            | iframe 访问授权，30 分钟期限且验证所有者文档           | 保持；不是学习追踪 ID                                                                 |
 | session：`websiteGroupingUndo:<windowId>`                | 当前窗口撤销 journal                                   | 保持，不纳入学习清理                                                                  |
 | session：`pinchGestureInitialized`                       | 注入版本与重试标签集合                                 | 保持                                                                                  |
+| local：`activityLearningClearPending`                   | 显式学习清空的跨存储恢复标记                           | 不含页面／凭据；删除全部成功后移除，后台初始化续做未完成删除                            |
 
 `storage.session` 是内存会话存储：worker 休眠恢复保留，扩展重载／禁用／更新及浏览器重启会清空；`storage.local` 跨这些操作保留，卸载时删除。截图通过自己的 `onStartup` 逻辑清 local，不能将这套清理复制到长期学习数据。[Chrome storage](https://developer.chrome.com/docs/extensions/reference/api/storage)
 
@@ -928,7 +947,7 @@ d-123  shortcut  首次显示 11:40:01.130
 | B2：职责（已验收） | 排序政策收敛、前端本地控制器、配置／标签服务接管、主题统一接入 | 单一规则来源，清除旧桥接与 legacy；保留即时响应和完整行为         |
 | C1：数据底座（已验收） | epoch、数据库、schema、仓储、保留策略、身份映射              | 能持久化、去重、恢复、清理；失败不阻塞 UI；Key 与现有存储不受影响 |
 | C2：记录闭环（已验收） | 行为、候选／特征、推理、实际展示、锁定、意图与结果             | 完整决策可串起全链路；缺失明确标记；预测输入和排序行为保持        |
-| C3：诊断入口       | 时间线、单次调试包、JSONL 导出                                 | 能解释一次未排序／未采用原因；界面按单独确认的方案接入            |
+| C3：诊断入口（待验收） | 时间线、单次调试包、JSONL 导出与独立清空                    | 已按用户确认的独立标签页方案接入；Chrome 手动验收交用户          |
 | E：效果迭代        | 基线、个人模型、System One 记忆／融合                          | 按时间先预测再更新；同时比较命中、召回、可用率、成本和操作体验    |
 
 目录归位、接口收敛、新数据和算法优化分开评审与提交；Git 提交与推送需按用户授权执行。每批应保持可编译，不以所有文件已搬完代替行为验收。允许保留过渡适配，但必须有后续移除条件，最终只保留一个公开调用路径和一个规则实现。
@@ -1013,7 +1032,7 @@ d-123  shortcut  首次显示 11:40:01.130
 - [Feature-Sliced Design 的模块／公开 API 原则](https://feature-sliced.design/docs/reference/slices-segments)：参考内聚和公开边界，本项目未采用其完整层级或同层导入规则。
 - [VS Code 源码组织说明](https://github.com/microsoft/vscode/blob/main/.github/instructions/source-code-organization.instructions.md)：参考运行环境与依赖边界，不引入其服务容器或完整目录体系。
 
-文中当前实现对应 C2 代码 4f0214f、调试版本 20261022.3；A、B1、B2、C1、C2 均已由用户验收。目录与职责收敛、新学习数据库、实际采集和版本化决策记录已实施；停用保留与独立清空能力已接入后台，用户查询／导出／清空入口留 C3。旧阶段的检查结果以进度文档的历史记录为准。本次验收登记只更新文档，没有读取用户保存的 Key 或真实浏览数据库。
+文中当前实现对应 C3 调试版本 20261022.4，实际代码提交见进度文档；A、B1、B2、C1、C2 均已由用户验收。目录与职责收敛、新学习数据库、实际采集、版本化决策和诊断入口已实施；C3 Chrome 手动验收交用户。旧阶段检查保留历史口径。本批没有读取用户保存的 Key 或真实浏览数据库，也未调用真实模型或操作 Chrome。
 
 ## 12. 稳定基线、开发隔离与恢复约定
 
