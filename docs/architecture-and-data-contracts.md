@@ -1,10 +1,10 @@
 # 模块组织、功能接口与智能排序数据契约
 
-状态：**A 批已由用户验收；B1 功能契约／客户端／消息装配开发完成待验收。B2 职责收敛与新数据功能尚未实施。** 更新时间：2026-10-22。稳定源码基线：`bf002b2`，扩展版本 `20261021.1`。实施状态统一记录在 [实施进度](implementation-progress.md)。
+状态：**A、B1 已由用户验收；B2 职责与主题收敛开发完成待验收。新数据与算法功能尚未实施。** 更新时间：2026-10-22。稳定源码基线：`bf002b2`（`20261021.1`）；本批调试版本：`20261022.1`，代码提交 `e72d5c0`。实施状态统一记录在 [实施进度](implementation-progress.md)。
 
 本文是工程设计与后续执行参考，覆盖目标目录、功能接口、运行环境、状态归属、文件迁移、数据字段、存储生命周期、调试追踪和分阶段验收。`idea.md` 保留产品想法与算法研究；本文记录当前工程方案。
 
-**本批完成 B1：纯功能契约、前端 API、通用消息传输与后台处理装配。** 保留现有消息名、载荷、返回字段、权限时机、排序和界面；不引入新协议字段、数据采集或存储。只运行必要类型检查、调试构建与小范围代码测试，不运行完整测试集或操作 Chrome。Git 引用、验证与提交状态见进度表；没有远程推送。容量与窗口采用本文的初始预算，后续根据真实样本体积校准，调整时记录依据和版本。
+**本批完成 B2：模块服务、共用排序政策、后台协调、本地控制器与主题／页面宿主。** 原消息、模型输入、权限时机、排序语义和界面保持；不引入数据库／采集。只做必要代码检查与调试构建，Chrome 由用户验收。容量与窗口仍是后续数据阶段的初始预算。
 
 本版替代此前“运行环境在外、功能在内”的目标目录，以及“一个功能目录同时包含 UI”的中间方案。旧方案不再是迁移依据。本文保留当前实现事实与既有数据契约，并用第 3、4、10 节统一新的工程边界。
 
@@ -52,49 +52,46 @@
 
 ### 2.2 当前依赖图
 
-下图描述 B1 完成后的主要源码依赖；消息通道单独标注。A 批已核对 58 个代码文件只有路径变化并由用户测试通过；B1 又验证 27 种消息载荷、原后台处理 AST、发送方与迟到结果校验、传输超时逻辑保持一致。B2 混合职责仍未拆分，B1 Chrome 行为待用户验收。
+下图对应 B2 代码 `e72d5c0`。入口负责装配，状态归所属模块；虚线为原有消息通道。A、B1 已验收，B2 仍待用户 Chrome 验收。
 
 ```mermaid
 flowchart TD
-  B[app/background.ts] --> ROUTES[app/message-handlers：路由装配]
-  B --> S[app/services-legacy：ServiceFactory]
-  ROUTES --> S
-  S --> SET[modules/settings：配置与存储]
-  S --> T[TabRegistry / Factory / PinRecovery]
-  B --> R[modules/ranking/service]
-  B --> G[后台手势]
-  B --> W[网站分组]
-  B --> P[截图服务]
-  R --> S
-  G --> S
-  W --> S
-  R --> RP[policy / tab-relations / model-client]
-  UI[popup.tsx] --> STORE[popup-store]
-  UI --> VIEW[行 / 选中层 / 截图 / 分组 / 关闭布局]
-  UI --> API[ui/api：功能客户端]
-  API --> CONTRACTS[modules 各自 contracts]
-  API --> MSG[platform/messaging：通用传输／分发]
-  SETTINGS[设置页] --> API
-  FRAME[截图 iframe] --> API
-  MSG -. Chrome 消息 .-> ROUTES
+  APP[app/background：启动与监听] --> ROUTES[app/message-handlers：功能路由装配]
+  APP --> SWITCH[modules/switcher：呼出与快照]
+  APP --> TABS[modules/tabs：生命周期与注册表]
+  ROUTES --> HANDLERS[各功能 handlers]
+  HANDLERS --> SWITCH
+  HANDLERS --> TABS
+  SWITCH --> RANK[modules/ranking：预测服务]
+  SWITCH --> PREVIEW[modules/previews：截图服务]
+  SWITCH --> SETTINGS[modules/settings：配置服务]
+  TABS --> SETTINGS
+  RANK --> ORDER[modules/ranking/ordering：共用纯排序政策]
+  VIEW[ui/switcher/popup：展示] --> CONTROL[ui/switcher/controller：本地即时交互]
+  CONTROL --> OPENING[modules/switcher/opening-policy：纯会话政策]
+  CONTROL --> API[ui/api：功能客户端]
+  API --> ORDER
+  API -. Chrome 消息 .-> ROUTES
+  THEME[ui/theme] --> VIEW
+  THEME --> PAGES[设置页与预览 iframe]
 ```
 
-### 2.3 当前职责交织与需要保留的行为
+### 2.3 当前职责与保持的行为
 
-| 位置                                                                    | 当前事实                                                                | 目标与迁移注意点                                                                  |
-| ----------------------------------------------------------------------- | ----------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| `app/background.ts`                                                     | 初始化、事件、呼出请求、快照与激活；消息处理已提到 app/message-handlers | 入口最终只装配；业务逐步归 `modules/switcher`、`modules/tabs` 等                  |
-| `ServiceFactory`                                                        | 配置缓存、标签初始化、恢复固定、刷新、持久化共用一个管理器              | 可临时保留，最终交回配置与标签模块；保留并发初始化去重和写入顺序                  |
-| `modules/ranking/service.ts`                                            | 配置、监听、观察队列、调度、重试、缓存、统计和存储交织                  | 模块内按实际变化需要拆分；UI 不接触这些实现                                       |
-| `policy.ts / popup-store.ts`                                            | 后台 `applyRanking` 与前端 `orderPopupTabs` 都影响最终顺序              | 先列清规则再合并；前端还处理分区、取消固定后的顺序恢复，不能视为简单重复代码      |
-| `popup.tsx`                                                             | 渲染、输入、开关、即时锁定、补排、位置、关闭动画混合                    | 组件／控制器仍在 UI；纯政策可提到模块并本地运行；不得把同步锁定变为等待后台       |
-| `modules/settings/settings.ts`                                          | 保留存储／迁移；类型已归 contracts，默认值和行高纯函数已归 config       | 模块内分开契约与服务；UI 表单调用 API，不自己维护另一份业务默认值                 |
-| `app/message-handlers.ts / modules/*/contracts.ts / platform/messaging` | B1 已分开功能契约、通用传输与应用装配；保留原协议                       | B2 继续接管入口剩余业务和服务职责，不建立另一套消息或 RPC                         |
-| `modules/tabs/tab-registry.ts`                                          | 标签注册表还包含注入 `content.js` 的操作                                | 归位后再把注入／投递交给 switcher 与 Chrome 适配，避免 tabs 反向依赖整个 switcher |
-| `modules/switcher/pinch-gesture.ts`                                     | 权限常量、窗口桥接、识别状态混合                                        | 分清纯状态机、前端事件接入、后台注入权限，保留双 bundle 协作                      |
-| 设置 UI 与预览 iframe                                                   | 部分直接调用 Chrome、修改窗口高度、跟踪消息和主题                       | 分离页面生命周期、功能 API 与渲染；主题的多个根节点需分别接入                     |
+| 位置                                                          | 当前职责                                 | 保持的约束                                     |
+| ------------------------------------------------------------- | ---------------------------------------- | ---------------------------------------------- |
+| `app/background.ts / message-handlers.ts`                     | 启动顺序、监听注册与路由组合             | 不新增事件总线、通信或监听                     |
+| `app/settings-handlers.ts`                                    | 普通配置变化对多个模块的装配             | 原重置范围、权限校验及错误处理                 |
+| `modules/settings/service.ts / modules/tabs/service.ts`       | 分别拥有配置和标签初始化／缓存／持久化   | 并发初始化去重、固定恢复、串行写入             |
+| `modules/tabs/lifecycle.ts`                                   | 标签操作与 MRU 更新                      | 激活竞态及关闭后自动切换抑制                   |
+| `modules/switcher/service.ts / popup-host.ts`                 | 文档身份、请求、快照、注入重试和补排交付 | 迟到结果、SPA 身份、共享初始化与期限           |
+| `modules/ranking/service.ts / policy.ts`                      | 调度／统计／缓存与候选／特征             | 原请求、模型问题文本与缓存策略                 |
+| `modules/ranking/ordering.ts`                                 | 唯一候选排序引擎及后台／本地投影         | 同分 MRU、保护位置、无预测槽位、取消固定恢复   |
+| `ui/switcher/popup.tsx / controller.ts / host.tsx`            | 分别负责展示、即时交互、Shadow DOM 宿主  | 本地锁定／关闭、选中 ID、动效与清理            |
+| `ui/switcher/pinch.ts / pinch-bridge.ts`                      | 事件接入与同文档窗口桥接                 | 首事件取消、外扩关闭、尾部消费；纯识别器留模块 |
+| `ui/theme / ui/settings/page-host.ts / ui/preview/preview.ts` | 多根主题、设置页高度、iframe 渲染与清理  | 原样式、布局、主题传输与权限失效规则           |
 
-现有即时关闭／固定反馈、选中 ID 保持、一次补排、鼠标关闭位置补偿、捏合尾部事件消费都属于迁移约束。后台和排序目前分别订阅 Chrome 事件，先保留已有观察串行化、监听顺序、请求合并与初始化语义；不能把目录迁移顺便变成事件系统重写。
+后台和排序仍按原顺序订阅 Chrome 事件；此次职责迁移不改变观察串行化、请求合并或初始化语义。ranking 的调度、存储与特征可在后续实际调整时按需提取，不为目录完整增加层数。
 
 ## 3. 目标目录、接口与运行边界
 
@@ -186,7 +183,7 @@ flowchart LR
 
 以下示例解释目标边界，**不是要求纯搬迁阶段改消息字符串或一次性切换协议**。阶段 B 用适配层逐步满足契约，兼容现有 `GET_MODEL / GetSmartRankingUpdate` 及当前发送方校验。
 
-B1 已冻结实际兼容面：`ui/api/switcher.getPopupModel(popupId)` 返回 `modules/switcher/contracts.ts` 的 `IPopupModel`；`ui/api/ranking.getSmartRankingUpdate(popupId)` 返回原 `IPopupRankingUpdate`；截图使用 `IPreviewImage`，配置使用 `ISettings / ISettingsClient / ISmartRankingSettings`。消息名、字段与返回形状维持原样。下述统一 `IRankingResult` 是后续 B2 政策收敛的目标示例；B1 不伪造 contextRevision／source 等当前协议没有的字段。
+B1 已冻结实际兼容面：`ui/api/switcher.getPopupModel(popupId)` 返回 `modules/switcher/contracts.ts` 的 `IPopupModel`；`ui/api/ranking.getSmartRankingUpdate(popupId)` 返回原 `IPopupRankingUpdate`；截图使用 `IPreviewImage`，配置使用 `ISettings / ISettingsClient / ISmartRankingSettings`。消息名、字段与返回形状维持原样。B2 将两种排序投影收敛到同一纯实现，继续保持该兼容面。下述 `IRankingResult` 是 C2 接入真实决策追踪时的目标示例；当前不伪造 contextRevision／source 等协议没有的字段，也不要求为了本次职责迁移新增消息。
 
 ```ts
 // 前端示意：调用稳定能力，按返回顺序显示，不再复制排序政策。
@@ -328,7 +325,7 @@ interface IRankingResult {
 
 清单逐项覆盖 A 批执行前 `src` 的 **82 个文件**，已按表完成 **81 个文件迁移＋ 1 个声明文件保留原位**。路径相对 `src/`；左列保留迁移前路径供审查，右列为 A 批完成时的落点，B1 的后续拆分见第 4.7 节。A 是“归位／最小引用适配”，B 是“接口与职责收敛”，对应第 10 节。A 阶段落点不等于最终职责已经拆分完毕。
 
-混合文件不能靠改路径自动变成纯模块。A 阶段允许少量明确的过渡状态，例如 `app/services-legacy.ts`、`platform/messaging/messages-legacy.ts`、暂未抽薄的 app 入口，以及 UI 中尚未被客户端替换的 Chrome 调用。B1 已拆出功能契约、通用传输和应用装配，并删除 messages-legacy；这些新文件属于正式边界，剩余过渡职责留 B2 收敛。必须列明后续批次的责任人和删除／迁出条件；不能把过渡文件作为新的公共 API，也不能在其中继续扩充功能。最终以第 3 节边界验收。
+混合文件不能靠改路径自动变成纯模块。A 阶段允许少量明确的过渡状态，例如 `app/services-legacy.ts`、`platform/messaging/messages-legacy.ts`、暂未抽薄的 app 入口，以及 UI 中尚未被客户端替换的 Chrome 调用。B1 已拆出功能契约、通用传输和应用装配；B2 已接管 services-legacy 的全部调用并删除该文件，入口及 UI 职责已按第 4.8 节拆分。第 4.1–4.4 节保留 A 的历史落点，不代表这些过渡文件仍存在。必须列明后续批次的责任人和删除／迁出条件；不能把过渡文件作为新的公共 API，也不能在其中继续扩充功能。最终以第 3 节边界验收。
 
 ### 4.1 后台入口与功能
 
@@ -456,7 +453,7 @@ interface IRankingResult {
 | `platform/messaging/transport.ts`                                                         | 从 messages 混合文件提取通用发送、响应与超时处理                 | B                         |
 | `modules/switcher/service.ts`                                                             | 后台呼出上下文、文档身份、快照组合与交付                         | B                         |
 | `modules/switcher/opening-policy.ts`                                                      | 纯更新接受／锁定政策，可由前端本地同步调用                       | B，确有必要才提取         |
-| `ui/switcher/controller.ts / pinch-gesture.ts`                                            | 前端文档生命周期、即时交互、手势事件接入                         | B，保留现有执行位置       |
+| `ui/switcher/controller.ts / pinch.ts`                                                    | 前端文档生命周期、即时交互、手势事件接入                         | B，保留现有执行位置       |
 | `ui/switcher/pinch-bridge.ts`                                                             | 窗口桥接与实例所有者管理，从混合手势工具中提取                   | B                         |
 | `platform/chrome/gesture-permissions.ts / content-scripts.ts`                             | 权限常量和基础脚本注入，产品触发政策留模块                       | B，按复用需要提取         |
 | `modules/tabs/service.ts / registry-store.ts`                                             | 从 ServiceFactory 接管标签服务与原持久化，原 key 不变            | B                         |
@@ -488,7 +485,30 @@ interface IRankingResult {
 
 纯契约与纯配置可供 UI 直接导入，业务请求走 ui/api；UI 仍可为资源 URL、有效上下文判断和 iframe 呈现使用原有 Chrome 环境信息。快捷键引导偏好、排序设置变更监听等原有浏览器适配封装在 API 中，保留原键和清理，不新增数据库。
 
-本批未做：services-legacy 拆分、双处排序合并、本地控制器／主题宿主提取、新的统一 ranking result 字段，以及活动库／采集／日志。上述继续归 B2 或 C 批，不能将 B1 接口就位当作整体架构完成。
+B1 当时保留的服务、排序和控制器／主题职责已在 B2 收敛，见下节。统一 ranking result 的新追踪字段、活动库／采集／日志仍留数据阶段。上表记录 B1 当时的接口落点；app/message-handlers 在 B2 进一步缩为路由装配。
+
+### 4.8 B2 已落地的职责与兼容映射
+
+| 文件／目录                                         | 已落地内容                                               | 兼容边界                                                  |
+| -------------------------------------------------- | -------------------------------------------------------- | --------------------------------------------------------- |
+| `modules/settings/service.ts`                      | 原配置存储、归一化及 legacy 配置缓存／并发初始化         | 原键、默认值、重置范围与异步时序                          |
+| `modules/tabs/service.ts / lifecycle.ts`           | 注册表、固定恢复、持久化；标签事件与操作                 | MRU、串行写入、激活竞态、关闭抑制                         |
+| `modules/switcher/service.ts / handlers.ts`        | 呼出、快照、文档身份、一次补排及预览会话组合             | 原 sender／frame／document、超时和迟到检查                |
+| `modules/switcher/popup-host.ts`                   | 共享初始化状态、探活、content.js 注入                    | 原 400ms resolver 期限与失败重试；tabs 不再注入           |
+| `modules/{tabs,ranking,previews}/handlers.ts`      | 各自原消息处理与来源校验                                 | 不扩大 API 权限；设置跨功能变更留 app 装配                |
+| `modules/ranking/ordering.ts`                      | 共用概率／MRU 排序与预测槽位填充；后台提升与本地分区适配 | 两种适配的输入范围不同，保留原行为，UI 没有另一份排序实现 |
+| `modules/switcher/opening-policy.ts`               | 本地 generation、opening、请求队列与锁定／应用判断       | 取消先同步失效；不新增 RPC、时限或协议字段                |
+| `ui/switcher/{popup.tsx,controller.ts,host.tsx}`   | 展示／本地交互／宿主分离                                 | Solid owner、事件顺序、现有动画和选中逻辑                 |
+| `ui/switcher/{pinch.ts,pinch-bridge.ts}`           | 独立轻量事件接入、窗口桥接                               | 双 bundle 使用原桥接键；纯识别器未改                      |
+| `platform/chrome/gesture-permissions.ts`           | 原 HTTP(S) 授权范围常量                                  | 原原生点击栈及权限范围                                    |
+| `ui/theme/apply-theme.ts`                          | 共享明暗解析、class 映射和 DOM 应用                      | 原 class／CSS 值，多根分别应用与清理                      |
+| `ui/settings/page-host.ts / ui/preview/preview.ts` | 设置尺寸观察与 iframe 渲染控制                           | 原高度规则、截图解码／失效、主题消息                      |
+
+`app/services-legacy.ts` 已删除，`modules/settings/settings.ts` 已归 service。初始化测试归 switcher/popup-host-test，服务测试归 settings／tabs。生产模块不再反向导入 app／ui；platform 不再导入业务模块。
+
+本批源码／构建版本为 `20261022.1`，代码提交 `e72d5c0`。33 项有针对性的代码测试及类型／调试构建通过；样式、HTML、字体和图标逐字节不变。B2 Chrome 验收待用户，不能据此声称性能或模型效果改善。
+
+按实际需要才拆 scheduler、ranking-store、feature-builder、通用 storage／content-scripts，不新增无意义包装。设计中的追踪 revision 与结果元数据留 C2 实现真实记录时接入；本批保持现有 wire，不添加占位字段。
 
 ## 5. 数据模型的基础约定
 
@@ -853,12 +873,12 @@ d-123  shortcut  首次显示 11:40:01.130
 | ------------------ | -------------------------------------------------------------- | ----------------------------------------------------------------- |
 | 设计文档（已完成） | 本文、82 文件清单、功能 API、运行边界、数据与追踪约定          | 只更新文档；当前源码、配置、Key、运行状态不变                     |
 | A：归位（已验收）  | 按第 4 节移动、最小导入／构建／资源映射适配；列明过渡例外      | 产物 URL、入口、样式处理、权限、配置不变；每组可独立审查          |
-| B1：接口（本批）   | 功能契约、前端客户端、后台路由与模块装配                       | 原消息兼容；没有新增无意义的 RPC；前端不引入后台实现／Key         |
-| 第二批 B2：职责    | 排序政策收敛、前端本地控制器、配置／标签服务接管、主题统一接入 | 单一规则来源，清除旧桥接与 legacy；保留即时响应和完整行为         |
-| 第三批 A：数据底座 | epoch、数据库、schema、仓储、保留策略、身份映射                | 能持久化、去重、恢复、清理；失败不阻塞 UI；Key 与现有存储不受影响 |
-| 第三批 B：记录闭环 | 行为、候选／特征、推理、实际展示、锁定、意图与结果             | 完整决策可串起全链路；缺失明确标记；预测输入和排序行为保持        |
-| 第三批 C：诊断入口 | 时间线、单次调试包、JSONL 导出                                 | 能解释一次未排序／未采用原因；界面按单独确认的方案接入            |
-| 第四批：效果迭代   | 基线、个人模型、System One 记忆／融合                          | 按时间先预测再更新；同时比较命中、召回、可用率、成本和操作体验    |
+| B1：接口（已验收） | 功能契约、前端客户端、后台路由与模块装配                       | 原消息兼容；没有新增无意义的 RPC；前端不引入后台实现／Key         |
+| B2：职责（本批）   | 排序政策收敛、前端本地控制器、配置／标签服务接管、主题统一接入 | 单一规则来源，清除旧桥接与 legacy；保留即时响应和完整行为         |
+| C1：数据底座       | epoch、数据库、schema、仓储、保留策略、身份映射                | 能持久化、去重、恢复、清理；失败不阻塞 UI；Key 与现有存储不受影响 |
+| C2：记录闭环       | 行为、候选／特征、推理、实际展示、锁定、意图与结果             | 完整决策可串起全链路；缺失明确标记；预测输入和排序行为保持        |
+| C3：诊断入口       | 时间线、单次调试包、JSONL 导出                                 | 能解释一次未排序／未采用原因；界面按单独确认的方案接入            |
+| E：效果迭代        | 基线、个人模型、System One 记忆／融合                          | 按时间先预测再更新；同时比较命中、召回、可用率、成本和操作体验    |
 
 目录归位、接口收敛、新数据和算法优化分开评审与提交；Git 提交与推送需按用户授权执行。每批应保持可编译，不以所有文件已搬完代替行为验收。允许保留过渡适配，但必须有后续移除条件，最终只保留一个公开调用路径和一个规则实现。
 
@@ -929,7 +949,7 @@ d-123  shortcut  首次显示 11:40:01.130
 
 ## 11. 来源、事实范围与待实施事项
 
-- 当前源码：[background.ts](../src/app/background.ts)、[ServiceFactory](../src/app/services-legacy.ts)、[popup.tsx](../src/ui/switcher/popup.tsx)、[popup-store.ts](../src/ui/switcher/popup-store.ts)、[ranking service（当前路径）](../src/modules/ranking/service.ts)、[ranking policy](../src/modules/ranking/policy.ts)、[消息装配](../src/app/message-handlers.ts)、[通用传输](../src/platform/messaging/transport.ts)、[tab-previews.ts](../src/modules/previews/service.ts)、[主题变量](../src/ui/theme/_variables.scss)、[主题解析](../src/ui/theme/use-theme-mode.ts)、[webpack.config.js](../webpack.config.js)。迁移后同步更新这些链接。
+- 当前源码：[background.ts](../src/app/background.ts)、[TabService](../src/modules/tabs/service.ts)、[popup.tsx](../src/ui/switcher/popup.tsx)、[popup-store.ts](../src/ui/switcher/popup-store.ts)、[ranking service（当前路径）](../src/modules/ranking/service.ts)、[ranking policy](../src/modules/ranking/policy.ts)、[共用排序](../src/modules/ranking/ordering.ts)、[浮窗控制器](../src/ui/switcher/controller.ts)、[消息装配](../src/app/message-handlers.ts)、[通用传输](../src/platform/messaging/transport.ts)、[tab-previews.ts](../src/modules/previews/service.ts)、[主题变量](../src/ui/theme/_variables.scss)、[主题解析](../src/ui/theme/use-theme-mode.ts)、[webpack.config.js](../webpack.config.js)。迁移后同步更新这些链接。
 - [idea.md](../idea.md)：产品与算法研究，保留原始想法；本文是当前目录、接口与执行边界的依据。
 - [Chrome 消息通信](https://developer.chrome.com/docs/extensions/develop/concepts/messaging)：前后台异步通信、序列化与响应边界；客户端函数封装不能消除这些语义。
 - [Chrome storage](https://developer.chrome.com/docs/extensions/reference/api/storage)：local／session 生命周期与访问边界。
@@ -942,7 +962,7 @@ d-123  shortcut  首次显示 11:40:01.130
 - [Feature-Sliced Design 的模块／公开 API 原则](https://feature-sliced.design/docs/reference/slices-segments)：参考内聚和公开边界，本项目未采用其完整层级或同层导入规则。
 - [VS Code 源码组织说明](https://github.com/microsoft/vscode/blob/main/.github/instructions/source-code-organization.instructions.md)：参考运行环境与依赖边界，不引入其服务容器或完整目录体系。
 
-文中“当前”来自上述代码基线的静态核对；目录归位与 B1 接口按第 4 节完成；统一 ranking result 目标、B2 职责收敛、数据库与诊断入口尚未实现。目录、存储方向、停用保留／独立清空和初始预算已确认，实际实施及预算校准记录在进度表。本批只整理契约、客户端和消息装配，没有读取用户保存的 Key 或真实浏览数据库。类型／构建、24 项小范围代码测试、27 种消息兼容及资源核对通过；B1 Chrome 功能仍交用户验收。
+文中“当前”对应 B2 代码 e72d5c0；目录、契约及职责收敛按第 4 节完成并通过必要代码检查。B2 Chrome 验收待用户；新学习数据库、采集、诊断及版本化决策结果尚未实施。停用保留／独立清空仍是后续数据方案，当前逻辑未改。本批没有读取用户保存的 Key 或真实浏览数据库。
 
 ## 12. 稳定基线、开发隔离与恢复约定
 
@@ -968,7 +988,7 @@ d-123  shortcut  首次显示 11:40:01.130
 | 配置与数据   | 原有存储保持不变                                               | 独立的权限、设置、Key、截图与运行数据；不自动复制    |
 | 重载         | 现有安装与稳定源码不修改                                       | 仅手动加载／重新加载，不打开浏览器，不监听原重载地址 |
 
-开发分支的 `npm run build:dev` 和 `npm start` 默认输出到当前检出的 `build-dev/`，不再写入稳定安装目录。调试 manifest 使用固定的公开 RSA key，使调试扩展 ID 在重新编译和工作目录变化后保持一致；该 key 不是模型 API Key，也不包含私钥。生产构建的 manifest 与打包方式保持原样，`src/app/manifest.json` 的功能版本仍为 `20261021.1`，A 批迁移保持 manifest 内容原样。
+开发分支的 `npm run build:dev` 和 `npm start` 默认输出到当前检出的 `build-dev/`，不再写入稳定安装目录。调试 manifest 使用固定的公开 RSA key，使调试扩展 ID 在重新编译和工作目录变化后保持一致；该 key 不是模型 API Key，也不包含私钥。生产构建的 manifest 与打包方式保持原样，稳定源码版本保持 `20261021.1`；B2 开发源码及调试 manifest 已递增为 `20261022.1`，其余 manifest 字段不变。今后每个交付测试的编译版本均更新版本号并注明代码提交，文档修订不单独触发新编译版本。
 
 独立 ID 允许安装两版扩展；日常稳定版与调试版优先使用不同的 Chrome 配置文件。同一配置文件中启用两版仍可能争用快捷键和网页捏合事件，Git 分支或独立 ID 不能自动消除这些冲突。本轮不加载任何扩展，也不复制稳定版设置或 Key。
 
@@ -984,7 +1004,7 @@ npm run build:dev
 
 ### 12.3 分批实施与恢复
 
-- 后续改动只在开发 worktree 的 `refactor/architecture` 分支进行，按进度表拆成可审查的提交；A 批已验收，B1 开发完成待验收；未经授权不开始 B2／C／E 阶段。
+- 后续改动只在开发 worktree 的 `refactor/architecture` 分支进行，按进度表拆成可审查的提交；A、B1 已验收，B2 开发完成待验收；未经后续授权不开始 C／E 阶段。
 - 稳定标签和 master 暂时保留原提交，不移动标签，不覆盖安装目录，不合并未验收的开发结果。
 - 需要查看稳定源码时，直接使用稳定目录；需要独立恢复目录时，从仓库中执行：
 

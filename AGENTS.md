@@ -52,12 +52,14 @@ src/
 └── solid-jsx.d.ts
 ```
 
-Phase A relocated existing files and was accepted by the user. B1 adds pure
-feature contracts, UI clients and explicit background message assembly.
-`app/services-legacy.ts` remains transitional until B2; do not extend it.
-UI components call `ui/api` for business operations and may import pure public
-contracts/configuration. Keep selection, locking, cancellation and animation local.
+Phases A and B1 were accepted by the user. B2 consolidates module services,
+popup ownership, ordering and theme hosts; Chrome acceptance remains manual.
+`app/services-legacy.ts` is removed. Settings and tab services own initialization
+and persistence; `modules/switcher/popup-host.ts` owns content-script readiness.
+UI components use `ui/api` and local controllers. Keep selection, locking,
+cancellation and animation local; use `modules/ranking/ordering.ts` for ordering.
 Permission adapters must call Chrome synchronously within the native click stack.
+Production modules must not import app/UI; platform must not import business modules.
 
 ## Code Style
 
@@ -117,7 +119,7 @@ Version in `src/app/manifest.json` follows `YYYYMMDD.N` format:
 
 - `YYYYMMDD` = date of change
 - `N` = sequential number for that day (1, 2, 3, ...)
-- Always bump version when making user-facing changes
+- Always bump the manifest version for each newly compiled version handed to the user for testing, including refactors; state the version and code commit in the delivery. Documentation-only changes need no rebuild or version bump.
 
 ## Build Output
 
@@ -132,7 +134,9 @@ Version in `src/app/manifest.json` follows `YYYYMMDD.N` format:
 ## Key Patterns
 
 - **Message passing**: feature enums/contracts in `modules/*/contracts.ts`; generic dispatch/transport in `platform/messaging`; registry and handlers in `app/message-handlers.ts`
-- **Settings**: `ISettings` interface in `modules/settings/contracts.ts`, pure defaults in `modules/settings/config.ts`, storage in `modules/settings/settings.ts`
+- **Settings**: `ISettings` interface in `modules/settings/contracts.ts`, pure defaults in `modules/settings/config.ts`, storage/cache in `modules/settings/service.ts`
 - **Store**: `createPopupStore()` in `ui/switcher/popup-store.ts` returns reactive state + actions
-- **Shadow DOM**: Popup renders inside shadow root for style isolation
+- **Popup UI**: `popup.tsx` renders, `controller.ts` owns immediate interaction, and `host.tsx` owns Shadow DOM lifecycle
+- **Opening**: `modules/switcher/opening-policy.ts` is pure local ownership/locking; backend document snapshots live in `modules/switcher/service.ts`
+- **Ordering**: `modules/ranking/ordering.ts` shares slot ranking between backend candidate promotion and local protected-row projection
 - **SCSS variables**: Theme colors defined in `src/ui/theme/_variables.scss` via mixins

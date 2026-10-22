@@ -8,8 +8,11 @@ locks both its order and probabilities. Closed or replaced openings ignore late
 results. The selected tab is preserved by ID and reordered rows use a short
 transform animation (skipped for reduced motion).
 
-- `policy.ts`: public-page eligibility, the 20-tab shortlist, context features,
-  and promotion rules. This is the main place to change ranking behavior.
+- `policy.ts`: public-page eligibility, the 20-tab shortlist and context features.
+- `ordering.ts`: shared probability/MRU slot ordering, backend candidate promotion
+  and local protected-row projection, including optimistic unpin restoration.
+  The UI calls this pure policy through its client instead of duplicating it.
+- `handlers.ts`: trusted settings-page access to the existing config/test operations.
 - `tab-relations.ts`: bounded session-only opening ancestry, per-tab page visits,
   bidirectional switch counts, navigation resets, and Chrome tab replacement.
 - `model-client.ts`: System One requests, provider authentication/model names,
