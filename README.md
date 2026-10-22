@@ -192,7 +192,7 @@ src/
 │   ├── theme/                 # 主题、公共样式与全局 CSS
 │   └── api/                   # 功能客户端与可释放的消息／设置订阅
 ├── modules/                   # tabs、switcher、ranking、previews、settings
-├── platform/                  # Chrome 适配、过渡消息与日志
+├── platform/                  # Chrome 适配、通用消息传输／分发与日志
 ├── assets/                    # 图标与字体
 └── solid-jsx.d.ts
 ```

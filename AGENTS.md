@@ -47,7 +47,7 @@ src/
 │   ├── theme/
 │   └── api/                   # Feature clients; preserve synchronous UI behavior
 ├── modules/                   # Tabs, switcher, ranking, previews, settings
-├── platform/                  # Chrome helpers, legacy messaging, logging
+├── platform/                  # Chrome helpers, generic messaging, logging
 ├── assets/                    # Icons and fonts; published URLs stay unchanged
 └── solid-jsx.d.ts
 ```
