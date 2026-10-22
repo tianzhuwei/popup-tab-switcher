@@ -22,6 +22,9 @@ export const DEFAULT_ACTIVITY_LIMITS: IActivityLimits = {
   maxPredictions: 10_000,
   maxLogs: 10_000,
   maxPages: 1_000,
+  maxHistoryVisits: 20_000,
+  maxHistorySummaries: 1_000,
+  historySummaryAgeMs: 180 * DAY,
   maxBytes: 20_000_000,
   maxRecordBytes: 128_000,
   maxLogDetailsBytes: 2_000,
@@ -101,6 +104,79 @@ export async function maintainActivity(
         remaining--;
         cursor = await cursor.continue();
       }
+    }
+
+    // Imported navigation evidence shares the activity budget but never owns a decision.
+    for (const [store, index, maxCount, cutoff] of [
+      [
+        "historyVisits",
+        "visitTime",
+        limits.maxHistoryVisits,
+        now - limits.rawAgeMs,
+      ],
+      [
+        "historySummaries",
+        "updatedAt",
+        limits.maxHistorySummaries,
+        now - limits.historySummaryAgeMs,
+      ],
+    ] as const) {
+      let cursor = await tx.objectStore(store).index(index).openCursor();
+      while (cursor) {
+        const reason =
+          Number(cursor.key) < cutoff
+            ? `${store}_age`
+            : usage.counts[store] > maxCount
+            ? `${store}_count`
+            : overBytes()
+            ? "bytes"
+            : null;
+        if (!reason) break;
+        if (remaining <= 0) {
+          pending = true;
+          break;
+        }
+        await remove(store, cursor.primaryKey, reason);
+        remaining--;
+        cursor = await cursor.continue();
+      }
+    }
+
+    // Keep individual daily buckets bounded even when the same page is still active.
+    const historyCutoff =
+      Math.floor(now / DAY) * DAY - limits.historySummaryAgeMs + DAY;
+    let historyCursor = await tx
+      .objectStore("historySummaries")
+      .index("firstVisitDay")
+      .openCursor(IDBKeyRange.upperBound(historyCutoff, true));
+    while (historyCursor) {
+      if (remaining <= 0) {
+        pending = true;
+        break;
+      }
+      const record = historyCursor.value;
+      const buckets = record.dailyVisits.filter(
+        (bucket) => bucket.day >= historyCutoff
+      );
+      if (!buckets.length) {
+        await remove(
+          "historySummaries",
+          record.pageKey,
+          "historySummaries_age"
+        );
+      } else {
+        const { __bytes, __mergedIds, ...previous } = record;
+        const next = {
+          ...previous,
+          dailyVisits: buckets,
+          firstVisitDay: buckets[0].day,
+        };
+        const bytes = logicalBytes(next);
+        await historyCursor.update({ ...next, __bytes: bytes });
+        usage.logicalBytes += bytes - __bytes;
+      }
+      remaining--;
+      historyCursor = await historyCursor.continue();
     }
 
     // Cheap logs first, then oldest decision families, then independent raw events.
@@ -300,7 +376,9 @@ export async function maintainActivity(
       usage.counts.events > limits.maxEvents ||
       usage.counts.decisions > limits.maxDecisions ||
       usage.counts.predictions > limits.maxPredictions ||
-      usage.counts.logs > limits.maxLogs;
+      usage.counts.logs > limits.maxLogs ||
+      usage.counts.historyVisits > limits.maxHistoryVisits ||
+      usage.counts.historySummaries > limits.maxHistorySummaries;
     usage.updatedAt = now;
     usage.cleanupPending = pending;
     await tx.objectStore("meta").put(usage);

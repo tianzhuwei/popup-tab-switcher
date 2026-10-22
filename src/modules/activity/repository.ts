@@ -1,3 +1,8 @@
+import * as historyStorage from "./history/storage";
+import type {
+  IHistoryImportState,
+  IHistoryPageImport,
+} from "./history/contracts";
 import uuid from "../../platform/uuid";
 import {
   ACTIVITY_STORES,
@@ -58,6 +63,10 @@ const RECORD_FIELDS: Record<ActivityStore, string> = {
     "decisionId displayRevision reason renderedAt receivedAt elapsedMs orderedTabKeys selectedTabKey selectedIndex protectedReasonsByTab inferenceId rankingSource cacheAgeMs displayProbabilities lockedAt lockReason renderedCount listTruncated visibilityScope",
   outcomes:
     "decisionId actionId kind reason requestedTabKey requestedPageKey confirmationMethod displayRevision displayedIndex baselineIndex requestedAt elapsedMs activationStatus activatedTabKey activatedAt failureCode keyboardSteps pointerSelections scrollEvents trainingEligibility exclusionReasons endedAt updatedAt",
+  historyVisits:
+    "visitKey source sourceVisitId pageKey visitTime availableAt transition isLocal",
+  historySummaries:
+    "pageKey source featureVersion identityVersion title domain dailyVisits firstVisitDay coverageFrom coverageTo availableAt updatedAt",
   logs: "logId level component event occurredAt receivedAt runtimeSessionId workerRunId decisionId inferenceId displayRevision actionId code safeDetails repeatCount lastOccurredAt",
 };
 const BASE_FIELDS = "recordVersion dataEpoch collectionRevision createdAt";
@@ -150,6 +159,17 @@ export class ActivityRepository {
           await tx.done.catch(() => {});
           throw new ActivityStorageError("unavailable");
         }
+      }
+      const seededUsage = (await tx.store.get("usage")) as IActivityUsage;
+      if (
+        seededUsage.counts.historyVisits === undefined ||
+        seededUsage.counts.historySummaries === undefined
+      ) {
+        seededUsage.counts.historyVisits =
+          seededUsage.counts.historyVisits || 0;
+        seededUsage.counts.historySummaries =
+          seededUsage.counts.historySummaries || 0;
+        await tx.store.put(seededUsage);
       }
       await tx.done;
       this.database = db;
@@ -280,6 +300,9 @@ export class ActivityRepository {
     batch: IActivityBatch,
     receipt?: IActivityReceipt
   ): Promise<IWriteResult> {
+    // History summaries must only change atomically with authoritative history windows.
+    if (batch.historyVisits || batch.historySummaries)
+      throw new ActivityStorageError("invalid_record");
     receipt = receipt && { ...receipt };
     token = {
       dataEpoch: token.dataEpoch,
@@ -1482,6 +1505,111 @@ export class ActivityRepository {
       | undefined;
   }
 
+  async replaceHistoryPage(
+    token: ICollectionToken,
+    page: IHistoryPageImport
+  ): Promise<boolean> {
+    token = {
+      dataEpoch: token.dataEpoch,
+      collectionRevision: token.collectionRevision,
+    };
+    page = { ...page, visits: page.visits.map((visit) => ({ ...visit })) };
+    const written = await historyStorage.replaceHistoryPage(
+      await this.connection(),
+      this.limits,
+      this.now(),
+      token,
+      page
+    );
+    if (written) {
+      try {
+        await this.runMaintenance();
+      } catch {
+        // The source window already committed; Diagnostics reports cleanup failure.
+      }
+    }
+    return written;
+  }
+
+  async getHistoryState() {
+    return historyStorage.getHistoryState(await this.connection());
+  }
+
+  async setHistoryState(
+    token: ICollectionToken,
+    state: IHistoryImportState
+  ): Promise<boolean> {
+    token = {
+      dataEpoch: token.dataEpoch,
+      collectionRevision: token.collectionRevision,
+    };
+    state = { ...state, processedPageIds: state.processedPageIds.slice() };
+    return historyStorage.setHistoryState(
+      await this.connection(),
+      this.limits,
+      this.now(),
+      token,
+      state
+    );
+  }
+
+  async deleteHistoryPages(
+    token: ICollectionToken,
+    pageKeys: string[]
+  ): Promise<boolean> {
+    token = {
+      dataEpoch: token.dataEpoch,
+      collectionRevision: token.collectionRevision,
+    };
+    pageKeys = pageKeys.slice();
+    return historyStorage.deleteHistoryPages(
+      await this.connection(),
+      this.limits,
+      this.now(),
+      token,
+      pageKeys
+    );
+  }
+
+  async clearHistoryData(token: ICollectionToken): Promise<boolean> {
+    token = {
+      dataEpoch: token.dataEpoch,
+      collectionRevision: token.collectionRevision,
+    };
+    return historyStorage.deleteHistoryPages(
+      await this.connection(),
+      this.limits,
+      this.now(),
+      token,
+      null
+    );
+  }
+
+  async getHistorySummary(pageKey: string, asOf = this.now()) {
+    return historyStorage.getHistorySummary(
+      await this.connection(),
+      this.limits,
+      pageKey,
+      asOf
+    );
+  }
+
+  async getHistorySummaries(limit = 20, asOf = this.now()) {
+    return historyStorage.getHistorySummaries(
+      await this.connection(),
+      this.limits,
+      limit,
+      asOf
+    );
+  }
+
+  async getHistoryStatus() {
+    return historyStorage.getHistoryStatus(
+      await this.connection(),
+      this.limits
+    );
+  }
+
   async runMaintenance() {
     const db = await this.connection();
     try {
@@ -1521,6 +1649,8 @@ export function emptyUsage(now: number): IActivityUsage {
       presentations: 0,
       outcomes: 0,
       logs: 0,
+      historyVisits: 0,
+      historySummaries: 0,
     },
     evicted: {},
     updatedAt: now,
@@ -1689,6 +1819,8 @@ function recordKey(
     predictions: "inferenceId",
     outcomes: "decisionId",
     logs: "logId",
+    historyVisits: "visitKey",
+    historySummaries: "pageKey",
   };
   return (record as unknown as Record<string, string>)[fields[store]];
 }

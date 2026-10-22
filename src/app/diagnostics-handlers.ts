@@ -1,5 +1,6 @@
 import { createDiagnosticsHandlers } from "../modules/activity/diagnostics/handlers";
 import { clearActivityLearningData } from "../modules/activity/collection";
+import { getLearningCoordinator } from "../modules/activity/learning-service";
 import {
   clearSmartRankingLearningData,
   prepareSmartRankingLearningClear,
@@ -11,6 +12,9 @@ export const diagnosticsHandlers = createDiagnosticsHandlers({
     clearActivityLearningData(
       dataEpoch,
       clearSmartRankingLearningData,
-      prepareSmartRankingLearningClear
+      async () => {
+        await getLearningCoordinator().prepareClear();
+        await prepareSmartRankingLearningClear();
+      }
     ),
 });

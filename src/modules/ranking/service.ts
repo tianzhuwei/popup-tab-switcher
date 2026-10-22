@@ -24,6 +24,7 @@ import {
 import {
   advanceActivityConfigRevision,
   setActivityCollectionEnabled,
+  setActivityCollectionSuspended,
 } from "../activity/collection";
 import type { IInferenceTrace } from "../activity/trace-contracts";
 import { getActivityService } from "../activity/service";
@@ -60,6 +61,94 @@ const DAILY_PREFETCH_LIMIT = 300;
 const DAILY_REQUEST_LIMIT = 500;
 const MAX_CACHE_ENTRIES = 8;
 const MAX_DOMAINS = 100;
+
+type CacheMissReason =
+  | "absent"
+  | "provider"
+  | "endpoint"
+  | "signature"
+  | "expired";
+type PrefetchSkipReason =
+  | "disabled"
+  | "clear_pending"
+  | "busy"
+  | "context_changed"
+  | "unconfigured"
+  | "no_active_tab"
+  | "stale_registry"
+  | "no_candidates"
+  | "in_flight"
+  | "paused"
+  | "budget"
+  | "interval"
+  | "backoff"
+  | "error";
+
+interface ISmartRankingReadinessStatus {
+  startedAt: number;
+  cacheHits: number;
+  cacheMisses: Record<CacheMissReason, number>;
+  prefetchScheduled: number;
+  prefetchDebounced: number;
+  prefetchSkips: Record<PrefetchSkipReason, number>;
+  requests: { prefetch: number; popupMiss: number };
+}
+
+function emptyReadiness(): ISmartRankingReadinessStatus {
+  return {
+    startedAt: Date.now(),
+    cacheHits: 0,
+    cacheMisses: {
+      absent: 0,
+      provider: 0,
+      endpoint: 0,
+      signature: 0,
+      expired: 0,
+    },
+    prefetchScheduled: 0,
+    prefetchDebounced: 0,
+    prefetchSkips: {
+      disabled: 0,
+      clear_pending: 0,
+      busy: 0,
+      context_changed: 0,
+      unconfigured: 0,
+      no_active_tab: 0,
+      stale_registry: 0,
+      no_candidates: 0,
+      in_flight: 0,
+      paused: 0,
+      budget: 0,
+      interval: 0,
+      backoff: 0,
+      error: 0,
+    },
+    requests: { prefetch: 0, popupMiss: 0 },
+  };
+}
+
+let readiness = emptyReadiness();
+
+/** Worker-local aggregates; reading never schedules prediction or reveals metadata. */
+export function getSmartRankingReadinessStatus(): Record<string, number> {
+  const snapshot: Record<string, number> = {
+    startedAt: readiness.startedAt,
+    cacheHits: readiness.cacheHits,
+    prefetchScheduled: readiness.prefetchScheduled,
+    prefetchDebounced: readiness.prefetchDebounced,
+    requestsPrefetch: readiness.requests.prefetch,
+    requestsPopupMiss: readiness.requests.popupMiss,
+  };
+  for (const [reason, count] of Object.entries(readiness.cacheMisses))
+    snapshot[`cacheMiss_${reason}`] = count;
+  for (const [reason, count] of Object.entries(readiness.prefetchSkips))
+    snapshot[`prefetchSkipped_${reason}`] = count;
+  return snapshot;
+}
+
+function countPrefetchSkip(reason: PrefetchSkipReason): void {
+  readiness.prefetchSkips[reason]++;
+}
 
 interface ICachedRanking {
   inferenceId?: string;
@@ -198,6 +287,7 @@ function initialize(): Promise<void> {
       )
         dailyUsage = { day: counter.day, count: counter.count };
       if (saved[LEARNING_CLEAR_PENDING_KEY] === true) {
+        setActivityCollectionSuspended(true);
         config = normalizeSmartRankingConfig(saved[CONFIG_KEY]);
         providers = normalizeSmartRankingProviders(
           saved[PROVIDERS_KEY],
@@ -234,6 +324,7 @@ function initialize(): Promise<void> {
       }
       config = normalizeSmartRankingConfig(saved[CONFIG_KEY]);
       setActivityCollectionEnabled(config.enabled);
+      setActivityCollectionSuspended(false);
       providers = normalizeSmartRankingProviders(saved[PROVIDERS_KEY], config);
       if (Array.isArray(saved[HISTORY_KEY])) {
         for (const entry of saved[HISTORY_KEY].slice(0, MAX_DOMAINS)) {
@@ -442,6 +533,7 @@ export async function resetSmartRanking(): Promise<void> {
 export async function prepareSmartRankingLearningClear(): Promise<void> {
   await initialize();
   learningClearPending = true;
+  setActivityCollectionSuspended(true);
   await chrome.storage.local.set({ [LEARNING_CLEAR_PENDING_KEY]: true });
 }
 
@@ -449,6 +541,7 @@ export async function prepareSmartRankingLearningClear(): Promise<void> {
 export async function clearSmartRankingLearningData(): Promise<void> {
   await initialize();
   learningClearPending = true;
+  setActivityCollectionSuspended(true);
   const previousRevision = revision;
   revision += 1;
   learningDataRevision += 1;
@@ -470,7 +563,9 @@ export async function clearSmartRankingLearningData(): Promise<void> {
   });
   observationQueue = cleared.catch(() => {});
   await cleared;
+  readiness = emptyReadiness();
   setActivityCollectionEnabled(config.enabled);
+  setActivityCollectionSuspended(false);
   if (pausedRevision !== revision) {
     status = config.enabled
       ? {
@@ -534,7 +629,7 @@ export async function getSmartRankingSnapshot(
     return fallback;
   const plan = createRankingPlan(input, usage, Date.now(), relations);
   if (!plan) return fallback;
-  const prediction = getCachedPrediction(plan);
+  const prediction = getCachedPrediction(plan, true);
   if (!prediction) {
     scheduleSmartRanking();
     return { ...fallback, pending: true };
@@ -631,19 +726,35 @@ function createSnapshot(
   };
 }
 
-function getCachedPrediction(plan: IRankingPlan): ICachedRanking | undefined {
+function getCachedPrediction(
+  plan: IRankingPlan,
+  track = false
+): ICachedRanking | undefined {
   const prediction = cache.get(plan.key);
-  if (
-    prediction?.provider === config.provider &&
-    prediction.endpoint === config.endpoint &&
-    prediction.signature === plan.signature &&
-    Date.now() - prediction.createdAt < CACHE_DURATION
-  )
-    return prediction;
+  const reason: CacheMissReason | null = !prediction
+    ? "absent"
+    : prediction.provider !== config.provider
+    ? "provider"
+    : prediction.endpoint !== config.endpoint
+    ? "endpoint"
+    : prediction.signature !== plan.signature
+    ? "signature"
+    : !(Date.now() - prediction.createdAt < CACHE_DURATION)
+    ? "expired"
+    : null;
+  if (track) {
+    if (reason) readiness.cacheMisses[reason]++;
+    else readiness.cacheHits++;
+  }
+  if (!reason) return prediction;
 }
 
 export function scheduleSmartRanking(): void {
-  if (timer !== undefined) clearTimeout(timer);
+  readiness.prefetchScheduled++;
+  if (timer !== undefined) {
+    readiness.prefetchDebounced++;
+    clearTimeout(timer);
+  }
   timer = setTimeout(() => {
     timer = undefined;
     void refreshRanking();
@@ -659,16 +770,30 @@ async function refreshRanking(): Promise<void> {
     learningClearPending ||
     refreshing ||
     requestedLearningRevision !== learningDataRevision
-  )
+  ) {
+    countPrefetchSkip(
+      !config.enabled
+        ? "disabled"
+        : learningClearPending
+        ? "clear_pending"
+        : refreshing
+        ? "busy"
+        : "context_changed"
+    );
     return;
+  }
   refreshing = true;
   const requestedRevision = revision;
   const requestConfig = { ...config };
   try {
     const origin = getRankingPermissionOrigin(requestConfig);
     const granted = await chrome.permissions.contains({ origins: [origin] });
-    if (requestedRevision !== revision) return;
+    if (requestedRevision !== revision) {
+      countPrefetchSkip("context_changed");
+      return;
+    }
     if (!requestConfig.apiKey || !granted) {
+      countPrefetchSkip("unconfigured");
       cache.clear();
       persistCache();
       status = {
@@ -683,21 +808,34 @@ async function refreshRanking(): Promise<void> {
       TabService.getTabRegistry(),
       chrome.tabs.query({ active: true, lastFocusedWindow: true }),
     ]);
-    if (requestedRevision !== revision) return;
+    if (requestedRevision !== revision) {
+      countPrefetchSkip("context_changed");
+      return;
+    }
     const active = activeTabs[0];
-    if (!active || active.id === undefined) return;
+    if (!active || active.id === undefined) {
+      countPrefetchSkip("no_active_tab");
+      return;
+    }
     const input = createRankingInput(
       registry,
       settings.isShowingTabsFromAllWindows,
       active.windowId
     );
     // The registry normally catches up within the dwell; skip a stale view.
-    if (input.activeTabId !== active.id) return;
+    if (input.activeTabId !== active.id) {
+      countPrefetchSkip("stale_registry");
+      return;
+    }
     const plan = createRankingPlan(input, usage, Date.now(), relations);
-    if (!plan) return;
+    if (!plan) {
+      countPrefetchSkip("no_candidates");
+      return;
+    }
     await requestPrediction(plan, false, requestedRevision);
   } catch {
     if (requestedRevision !== revision) return;
+    countPrefetchSkip("error");
     status = {
       state: "error",
       message: "Could not prepare smart ranking. Visit order is preserved.",
@@ -742,7 +880,10 @@ async function requestPrediction(
         attachInferenceObserver(current, onInference);
         return current.promise;
       }
-      if (!priority) return;
+      if (!priority) {
+        countPrefetchSkip("in_flight");
+        return;
+      }
       if (!current.priority && !current.preempted) {
         current.preempted = true;
         current.controller.abort();
@@ -751,12 +892,16 @@ async function requestPrediction(
       await current.promise;
       continue;
     }
-    if (pausedRevision === requestedRevision) return;
+    if (pausedRevision === requestedRevision) {
+      if (!priority) countPrefetchSkip("paused");
+      return;
+    }
     resetDailyUsageIfNeeded();
     if (
       dailyUsage.count >=
       (priority ? DAILY_REQUEST_LIMIT : DAILY_PREFETCH_LIMIT)
     ) {
+      if (!priority) countPrefetchSkip("budget");
       status = {
         state: "waiting",
         message: `Daily request limit reached (${dailyUsage.count} today). Visit order is used until tomorrow.`,
@@ -768,6 +913,7 @@ async function requestPrediction(
       Date.now();
     if (wait > 0) {
       if (!priority) {
+        countPrefetchSkip(retryAfter > Date.now() ? "backoff" : "interval");
         if (timer !== undefined) clearTimeout(timer);
         timer = setTimeout(() => {
           timer = undefined;
@@ -881,6 +1027,8 @@ async function runPrediction(
     };
     const startedAt = Date.now();
     startedClock = performance.now();
+    if (request.priority) readiness.requests.popupMiss++;
+    else readiness.requests.prefetch++;
     inferenceId = startRankingInference({
       plan,
       provider: requestConfig.provider,

@@ -54,6 +54,7 @@ describe("smart ranking relationship integration", () => {
   const originalStart = inferenceRecorder.startRankingInference;
   const originalFinish = inferenceRecorder.finishRankingInference;
   const originalCollection = activityCollection.setActivityCollectionEnabled;
+  const originalSuspended = activityCollection.setActivityCollectionSuspended;
   const originalRevision = activityCollection.advanceActivityConfigRevision;
   let timers: ReturnType<typeof setTimeout>[];
   let tabs: ITab[];
@@ -140,6 +141,7 @@ describe("smart ranking relationship integration", () => {
     });
     Object.assign(activityCollection, {
       setActivityCollectionEnabled: () => {},
+      setActivityCollectionSuspended: () => {},
       advanceActivityConfigRevision: () => {},
     });
     tabs = [1, 2, 3].map(
@@ -215,6 +217,7 @@ describe("smart ranking relationship integration", () => {
     });
     Object.assign(activityCollection, {
       setActivityCollectionEnabled: originalCollection,
+      setActivityCollectionSuspended: originalSuspended,
       advanceActivityConfigRevision: originalRevision,
     });
     delete require.cache[require.resolve("./service")];
@@ -345,6 +348,16 @@ describe("smart ranking relationship integration", () => {
     assert.strictEqual(inferenceStarts.length, 1);
     assert.strictEqual(requests.length, 1);
     assert.deepStrictEqual(observed, [`${inferenceId}:requested`]);
+    const readiness = ranking.getSmartRankingReadinessStatus();
+    assert.strictEqual(readiness.cacheMiss_absent, 1);
+    assert.strictEqual(readiness.cacheHits, 1);
+    assert.strictEqual(readiness.requestsPopupMiss, 1);
+    assert.strictEqual(readiness.requestsPrefetch, 0);
+    assert(
+      Object.values(readiness).every((value) => typeof value === "number")
+    );
+    readiness.cacheHits = 999;
+    assert.strictEqual(ranking.getSmartRankingReadinessStatus().cacheHits, 1);
   });
 
   it("records safe request failure without retaining arbitrary error text", async () => {

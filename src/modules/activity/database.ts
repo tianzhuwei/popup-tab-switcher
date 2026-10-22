@@ -6,7 +6,7 @@ import type {
 } from "./contracts";
 
 export const ACTIVITY_DATABASE_NAME = "popup-tab-switcher-activity";
-export const ACTIVITY_DATABASE_VERSION = 2;
+export const ACTIVITY_DATABASE_VERSION = 3;
 export const ACTIVITY_STORES: ActivityStore[] = [
   "events",
   "pages",
@@ -15,6 +15,8 @@ export const ACTIVITY_STORES: ActivityStore[] = [
   "presentations",
   "outcomes",
   "logs",
+  "historyVisits",
+  "historySummaries",
 ];
 export const ALL_ACTIVITY_STORES = [...ACTIVITY_STORES, "meta"] as (
   | ActivityStore
@@ -143,6 +145,18 @@ export function openActivityDatabase(
             "inferenceId",
             "code",
           ]);
+        }
+        if (oldVersion < 3) {
+          const visits = db.createObjectStore("historyVisits", {
+            keyPath: "visitKey",
+          });
+          visits.createIndex("visitTime", "visitTime");
+          visits.createIndex("pageTime", ["pageKey", "visitTime"]);
+          const summaries = db.createObjectStore("historySummaries", {
+            keyPath: "pageKey",
+          });
+          summaries.createIndex("updatedAt", "updatedAt");
+          summaries.createIndex("firstVisitDay", "firstVisitDay");
         }
       },
       blocked() {

@@ -3,6 +3,7 @@ import type { IActivityServices } from "./service";
 import type { IActivityControl, ICollectionToken } from "./contracts";
 import type { IRuntimeIdentity } from "./runtime";
 import { ActivityStorageError } from "./database";
+import { ActivityCollectionPolicy } from "./collection-policy";
 
 export interface IActivityContext {
   services: IActivityServices;
@@ -320,11 +321,23 @@ export class ActivityCollection {
 }
 
 const collection = new ActivityCollection();
+const policy = new ActivityCollectionPolicy((enabled) =>
+  collection.setEnabled(enabled)
+);
 export function initActivityCollection(hooks: ICollectionHooks): void {
   collection.initialize(hooks);
 }
 export function setActivityCollectionEnabled(enabled: boolean): void {
-  collection.setEnabled(enabled);
+  policy.setRanking(enabled);
+}
+export function setLocalActivityCollectionEnabled(enabled: boolean): void {
+  policy.setLocal(enabled);
+}
+export function setActivityCollectionSuspended(suspended: boolean): void {
+  policy.setSuspended(suspended);
+}
+export function whenActivityCollectionIdle(): Promise<void> {
+  return collection.whenIdle();
 }
 export function requestActivity<T>(
   task: (context: IActivityContext) => Promise<T>

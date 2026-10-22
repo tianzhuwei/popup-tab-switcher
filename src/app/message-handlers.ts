@@ -5,6 +5,9 @@ import * as previews from "../modules/previews/contracts";
 import * as settings from "../modules/settings/contracts";
 import * as activity from "../modules/activity/trace-contracts";
 import * as diagnostics from "../modules/activity/diagnostics/contracts";
+import * as learning from "../modules/activity/learning-contracts";
+import { createLearningHandlers } from "../modules/activity/learning-handlers";
+import { getSmartRankingReadinessStatus } from "../modules/ranking/service";
 import { handleMessage } from "../platform/messaging/dispatcher";
 import type { IHandlers } from "../platform/messaging/dispatcher";
 import { switcherHandlers } from "../modules/switcher/handlers";
@@ -23,6 +26,7 @@ export const Message = {
   ...settings.SettingsMessage,
   ...activity.ActivityMessage,
   ...diagnostics.DiagnosticsMessage,
+  ...learning.LearningMessage,
 };
 
 type IBackgroundMessages = switcher.ISwitcherMessages &
@@ -31,14 +35,16 @@ type IBackgroundMessages = switcher.ISwitcherMessages &
   previews.IPreviewsMessages &
   settings.ISettingsMessages &
   activity.IActivityMessages &
-  diagnostics.IDiagnosticsMessages;
+  diagnostics.IDiagnosticsMessages &
+  learning.ILearningMessages;
 type IBackgroundResponses = switcher.ISwitcherResponses &
   tabs.ITabsResponses &
   ranking.IRankingResponses &
   previews.IPreviewsResponses &
   settings.ISettingsResponses &
   activity.IActivityResponses &
-  diagnostics.IDiagnosticsResponses;
+  diagnostics.IDiagnosticsResponses &
+  learning.ILearningResponses;
 type IBackgroundHandlers = IHandlers<IBackgroundMessages, IBackgroundResponses>;
 
 export function createBackgroundMessageListener(
@@ -56,6 +62,7 @@ export function createBackgroundMessageListener(
       Message.RecordDecision,
       Message.ProbeDecision,
       ...Object.values(diagnostics.DiagnosticsMessage),
+      ...Object.values(learning.LearningMessage),
     ],
   });
 }
@@ -69,5 +76,6 @@ export function createBackgroundMessageHandlers(): Partial<IBackgroundHandlers> 
     ...rankingHandlers,
     ...activityHandlers,
     ...diagnosticsHandlers,
+    ...createLearningHandlers(undefined, getSmartRankingReadinessStatus),
   };
 }

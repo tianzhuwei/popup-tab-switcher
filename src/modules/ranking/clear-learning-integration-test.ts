@@ -33,6 +33,7 @@ describe("smart ranking learning-data clear", () => {
   const originalStart = inferenceRecorder.startRankingInference;
   const originalFinish = inferenceRecorder.finishRankingInference;
   const originalCollection = activityCollection.setActivityCollectionEnabled;
+  const originalSuspended = activityCollection.setActivityCollectionSuspended;
   const originalRevision = activityCollection.advanceActivityConfigRevision;
   let activityService: typeof import("../activity/service");
   let originalActivityService: typeof activityService.getActivityService;
@@ -51,6 +52,7 @@ describe("smart ranking learning-data clear", () => {
   let removeFailure: Error | undefined;
   let requestFailure: modelClient.RankingRequestError | undefined;
   let tabs: ITab[];
+  let suspensionStates: boolean[];
 
   function storage(values: Record<string, unknown>) {
     return {
@@ -131,6 +133,7 @@ describe("smart ranking learning-data clear", () => {
     activityService = require("../activity/service");
     originalActivityService = activityService.getActivityService;
     requests = 0;
+    suspensionStates = [];
     signals = [];
     modelGate = undefined;
     historyGate = undefined;
@@ -229,6 +232,8 @@ describe("smart ranking learning-data clear", () => {
     });
     Object.assign(activityCollection, {
       setActivityCollectionEnabled: () => {},
+      setActivityCollectionSuspended: (suspended: boolean) =>
+        suspensionStates.push(suspended),
       advanceActivityConfigRevision: () => {},
     });
     delete require.cache[require.resolve("./service")];
@@ -254,6 +259,7 @@ describe("smart ranking learning-data clear", () => {
     });
     Object.assign(activityCollection, {
       setActivityCollectionEnabled: originalCollection,
+      setActivityCollectionSuspended: originalSuspended,
       advanceActivityConfigRevision: originalRevision,
     });
     Object.assign(activityService, {
@@ -461,10 +467,12 @@ describe("smart ranking learning-data clear", () => {
     await settle();
     assert.strictEqual(repositoryClears, 1);
     assert.deepStrictEqual(collectionStates, []);
+    assert.strictEqual(suspensionStates[suspensionStates.length - 1], true);
     assert.strictEqual(local.activityLearningClearPending, true);
     gate.resolve();
     assert.strictEqual((await loading).config.enabled, true);
     assert.deepStrictEqual(collectionStates, [true]);
+    assert.strictEqual(suspensionStates[suspensionStates.length - 1], false);
     assert.strictEqual(local.activityLearningClearPending, undefined);
     assert.strictEqual(local.smartRankingHistory, undefined);
     assert.strictEqual(session.smartRankingCache, undefined);
@@ -503,6 +511,7 @@ describe("smart ranking learning-data clear", () => {
     assert.strictEqual(settings.providers.jev.apiKey, "fixture-other-key");
     assert.strictEqual(settings.status.state, "error");
     assert.deepStrictEqual(collectionStates, [false]);
+    assert.strictEqual(suspensionStates[suspensionStates.length - 1], true);
     assert.strictEqual(local.activityLearningClearPending, true);
     assert.strictEqual(
       ranking.freezeRankingPlanForActivity(input()),
@@ -516,6 +525,7 @@ describe("smart ranking learning-data clear", () => {
     const savedCounter = local.smartRankingDailyUsage;
     await ranking.clearSmartRankingLearningData();
     assert.deepStrictEqual(collectionStates, [false, true]);
+    assert.strictEqual(suspensionStates[suspensionStates.length - 1], false);
     assert.strictEqual(local.activityLearningClearPending, undefined);
     assert.strictEqual(local.smartRankingDailyUsage, savedCounter);
     assert.strictEqual(

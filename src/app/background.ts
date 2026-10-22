@@ -25,7 +25,11 @@ import {
   initTabPreviews,
   setTabPreviewsEnabled,
 } from "../modules/previews/service";
-import { initSmartRanking } from "../modules/ranking/service";
+import {
+  initSmartRanking,
+  getSmartRankingSettings,
+} from "../modules/ranking/service";
+import { getLearningCoordinator } from "../modules/activity/learning-service";
 import { initActivityCollection } from "../modules/activity/collection";
 import { initActivityCollector } from "../modules/activity/collector";
 import { interruptPendingInferences } from "../modules/activity/inference-recorder";
@@ -51,12 +55,18 @@ initActivityCollection({
     ]);
   },
 });
+// Wake listeners must be registered before any asynchronous settings work.
+getLearningCoordinator().initializeListeners();
 initTabPreviews();
 initSmartRanking();
 initPinchGestures();
 initListeners();
 // Learning writes never delay existing listeners or popup operations.
 initActivityCollector();
+// Local collection/import begins only after ranking's pending-clear recovery.
+void getSmartRankingSettings()
+  .then(() => getLearningCoordinator().initialize())
+  .catch(() => log("[Local learning initialization unavailable]"));
 
 function initListeners() {
   /** NOTE:

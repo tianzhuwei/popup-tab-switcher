@@ -2,6 +2,7 @@ import { createEffect, createSignal, onCleanup, onMount } from "solid-js";
 import { For, Show, render } from "solid-js/web";
 import styles from "./diagnostics.module.scss";
 import { DiagnosticDetail } from "./diagnostic-detail";
+import { LearningControls } from "./learning-controls";
 import { formatBytes, formatDate } from "./detail-model";
 import {
   clearLearningData,
@@ -459,6 +460,12 @@ function DiagnosticsPage() {
           Refresh to load changes; this page does not poll.
         </p>
       </section>
+
+      <LearningControls
+        dataEpoch={epoch()}
+        refreshedAt={lastRefresh()}
+        disabled={busy()}
+      />
 
       <form class={styles.filters} onSubmit={search}>
         <div class={styles.sectionHeading}>

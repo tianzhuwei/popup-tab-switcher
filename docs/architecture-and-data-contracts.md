@@ -1,10 +1,10 @@
 # 模块组织、功能接口与智能排序数据契约
 
-用途：**现行工程契约与历史迁移依据。** 更新时间：2026-10-22。当前版本、代码提交、安装交付、验证和用户验收状态统一以 [实施进度](implementation-progress.md) 为准，本文不重复维护发布状态。
+用途：**现行工程契约与历史迁移依据。** 更新时间：2026-10-23。当前版本、代码提交、安装交付、验证和用户验收状态统一以 [实施进度](implementation-progress.md) 为准，本文不重复维护发布状态。
 
 本文是工程设计与后续执行参考，覆盖目标目录、功能接口、运行环境、状态归属、文件迁移、数据字段、存储生命周期、调试追踪和分阶段验收。`idea.md` 保留产品想法与算法研究；本文记录当前工程方案。
 
-数据底座、决策记录闭环、诊断导出与 E1 离线评估工具已经落地。E1 先离线测量已有证据，不调整模型输入、排序政策或浮窗；个人模型、记忆及线上实验仍是后续提案。第 4 节的阶段记录保留历史事实，不是重新执行旧迁移的任务清单。
+数据底座、决策记录闭环、诊断导出与 E1 离线评估工具已经落地；本地独立采集和可选浏览历史导入的契约见第 4.13、6.7、7 节。E1 先离线测量已有证据，不调整模型输入、排序政策或浮窗；个人模型、记忆及线上实验仍是后续提案。第 4 节的阶段记录保留历史事实，不是重新执行旧迁移的任务清单。
 
 本版替代此前“运行环境在外、功能在内”的目标目录，以及“一个功能目录同时包含 UI”的中间方案。旧方案不再是迁移依据。本文保留当前实现事实与既有数据契约，并用第 3、4、10 节统一新的工程边界。
 
@@ -155,7 +155,7 @@ src/
 | `ranking`  | 候选、特征、请求、服务商配置、排序政策、预测缓存、请求预算         | 立即读取结果、请求新结果、保存／测试排序配置       | UI 表单、焦点、是否真的渲染了某结果                    |
 | `previews` | 采集条件、截图缓存、失效、容量、会话授权                           | 查询可用性、申请读取会话、读取截图、配置采集       | 大图定位、边框样式、悬停布局                           |
 | `settings` | 普通设置 schema、默认值、校验、迁移与持久化                        | 读取、更新、重置允许范围的配置                     | 表单草稿、折叠状态、具体模型请求                       |
-| `activity` | 行为／页面身份／决策／推理／展示／结果的记录语义、保留、查询与导出 | 记录事实、关联决策、查时间线、受控导出、清学习数据 | 预测策略、Chrome 标签操作、运行日志的任意 payload 收集 |
+| `activity` | 行为／页面身份／决策／推理／展示／结果、独立本地采集及来源分离的历史证据 | 记录事实、历史导入／摘要、查时间线、受控导出、清学习数据 | 预测策略、Chrome 标签操作、运行日志的任意 payload 收集 |
 
 主题选择等普通配置由 settings 保存；主题解析与 CSS 应用归 UI。排序服务商和凭据已有独立存储，继续由 ranking 管理，设置页面只组合这些能力。首轮不为了统一接口而合并存储键或改变重置范围。
 
@@ -534,7 +534,7 @@ B2 源码／构建版本为 `20261022.1`，代码提交 `e72d5c0`。33 项有针
 | `modules/activity/runtime.ts` | 独立 session、worker 与标签实例映射 | 不订阅 Chrome 事件；由 C2 在观察前核对 live tabs |
 | `modules/activity/service.ts` | 初始化合并、错误隔离和后台诊断状态 | 现有监听注册后异步启动，不阻塞浮窗 |
 
-C1 交付时默认 `collectionEnabled=false`，未采集行为或决策。C2 随现有 Smart ranking 开关协调采集、所有者核对和待续接记录管理，见下节；诊断 UI／导出留 C3。后台仓储 API 不通过任意读写消息暴露给网页。
+C1 交付时默认 `collectionEnabled=false`，未采集行为或决策。C2 当时随 Smart ranking 开关协调采集、所有者核对和待续接记录管理，诊断 UI／导出随后由 C3 接入；当前可独立授权本地采集及历史导入，见第 4.13、7.3 节。后台仓储 API 不通过任意读写消息暴露给网页。
 
 本批不新增 `platform/storage`：当前只有一个业务库，没有复用需要。运行依赖锁定 `idb@8.0.4`，`fake-indexeddb@6.2.6` 只供本地代码检查，不进入扩展 bundle。事务完成和升级连接管理遵循 [idb 官方 API](https://github.com/jakearchibald/idb#api)。
 
@@ -593,6 +593,23 @@ C2 沿用旧域名统计和 session 关系作为当前模型特征，并冻结�
 - 预测可用率分别统计初次、确认前任意一次、确认时展示。缺失或截断展示不能证明“没有采用预测”；已证明采用仍有效。结果按 UTC 日期、版本与确认时引用的 provider 分组，输入 tokens／elapsedMs 按 inferenceId 去重并标出冲突，不能当作全日账单／真实 provider 延迟。
 - 报告只包含汇总和明确分母／排除原因，不输出页面元数据或记录 ID。分位数采用 nearest-rank。现有展示影响用户选择，离线统计不是无偏偏好或因果收益；无真实数据时不声称模型已变准。
 
+### 4.13 本地独立采集与浏览历史导入
+
+| 位置 | 职责与边界 |
+| --- | --- |
+| `modules/activity/collection-policy.ts` | 合并 Smart ranking、本地采集／历史授权与清空恢复屏障；只控制证据采集，不启动模型请求 |
+| `modules/activity/learning-service.ts`、`learning-contracts.ts`、`learning-handlers.ts` | 串行保存学习选项、读取状态、继续导入及清空协调；沿用 Diagnostics 顶层 sender 校验 |
+| `modules/activity/history/importer.ts` | 可恢复、有界、带授权／代际校验的历史读取；同步访问删除事件；不制造标签激活或决策标签 |
+| `modules/activity/history/contracts.ts`、`storage.ts` | 来源分离的访问记录、UTC 日桶摘要、导入 checkpoint、幂等替换及删除；共用学习库预算 |
+| `platform/chrome/history.ts` | Chrome history API 的薄适配；不自行申请权限、不改写浏览器历史 |
+| `ui/diagnostics/learning-controls.tsx`、`ui/api/learning.ts` | Local learning 选项、首次 history 权限申请、导入进度／摘要／手动继续；不读写数据库、不自动轮询 |
+
+两个本地学习选项默认关闭：`Collect locally without Smart ranking` 允许在远程排序关闭时保留新的本地证据；`Use browsing history` 在用户点击开启时申请可选 `history` 权限，并同时启用本地采集。已有 Smart ranking 的请求与展示政策保持，开启本地选项本身不发模型请求。关闭远程排序时，决策中没有实际模型计划或预测的字段继续为缺失，不能补造完整模型输入。
+
+初次导入固定起点为当前 UTC 日零点往前 29 天，终点为任务开始时刻，覆盖含当天的最近 30 个 UTC 日历日。一次任务最多处理 500 个历史页面，每页最多接受 2,000 条窗口内、`isLocal=true` 的有效唯一访问；每次 resume 最多处理 20 页，checkpoint 随页提交，之后的唤醒或 `Continue history import` 继续。超过上限、无本地来源标记、数据无效或跳过页面会留下覆盖缺口，不能宣传完整导入。历史 API 的 URL 仅在后台临时做资格／身份核对，不作为新学习记录字段保存。
+
+浏览历史仅表示导航访问，不证明哪个窗口／标签激活、用户停留多久或浮窗选了谁。新证据与 `events / decisions` 分开保存，当前仅供本地状态检查与未来基线；没有加入候选特征、模型请求、现行排序或训练权重，也未改变 E1 的输入／指标口径。
+
 ## 5. 数据模型的基础约定
 
 ### 5.1 身份、版本与时间
@@ -638,7 +655,8 @@ C2 沿用旧域名统计和 session 关系作为当前模型特征，并冻结�
 | ------------ | -------------------------------------------------------- | -------------------------------------------------------- |
 | 普通浏览行为 | 合格页面的激活、导航、创建、关闭、窗口焦点和聚焦区间估计 | 构造序列、转移、时间习惯；不自动假设每次激活都是主动选择 |
 | 浮窗决策     | 冻结上下文与候选、推理、真实渲染、锁定、明确确认或取消   | 首阶段最可靠的监督样本与排障依据                         |
-| 长期派生记忆 | 有界衰减聚合、未来模型参数、归一化与校准状态             | 跨重启学习；原始记录到期不等于同步清空已经学到的规律     |
+| 浏览历史先验 | 独立来源的本地导航访问、UTC 日桶与有界衰减摘要           | 补充页面访问证据；不替代标签切换、停留或明确选择标签     |
+| 长期派生记忆 | 未来转移聚合、模型参数、归一化与校准状态                 | 后续实验；目前没有训练个人权重                         |
 
 普通激活事件通常不能完整还原当时的候选组，不能直接伪装成一份完整的浮窗训练样本。字段未知用 null、来源不确定标 unknown；模型输出不能当作用户标签。
 
@@ -646,7 +664,7 @@ C2 沿用旧域名统计和 session 关系作为当前模型特征，并冻结�
 
 ## 6. 结构化记录字段
 
-以下为逻辑实体，不要求每种类型单独一个文件。首版使用**一个 IndexedDB 数据库、八个 object store（可近似理解为表）**：`events`、`pages`、`decisions`、`predictions`、`presentations`、`outcomes`、`logs`、`meta`。长期聚合与模型表随相应阶段新增，不创建空模型框架。decisions 与 outcomes 直接通过 decisionId 关联，不另设 finalOutcomeId。
+以下为逻辑实体，不要求每种类型单独一个文件。C1 初版为八个 object store；当前在同一个 IndexedDB 数据库中使用 **10 个 object store（可近似理解为表）**：`events`、`pages`、`decisions`、`predictions`、`presentations`、`outcomes`、`logs`、`historyVisits`、`historySummaries`、`meta`。浏览历史两表由 database version 3 新增，原有记录与密钥保留。未来转移聚合与模型表随相应阶段新增，不创建空模型框架。decisions 与 outcomes 直接通过 decisionId 关联，不另设 finalOutcomeId。
 
 ### 6.1 行为事件 `IBehaviorEvent` → `events`
 
@@ -771,6 +789,21 @@ C1 将 `stateSnapshot` 类型对齐当前 `createRankingPlan()` 的实际 state 
 
 后续 `IAggregateRecord` 保存 `aggregateKey, kind, featureVersion, identityVersion, evidenceCount, value, decayedAt, lastObservedAt, updatedAt, sourceWatermark`；`IModelState` 保存 `modelId, algorithmVersion, featureVersion, trainedThrough, trainedSamples, weights, normalization, calibration, updatedAt`。模型输入列顺序与版本绑定，不兼容就重建；首版不训练，也不从概率伪造标签。
 
+### 6.7 浏览历史证据与页面摘要
+
+| 实体／字段 | 已实现含义与边界 |
+| --- | --- |
+| `IHistoryVisit` → `historyVisits` | `visitKey=chrome_history:<sourceVisitId>` 幂等主键；保存 `pageKey, visitTime, availableAt, transition, isLocal=true` 及 epoch／采集轮次；`source=chrome_history`，不保存完整 URL |
+| `IHistoryPageSummary` → `historySummaries` | 按 pageKey 保存有界标题／域名、identityVersion、`history-prior-v1`、UTC 日桶、coverageFrom／coverageTo、availableAt／updatedAt；重读完整窗口时替换该窗口日桶，避免累计重复导入 |
+| `IHistoryImportState` → `meta.historyImport` | 固定导入窗口、已处理页面 ID、游标、处理／跳过／访问计数、partial／error 与受控错误码；不将游标当作全库扫描证明 |
+| `IHistorySummary` 查询投影 | 在给定 asOf 计算 visits7d／visits30d、14 天半衰期 decayedVisits 和 lastVisitTime；Diagnostics 最多展示 20 个最近更新摘要 |
+
+visits7d 为 asOf 所在 UTC 日及前 6 日，visits30d 为当天及前 29 日，均非滚动 168／720 小时。衰减以 UTC 日桶年龄按 `count × 0.5^(日龄/14)` 累加；它是访问强度，不是选择概率。摘要最多保留 180 个 UTC 日历日的桶，仍受条数、闲置时间和共享预算约束。
+
+`visitTime` 是浏览器报告的导航发生时间，`availableAt` 是扩展得到该批证据的时间。摘要仅在 availableAt 不晚于 asOf 时可用；后补的历史不能倒灌到更早的预测特征。coverage 只说明本次接受的窗口，不能证明窗口外没有访问，也不能把缺失的历史解释为零偏好。导入来源、时间语义和版本必须在未来特征使用时保留。
+
+当前摘要查询是在现存日桶上的有界投影，并非不可变的历史快照。后续重读或淘汰可能改变可查询内容；将它接入模型时，需要把当时使用的特征及水位冻结到决策记录中，不能依靠稍后查询重建旧输入。
+
 ## 7. 当前存储与建议生命周期
 
 ### 7.1 现行存储与生命周期
@@ -791,13 +824,14 @@ C1 将 `stateSnapshot` 类型对齐当前 `createRankingPlan()` 的实际 state 
 | session：`websiteGroupingUndo:<windowId>`                | 当前窗口撤销 journal                                   | 保持，不纳入学习清理                                                                  |
 | session：`pinchGestureInitialized`                       | 注入版本与重试标签集合                                 | 保持                                                                                  |
 | local：`activityLearningClearPending`                   | 显式学习清空的跨存储恢复标记                           | 不含页面／凭据；删除全部成功后移除，后台初始化续做未完成删除                            |
+| local：`activityLearningOptions`                        | `localCollection / historyImport` 两项明确选择，默认均关闭 | 不与服务商 Key／普通设置合并；清学习数据时关闭 historyImport，防止自动重新导入 |
 | session：`activityRuntime / activityDecisionJournal`     | 运行期身份映射、决策所有者与恢复 journal               | 有界保留并核对轮次、文档和 live tabs；无法核实时中断，不重放动作 |
 
 `storage.session` 是内存会话存储：worker 休眠恢复保留，扩展重载／禁用／更新及浏览器重启会清空；`storage.local` 跨这些操作保留，卸载时删除。截图通过自己的 `onStartup` 逻辑清 local，不能将这套清理复制到长期学习数据。[Chrome storage](https://developer.chrome.com/docs/extensions/reference/api/storage)
 
 ### 7.2 新学习数据：已确认生命周期
 
-| 数据                               | worker 恢复                     | 扩展重载／更新、浏览器重启 | 关闭标签         | 停用 Smart ranking                     | 明确清学习数据           |
+| 数据                               | worker 恢复                     | 扩展重载／更新、浏览器重启 | 关闭标签         | 全部采集来源均停用                      | 明确清学习数据           |
 | ---------------------------------- | ------------------------------- | -------------------------- | ---------------- | -------------------------------------- | ------------------------ |
 | 已提交事件、决策、预测、展示、结果 | 保留                            | 保留                       | 历史保留到期     | 保留，停止新增采集与预测               | 清除，轮换 dataEpoch     |
 | pending 决策／推理                 | 核对所有者后续接或中断          | 标记 interrupted           | 对相关决策标中断 | 中止，并将已接纳的未完成记录收尾为中断 | 清除，拒绝旧回执         |
@@ -805,18 +839,22 @@ C1 将 `stateSnapshot` 类型对齐当前 `createRankingPlan()` 的实际 state 
 | tabKey／document 运行期映射        | 按 session 恢复并核对 live tabs | 重建                       | 删除实例映射     | 丢弃观察链，恢复时从新边界开始         | 清除                     |
 | 关联学习诊断                       | 保留                            | 保留                       | 保留到期         | 既有记录保留到期，不新增浏览行为记录   | 清除                     |
 | HMAC identity 密钥                 | 保留                            | 保留                       | 保留             | 保留，重启学习能关联原页面             | 轮换；不影响模型 API Key |
+| 浏览历史访问／摘要                 | 按 checkpoint 有界恢复          | 保留并核对授权／轮次       | 按保留政策保留   | 关闭历史选项时清复制数据               | 清除并关闭历史导入       |
 
 ### 7.3 停用、恢复、清空三种操作
 
-以下是 C2／C3 已实施的产品语义，不再是待执行的目录迁移任务：
+本地采集与远程预测分开管理。当前采集政策为：先完成排序配置初始化，且不在清空／恢复失败屏障内，然后才按 `Smart ranking || localCollection || historyImport` 启用采集。本地选项默认关闭；没有额外授权时，关闭 Smart ranking 仍停止新增采集。以下语义不再是待执行的目录迁移任务：
 
-- **停用**：停止模型请求和新行为采集，取消未完成推理，清理临时预测／观察状态；保留长期历史、聚合、模型权重和 identity 密钥。仅允许将已接纳的未完成记录收尾为 interrupted，不把停用当成全部候选的负例。
+- **停用远程排序**：停止模型请求，取消未完成推理并清理临时预测／关系；保留长期历史及 identity 密钥。本地采集或历史选项已明确开启时，继续相应本地记录，不代表继续远程请求。
+- **停用全部采集**：Smart ranking、本地采集、历史导入均关闭后，停止新行为采集；仅允许将已接纳的未完成记录收尾为 interrupted，不把停用当成全部候选的负例。关闭历史导入会清除两张历史表及 checkpoint，不删除其他已观察记录。
 - **恢复**：重新核对当前标签和权限，从新的观察边界开始；不把停用期间两端页面拼成一次转移，也不补造停用期间的活动。复用仍有效的长期记忆。
-- **清除学习数据**：独立明确操作，清原始数据、关联日志、聚合、模型和旧身份关联，轮换 dataEpoch／HMAC 密钥。Key、普通配置、MRU、固定标签、截图和请求预算均不受影响。清理完成后按照用户原来的启用状态恢复采集。
+- **清除学习数据**：独立明确操作，清原始数据、关联日志、历史访问／摘要和旧身份关联，轮换 dataEpoch／HMAC 密钥。先暂停导入并持久化 `historyImport=false`，避免重启或清空完成后自动灌回已删除证据；原 localCollection 选择保留，恢复后按其与 Smart ranking 的组合决定采集。Key、普通配置、MRU、固定标签、截图和请求预算均不受影响。
 
 `dataEpoch` 仅在明确清空／不兼容重建时轮换。新增 `collectionRevision`（持久化在 meta）在停用／恢复时递增，记录消息同时携带 epoch 与 collectionRevision；旧采集轮次回执不能在停用或恢复后混入新轮次。管理收尾由后台明确执行，不接纳旧端继续追加浏览数据。普通数据清理和旧 local 统计的协调需要记录进度，不能复用会重置凭据的 resetSmartRanking。
 
-未来若做 MRU／本地模型／影子预测对照，需另行定义采集授权、预测执行、实际展示策略及实验版本。当前只有既有 Smart ranking 开关，关闭仍表示停止新采集和预测；本文不新增实验模式，也不授权在关闭后继续采集。内部概念拆分不等于必须新增多个 UI 开关。
+撤销 history 权限立即失效旧读取并清除扩展复制的历史访问／摘要／checkpoint，关闭历史选项；独立 localCollection 选择不随之关闭。Chrome 的历史删除事件按受影响页面移除复制数据；全部历史删除或无法安全对应时清除整份复制历史。扩展不改写 Chrome 原始历史。关闭历史选项不等于自动撤销 Chrome 中已授予的权限。
+
+本批已提供独立本地采集，尚未提供影子模型或可切换的展示实验政策。未来若比较 MRU／本地模型／云端影子预测，仍需明确预测执行、实际展示与实验版本；启用历史或本地采集本身不等于同意云端发送历史。
 
 ### 7.4 存储介质与实现选择
 
@@ -826,7 +864,7 @@ C1 将 `stateSnapshot` 类型对齐当前 `createRankingPlan()` 的实际 state 
 | chrome.storage.session | 临时预测、文档／实例映射、访问授权等运行期状态 | 保持各模块生命周期；不存长期学习历史                             |
 | IndexedDB              | 新行为、决策、预测、展示、结果和诊断记录       | 后台统一写入，模块内按主键／索引读取，不向 UI 暴露任意数据库读写 |
 
-学习库名称为 `popup-tab-switcher-activity`；C1 从 database version 1 开始，C3 升至 version 2 增加诊断索引，recordVersion／control.schemaVersion 仍为 1。以 `idb` 的 Promise 封装使用 IndexedDB，依赖保持锁定；不引入云同步、ORM 或通用训练平台。不同于 storage.local 的配额，20 MB 是学习库自身的初始逻辑预算，不是 Chrome 对 IndexedDB 的固定上限。
+学习库名称为 `popup-tab-switcher-activity`；C1 从 database version 1 开始，C3 升至 version 2 增加诊断索引，本地历史批升至 version 3 增加来源分离的两张历史表。recordVersion／control.schemaVersion 仍为 1，升级保留原记录与密钥。以 `idb` 的 Promise 封装使用 IndexedDB，依赖保持锁定；不引入云同步、ORM 或通用训练平台。不同于 storage.local 的配额，20 MB 是学习库自身的初始逻辑预算，不是 Chrome 对 IndexedDB 的固定上限。
 
 C1 的 HMAC 密钥保存为新库私有 `meta` 中的不可导出 `CryptoKey`；通过结构化克隆保留，原始密钥字节不暴露给查询／导出。清空在同一事务中删除新库记录并写入新 epoch 与新密钥，避免跨存储介质半完成。它与服务商 API Key 无关。`activityRuntime` 是新增的独立 session key；epoch／采集轮次变化立即使旧 token 失效，映射在下一次运行期操作时清空重建。单个运行期最多保存 2,000 个标签实例，达到上限返回缺失而不偷偷替换活跃实例。
 
@@ -844,7 +882,9 @@ C1 的 HMAC 密钥保存为新库私有 `meta` 中的不可导出 `CryptoKey`；
 | 决策族：头／展示／结果及关联快照 | 30 天或 5,000 次                           | 以 decision 为单位清理，禁止只留下孤立结果                                                            |
 | 推理记录                         | 30 天或 10,000 次                          | 核对 decision.inferenceLinks 与 presentation 引用后再删除；限额紧张时先淘汰最旧决策族，不无限引用保留 |
 | 诊断日志                         | 7 天或 10,000 条                           | 重复错误合并计数，单条 details 建议不超过 2 KB                                                        |
-| 总学习数据库逻辑体积             | 约 20 MB                                   | 与截图预算独立；超限先清日志和最旧完整决策族，再清旧事件                                              |
+| 浏览历史原始访问                 | 30 天或 20,000 条                          | 与 observed events 分表；按 visitTime 和条数有界淘汰，不把缺失记录补成零                             |
+| 浏览历史页面摘要                 | 180 天或 1,000 页                          | 有界 UTC 日桶，14 天半衰期；按更新年龄／条数及总预算淘汰，不保证完整 180 天覆盖                       |
+| 总学习数据库逻辑体积             | 约 20 MB                                   | 与截图预算独立；历史复制计入同一预算，先按其限额清理，再沿用日志／决策族／事件的有限清理             |
 | 记录体积                         | 单决策快照、单推理各不超过 128 KB          | 不截断成错误 JSON；不完整记录明确标记，UI 仍可使用原预测                                              |
 | 页面字典                         | 1,000 个长期聚合身份，近期决策引用可暂保留 | 优先淘汰无近期引用／无活动条目；预算最终受总量约束                                                    |
 | 未来转移聚合                     | 5,000 条稀疏边                             | 衰减与闲置淘汰；不存完整页面笛卡尔积                                                                  |
@@ -872,6 +912,8 @@ C1 的具体口径：页面字典使用 1,000 条最近访问淘汰，不额外�
 | `presentations` | [decisionId, displayRevision] | decisionId；renderedAt；inferenceId                                                |
 | `outcomes`      | decisionId                    | endedAt；kind                                                                      |
 | `logs`          | logId                         | occurredAt；decisionId；inferenceId；[component, code]；内部合并 ID（multiEntry、unique） |
+| `historyVisits` | visitKey                      | visitTime；[pageKey, visitTime]（pageTime） |
+| `historySummaries` | pageKey                    | updatedAt |
 | `meta`          | key                           | 无，存 database schema、epoch、采集水位、版本及预算状态                            |
 
 decisions 与 outcomes 以 decisionId 一对一关联；不存在独立 outcomeId。outcomes 同时有 `endedAt`（首次确定结束事实的时间）和 `updatedAt`（激活结果补全时间），不得用更新时刻覆盖确认时刻。

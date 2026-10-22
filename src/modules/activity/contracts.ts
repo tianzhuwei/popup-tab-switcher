@@ -1,3 +1,9 @@
+import type {
+  IHistoryImportState,
+  IHistoryPageSummary,
+  IHistoryVisit,
+} from "./history/contracts";
+
 /** Local learning records. None of these contracts contain credentials or URLs. */
 export interface ICollectionToken {
   dataEpoch: string;
@@ -364,7 +370,8 @@ export type ActivityMeta =
   | IIdentityRecord
   | IProducerState
   | IActivityUsage
-  | IActivityConfigRevision;
+  | IActivityConfigRevision
+  | IHistoryImportState;
 export interface IActivityRecords {
   events: IBehaviorEvent;
   pages: IPageRecord;
@@ -373,6 +380,8 @@ export interface IActivityRecords {
   presentations: IPresentationRecord;
   outcomes: IDecisionOutcome;
   logs: IDiagnosticLog;
+  historyVisits: IHistoryVisit;
+  historySummaries: IHistoryPageSummary;
 }
 export type ActivityStore = keyof IActivityRecords;
 export type IActivityBatch = { [S in ActivityStore]?: IActivityRecords[S][] };
@@ -385,6 +394,9 @@ export interface IActivityLimits {
   maxPredictions: number;
   maxLogs: number;
   maxPages: number;
+  maxHistoryVisits: number;
+  maxHistorySummaries: number;
+  historySummaryAgeMs: number;
   maxBytes: number;
   maxRecordBytes: number;
   maxLogDetailsBytes: number;

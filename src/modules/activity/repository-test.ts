@@ -229,6 +229,8 @@ describe("Activity IndexedDB foundation", () => {
       [
         "decisions",
         "events",
+        "historySummaries",
+        "historyVisits",
         "logs",
         "meta",
         "outcomes",

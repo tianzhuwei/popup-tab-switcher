@@ -198,6 +198,7 @@
   color: #233b60;
 }
 .statusPanel,
+.learningPanel,
 .filters,
 .exportPanel,
 .clearPanel {
@@ -241,6 +242,22 @@
   gap: 9px 24px;
   flex-wrap: wrap;
   margin-top: 12px;
+}
+.learningPanel {
+  > .hint {
+    margin-top: 10px;
+  }
+  > .error {
+    margin-top: 12px;
+    margin-bottom: 0 !important;
+  }
+}
+.learningActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  margin-top: 14px;
 }
 .hint {
   font-size: 12px;
@@ -657,6 +674,7 @@
     font-size: 26px;
   }
   .statusPanel,
+  .learningPanel,
   .filters,
   .exportPanel,
   .clearPanel {
