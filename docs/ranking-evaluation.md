@@ -1,20 +1,53 @@
-# Offline ranking evaluation
+# 诊断导出与离线排序评估
 
-E1 evaluates an explicitly selected C3 diagnostics export on this computer. It does not open Chrome, search for exports, read extension storage, call a model, or change ranking policy.
+E1 在本机分析用户明确指定的一份 C3 Diagnostics 导出文件。工具不会打开 Chrome、搜索下载目录、读取扩展存储或 API Key、调用模型，也不会改变排序策略。当前交付版本、代码提交及验收状态统一见 [实施进度](implementation-progress.md)。
+
+## 第一次分析：导出什么数据
+
+建议先使用若干正常工作时段的记录，覆盖常见页面、跨窗口和往返切换，不必刻意制造成功案例。当前采集与 **Smart ranking** 开关绑定：只有启用并点击 **Save** 后才记录新的合格活动与决策；停用会暂停新采集并保留已有记录。连接测试 **Test** 只用示例数据，不能代替真实决策样本。
+
+第一次选择一个连续时间范围，保留其中全部已记录决策，包括没有采用预测、取消、失败或证据缺失的情况。E1 会按各指标的有效条件分别统计；不要先手动挑选命中样本，也不要仅筛选错误记录。少量数据可用于检查链路，但不能据此承诺准确率。导出不需要再次提供 Key，也不需要执行 **Clear learning data** 或恢复默认设置。
+
+## 在 Diagnostics 中导出
+
+以下步骤对应当前界面的英文标签，由用户在 Chrome 中手动完成：
+
+1. 点击工具栏中的扩展图标，在设置的 **Advanced** 分区点击 **Diagnostics**，打开独立诊断标签页。
+2. 查看 **Storage** 是否为 `ready`。需要更新列表与状态时点击 **Refresh**；页面不会自动轮询。如果希望继续积累新样本，**Collection** 应为 `Enabled`；`Paused` 时仍可导出保留的历史。
+3. 在 **Find decisions** 中填写 **From**／**To**，时间使用本地时区；首次分析也可留空以覆盖当前保留记录。将 **Decision ID**、**Inference ID** 和 **Error code** 留空，然后点击 **Search**。
+4. 在 **Export diagnostics** 中，保持 **Include original titles, domains, and IDs in a full local export** 复选框不勾选。这是默认分享模式，会对标题、域名和运行 ID 作同次导出内一致的映射。
+5. 点击 **Export filtered JSONL**，等待页面显示 `Downloaded … decision(s).` 并保存下载文件。文件名形如 `tab-switcher-sharing-<UTC 时间戳>.jsonl`。
+6. 将这一份文件的绝对路径明确提供给分析者即可；初次 E1 汇总支持分享模式，不要求原始标题或域名。文件不会被扩展自动上传；分享模式保留行为结构，不承诺匿名。
+
+导出使用**最后一次已执行的 Search 条件**。只修改输入框但未点击 Search，不会更改导出范围。JSONL 会自动遍历全部匹配记录，不局限于左侧当前加载的一页，也不需要先反复点击 **Load more**。**Export selected JSON** 用于单次决策调试，忽略列表筛选条件；第一次整体分析应使用 **Export filtered JSONL**。
+
+批量导出最多 5,000 次决策或 50 MB。若下载提示出现 `Some evidence was truncated…`，应查看 manifest：末条记录的 `manifest.batch` 包含 `recordCount`、`completed` 和 `truncated`，各包也保留证据缺失／截断信息。单条证据截断与批次达限都可能触发提示；可缩小时间范围重新导出，不能把截断样本当作完整证据。每个决策读取一致，但整批不是数据库同一时刻的快照；导出期间历史仍可能到期或变化。
+
+## 运行 E1
+
+在仓库根目录运行，使用导出文件的实际绝对路径：
 
 ```sh
 npm run evaluate:ranking -- --input /absolute/export.jsonl
 npm run evaluate:ranking -- --input /absolute/export.jsonl --output /absolute/report.json --markdown /absolute/report.md
 ```
 
-Input accepts one diagnostic JSON package (including pretty-printed JSON), or JSONL with one package per nonblank line. Both sharing and explicit full-local exports are supported. The limit is 50 MB (50,000,000 bytes) and 5,000 records **before deduplication**. JSON arrays and arbitrary record formats are not supported. Invalid JSONL reports the physical line number and a generic error code, without echoing input content.
+未指定 `--output` 时，JSON 汇总写到标准输出；`--markdown` 另外生成便于阅读的 Markdown 报告。汇总不含页面标题、域名、URL 或记录标识符。
 
-Use **one export per run**. Sharing pseudonyms are salted per export; combining different exports cannot reliably identify duplicate decisions. Mixed sharing cohorts or modes are rejected. Consolidation across full-local exports should be done separately only when identity/version compatibility is understood.
+输入支持单个诊断 JSON 包（可带缩进）或每个非空行一个包的 JSONL；分享版和用户主动选择的完整本地版都可使用。不接受 JSON 数组或任意自定义记录格式。输入上限为 50,000,000 字节、**去重前**最多 5,000 条记录；无效 JSONL 只报告物理行号和通用错误码，不回显页面内容。
 
-All paths must be absolute. JSON goes to stdout unless `--output` is supplied. `--markdown` adds a human-readable report. Both reports contain aggregates, not page titles, domains, URLs, or record identifiers. Existing outputs require `--force`; the input can never be an output, including through a hard link or symbolic link. Output symbolic links are refused. Output directories must already exist. Errors return a nonzero exit code. Duplicate flags, missing values, positional arguments, and unknown flags are rejected.
+**每次只分析一份导出。** 分享模式每次导出的映射盐不同，不能可靠识别跨导出的重复决策；不同分享批次或分享／本地混合会被拒绝。完整本地导出跨批次合并也需要先确认身份和版本兼容性，当前 CLI 不自动合并。时间范围过大时可先缩小并导出一份完整批次，不要直接拼接多个分享文件。
 
-Compare paired actual/MRU Top 1, Top 3, and MRR because those rows use the same confirmed ordinary-target decisions and the same ordinary rows. Protected targets are excluded from ordinary rank metrics. Model comparisons use the exact prediction referenced by the confirmation presentation, with evidence that it was ready before both that presentation and the choice; other linked predictions do not substitute for it. Inspect model-pool recall and its denominator before interpreting conditional model ranks.
+所有路径都必须为绝对路径，输出目录必须已存在。覆盖已有报告需明确传入 `--force`。输入文件不能同时作为输出，包括硬链接或符号链接别名；拒绝将输出写到符号链接。无效参数、重复参数、缺值或文件边界错误返回非零退出码。
 
-The report also includes protected-target shares, actual presentation prediction availability, unknown/exclusion counts, interaction summaries, and recorded elapsed-time/input-token distributions over unique inferences. Conflicting inference records are counted separately and excluded from those distributions. Percentiles use nearest rank. These summaries do not establish provider latency or monetary cost. JSON includes UTC day, version, and provider breakdowns; provider groups use the confirmation presentation's provider, or `none`/`unknown` where applicable.
+## 怎样阅读第一份报告
 
-These are observational diagnostics, not an unbiased accuracy estimate or proof of a causal improvement. Small samples are unstable, and E1 sets no accuracy target. Missing evidence remains unknown rather than zero; a rendered-list receipt does not prove that a row was visible. Synthetic checks validate calculations and file handling, not live Chrome behavior.
+- 先看有效决策数、缺失／排除原因和保护目标占比，再解释排名。固定标签、当前／上一个标签等保护位置不参与普通行排名指标。
+- 比较成对的实际顺序／MRU **Top 1、Top 3、MRR**：两者使用同一批确认选择普通目标的决策，以及相同的普通行集合。
+- 当前模型比较只使用确认时展示明确引用、且在展示和选择前已经就绪的那次预测；其他关联推理不会替代它。`modelPoolRecall` 因此表示**已采用预测这一样本群体的模型池召回**，不能代表所有呼出的冻结候选池召回。无预测、迟到或提前锁定的呼出需要分别看可用率／排除统计。
+- 报告还包括初次／任意／确认时展示预测可用率、交互汇总，以及去重推理的记录耗时与输入 token 分布。冲突推理单独计数，并从这些分布排除；分位数使用最近秩。记录耗时不等于单独的服务商延迟，也不直接等于实际账单。
+- JSON 按 UTC 日期、扩展版本和服务商分组；服务商来自确认展示，缺少归属时保留 `none`／`unknown`。不要将未知值替换成 0，也不要把已渲染列表回执当作每行均进入用户视口的证据。
+
+E1 提供现有展示策略下的观察性诊断，不给出无偏准确率或因果收益结论。小样本和跨天波动需保留，尚未预设准确率目标。全部冻结候选池召回、时间滚动学习对照、Brier／log loss 校准分析及在线实验仍是后续计划；无需为第一份 E1 报告先重建完整历史回放系统。合成测试验证计算和文件处理，不替代 Chrome 实际行为或模型效果验证。
+
+后续先根据这份报告选择一个问题：数据缺口、候选覆盖、普通行排序或预测可用率，再按 [idea.md 的评估计划](../idea.md#9-用什么证明它确实变好) 明确单次实验的样本群体、主指标、预算、回退和晋级条件。

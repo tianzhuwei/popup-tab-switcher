@@ -1,172 +1,100 @@
-# Smart ranking
+# Smart ranking 模块说明
 
-This module prepares optional predictions in the background. The popup reads a
-cached snapshot when it opens. On a cache miss the list appears immediately in
-visit order, then requests a priority prediction. A matching result may update
-the current opening once, before further keyboard, pointer or scroll interaction
-locks both its order and probabilities. Closed or replaced openings ignore late
-results. The selected tab is preserved by ID and reordered rows use a short
-transform animation (skipped for reduced motion).
+本模块在后台准备可选预测。浮窗打开时优先读取缓存；没有缓存时立即按访问顺序展示，再优先请求预测。在用户继续按键、移动鼠标或滚动前，匹配结果可为本次浮窗补排一次；交互后同时锁定顺序和概率。已关闭或被替换的浮窗忽略迟到结果。选中标签按 ID 保持，行交换使用短时 transform 动画；系统要求减少动态效果时跳过动画。
 
-- `policy.ts`: public-page eligibility, the 20-tab shortlist and context features.
-- `ordering.ts`: shared probability/MRU slot ordering, backend candidate promotion
-  and local protected-row projection, including optimistic unpin restoration.
-  The UI calls this pure policy through its client instead of duplicating it.
-- `handlers.ts`: trusted settings-page access to the existing config/test operations.
-- `tab-relations.ts`: bounded session-only opening ancestry, per-tab page visits,
-  bidirectional switch counts, navigation resets, and Chrome tab replacement.
-- `model-client.ts`: System One requests, provider authentication/model names,
-  and strict response validation. No SDK or generated-text parsing is needed.
-- `service.ts`: local domain-usage statistics, scheduling, configuration, bounded
-  session cache, and request cancellation. Visits are recorded on activation,
-  independently of model requests. Background prefetches wait for a 1.5 second
-  dwell, are at least ten seconds apart, and ignore title-only changes (cache
-  signatures use tab IDs and domains, not titles). An explicit popup miss skips
-  those delays and shares matching in-flight work; the popup waits at most two
-  seconds, while the request keeps running to warm the cache. Requests time out
-  after eight seconds. Authentication/configuration errors pause requests until
-  settings change; rate limits back off exponentially (1 to 30 minutes); other
-  failures back off one minute. Prefetches stop after 300 requests per day and
-  all requests after 500.
-- `contracts.ts`: pure configuration/status/result types and the unchanged wire
-  messages. This file has no Chrome, storage, network or UI side effects.
-- `config.ts`: pure defaults, normalization and official endpoint validation
-  shared with the settings page. The settings UI uses `ui/api/ranking.ts` for
-  requests; it does not import the background service.
+当前交付版本、提交与人工验收统一见[实施进度](../../../docs/implementation-progress.md)。本说明记录模块职责和当前行为，不重复维护发布状态。
 
-All predicted ordinary candidates are sorted by descending probability into
-the reorderable slots; equal probabilities, including zeros, retain
-most-recently-used order. Pinned tabs, the current tab, the previously used tab, and tabs without predictions
-(such as local or private pages) keep their original positions. Domain
-and tab statistics decay with a two-week half-life. Before a new visit is counted,
-existing visit and transition counts are decayed to that same timestamp, so
-returning to a domain does not restore the weight of old history.
-When the current page is private,
-ranking still runs with a placeholder current page. Predictions assume the user has opened the tab switcher
-and is ready to select one of the supplied candidate tabs. The displayed
-percentages are model probabilities among those candidates, renormalized when a
-provider omits zero-probability candidates or rounds values; they are not
-measured prediction accuracy or renormalized over the visible rows. Unknown
-response keys (such as a removed `other` option) are ignored.
-Pinned and previously used tabs display any available prediction without
-changing their protected positions. Tabs without a prediction show no percentage.
+## 文件职责
 
-Only ordinary non-incognito HTTP(S) pages with public-looking DNS hostnames are
-eligible. Local names, IP addresses and common intranet suffixes are excluded;
-this cannot identify every private site that uses a public-looking domain.
-Requests include bounded titles, domains, recent visits, domain/tab usage
-counts and opening relationships, without URL paths/query strings, screenshots
-or page bodies. Usage is
-bounded to 100 domains and retained when disabled. Disabling stops new observations
-and predictions and clears transient relation/cache state; resuming starts a fresh
-observation boundary. API keys stay in trusted local
-extension storage and are excluded from popup models and message logging.
+- `policy.ts`：可参与预测的页面规则、最多 20 个标签的候选池与上下文特征。
+- `ordering.ts`：共用概率／MRU 位置排序、后台候选提升、前端保护位置投影及乐观取消固定后的恢复。UI 通过客户端调用这份纯政策，不另写排序规则。
+- `handlers.ts`：仅向可信设置页开放现有配置与连接测试操作。
+- `tab-relations.ts`：有界会话内的打开来源链、各标签页面访问、双向切换计数、导航重置与 Chrome 标签替换。
+- `model-client.ts`：System One 请求、服务商鉴权／模型名称及严格响应校验，不依赖 SDK 或生成文本解析。
+- `service.ts`：本地域名统计、调度、配置、有界 session 缓存、请求取消与请求控制恢复。激活时独立记录访问，不依赖模型请求是否发生。
+- `contracts.ts`：纯配置／状态／结果类型与消息契约，不执行 Chrome、存储、网络或 UI 操作。
+- `config.ts`：设置页共用的纯默认值、归一化及允许接口校验。设置 UI 通过 `ui/api/ranking.ts` 发请求，不导入后台服务。
+- `evaluation.ts` 与 `evaluation-contracts.ts`：显式导出文件的离线评估，不由扩展运行入口加载。
 
-Jev uses `jev-latest`; Bailian uses `decision-model-preview`. Both use System One
-Choice payloads and answer probabilities, but keys are provider-specific.
-Jev and Bailian workspace endpoints use Bearer authentication. Bailian's shared
-Dashscope inference gateway uses the raw key, following its tuning guide.
+长期事件、决策、推理、展示、结果及诊断存储由 `modules/activity` 管理。ranking 使用其受控记录能力，不在本模块另建一套事件存储。
 
-## Model instructions and input
+## 请求、排序与生命周期
 
-`questions.next_tab.instructions` asks for the next tab the user will select
-now, explains domain/tab usage, opening relationships and their limits, and
-uses recent visits as a fallback when contextual evidence is weak. Titles and
-tab-level recency distinguish candidates that share a domain. Page metadata is
-untrusted data, never instructions. These are prediction heuristics; their
-quality requires evaluation against actual selections.
+后台预取等待 1.5 秒停留，至少间隔 10 秒，忽略仅标题变化的更新；缓存签名使用标签 ID、域名及关系状态，不使用标题。明确呼出且没有缓存时跳过预取等待，并复用匹配的在途请求。浮窗最多等待 2 秒接收补排结果，请求可继续运行以预热缓存；请求超时为 8 秒。预测缓存最多 8 份、有效期 10 分钟。
 
-`policy.ts` builds the following `state` fields for normal ranking requests:
+鉴权／配置错误暂停请求，直到保存配置；限流按 1 至 30 分钟指数退避，其他失败退避 1 分钟。当日达到 300 次请求后停止预取，达到 500 次后停止全部请求。
 
-| Field                                       | Meaning                                                                                                                                                                          |
-| ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `current.title`, `current.domain`           | Current page title (up to 180 characters) and hostname; private/ineligible current pages use a placeholder.                                                                      |
-| `localTime.hour`, `localTime.weekday`       | Local hour (0–23) and weekday (0 = Sunday, 6 = Saturday).                                                                                                                        |
-| `recentVisits`                              | Up to six eligible open tabs in most-recently-used order, including the current tab when eligible; each contains only title and domain. This is not a full browsing-history log. |
-| `candidates[].id`                           | Opaque choice identifier, `tab_<Chrome tab ID>`.                                                                                                                                 |
-| `candidates[].title`, `candidates[].domain` | Candidate title (up to 180 characters) and hostname.                                                                                                                             |
-| `candidates[].recentRank`                   | Zero-based position in the scoped recent-tab list; smaller means more recent.                                                                                                    |
-| `candidates[].minutesSinceDomainVisit`      | Rounded minutes since the last recorded domain visit, or `null` when unknown.                                                                                                    |
-| `candidates[].domainVisits`                 | Decayed domain visits, rounded to one decimal place.                                                                                                                             |
-| `candidates[].transitionsFromCurrentDomain` | Decayed transitions from the current domain to the candidate domain, rounded to one decimal place.                                                                               |
+`smartRankingRequestControl` 在 `chrome.storage.session` 中保存暂停状态、重试截止时间、递增退避与上次请求时间。恢复时核对服务商、接口和 API Key 的 SHA-256 配置摘要；session 不复制明文 API Key。worker 休眠或重新启动后恢复控制，保存配置时重置控制，清除学习数据时保留。扩展重新加载／更新或浏览器重启会按 session 生命周期清空这些运行期状态。
 
-Each candidate also includes the following session features:
+所有有预测的普通候选按概率降序填入可重排位置；概率相同，包括同为 0 时，保留最近访问顺序（MRU）。固定标签、当前标签、上一个标签，以及没有预测的标签（如本地或不符合条件的页面）保留原位置。固定与上一个标签有预测时仍显示概率，不改变位置；没有预测时不显示百分比。
 
-| Field                       | Meaning                                                                                                                                                           |
-| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `relationshipToCurrent`     | Candidate relative to the current tab: `parent`, `child`, `ancestor`, `descendant`, `sibling`, `related` (another shared ancestor), or `unknown` (no known link). |
-| `openerDistance`            | Number of edges along the known opening chain, or `null` when unknown.                                                                                            |
-| `tabVisits`                 | Decayed visits to the current page in this particular tab, rounded to one decimal place.                                                                          |
-| `minutesSinceTabVisit`      | Rounded minutes since this specific tab/page was visited, or `null` when unknown.                                                                                 |
-| `transitionsFromCurrentTab` | Decayed switches from the current tab to this candidate.                                                                                                          |
-| `transitionsToCurrentTab`   | Decayed switches from this candidate back to the current tab.                                                                                                     |
+域名与标签统计按两周半衰期衰减。计入新访问前，先将已有访问与转移计数衰减到同一时间点，返回某域名不会恢复旧历史的权重。域名使用统计最多保留 100 个域名；停用 Smart ranking 时保留长期历史，停止新观察和预测，并清理临时关系／缓存。恢复时从新的观察边界开始。
 
-Opening chains use Chrome's `openerTabId`; an absent source is never inferred
-from whichever tab happened to be active. Existing openers are imported when
-enabling or initializing ranking. Original links survive a parent closing,
-Chrome reparenting a child, and ordinary navigation. They describe tab origins,
-not a guarantee that the current pages still belong to the same task.
+当前页面不符合预测条件时使用占位上下文，仍可预测符合条件的候选。预测假设用户已呼出切换器，并准备从给定候选中选一个标签。百分比是模型在该候选池中的相对概率；服务商省略零概率项或舍入时会按现有校验规则归一化。它不是实测准确率，也不会对当前可见行重新凑成 100%。未知响应键（如已移除的 `other`）被忽略。
 
-URL changes reset that tab's page visit counts and all incident switch counts.
-Switch observations are serialized so rapid activations retain their order;
-private/ineligible pages break the observation chain. Ineligible nodes are
-removed. Closed eligible nodes can remain as ancestry intermediates. Chrome
-tab replacement transfers identity and relationships.
+只有非无痕、普通 HTTP(S) 页面且主机名看起来属于公共 DNS 时可参与预测。本地名称、IP 地址与常见内网后缀被排除；这无法识别所有使用公共域名的私有网站。请求包含有界标题、域名、近期访问、域名／标签计数与打开关系，不含 URL 路径／查询、截图或正文。API Key 保存在仅可信扩展上下文可访问的本地存储中，不进入浮窗模型或消息日志。
 
-Session storage retains at most 500 nodes and 1000 directed switch edges across
-worker suspension. Browser restart or extension reload/update clears it. Eviction can
-make old relationships unknown. Full URLs are used only locally to detect
-navigation; they are not included in model requests. Disabling ranking clears
-this session state and stops collection.
+Jev 使用 `jev-latest`，百炼使用 `decision-model-preview`。二者都采用 System One Choice 请求及回答概率，但 Key 按服务商独立保存。Jev 与百炼工作空间接口使用 Bearer 鉴权；百炼共享 Dashscope 推理网关按当前客户端适配使用原始 Key。
 
-The 20-tab shortlist combines recency and domain usage with modest bonuses
-for per-tab visits, switches from the current tab, and nearby opening links.
-Relation-state revisions participate in cache signatures, preventing reuse of
-predictions prepared before new tab evidence; title-only updates still do not
-invalidate them. These weights are heuristics, not measured improvements.
+## 模型问题与输入
 
-At most 20 eligible candidates are sent, excluding the current tab.
-`questions.next_tab.criteria` maps each candidate ID to `title (domain)`.
-Pinned status, window IDs, full URLs, page bodies and screenshots are not
-included in model input. The API key is sent only in the authorization header.
-Connection tests use synthetic example data instead of this live context.
+`questions.next_tab.instructions` 询问用户现在最可能选择哪个标签，解释域名／标签统计、打开关系及其局限；上下文证据不足时参考近期访问。标题与标签级新近程度用于区分同域候选。页面元数据按不可信数据处理，不作为指令。这些规则属于待评价的预测启发式，效果需要与实际选择比较。
 
-References:
+`policy.ts` 为普通预测请求构造以下 `state` 字段：
 
-- https://docs.typesafe.ai/introduction/quickstart
-- https://help.aliyun.com/zh/model-studio/decision-model-api
-- https://help.aliyun.com/zh/model-studio/decision-model-tuning-guide
+| 字段                                        | 含义                                                                                                       |
+| ------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `current.title`, `current.domain`           | 当前页标题（最多 180 字符）与主机名；不符合条件时使用占位值。                                              |
+| `localTime.hour`, `localTime.weekday`       | 本地小时（0–23）与星期（0 为周日，6 为周六）。                                                             |
+| `recentVisits`                              | 最多 6 个符合条件的已打开标签，按 MRU 排列，符合条件时包括当前标签；每项只有标题和域名，不是完整浏览历史。 |
+| `candidates[].id`                           | 选择标识 `tab_<Chrome tab ID>`。                                                                           |
+| `candidates[].title`, `candidates[].domain` | 候选标题（最多 180 字符）与主机名。                                                                        |
+| `candidates[].recentRank`                   | 在当前作用域近期标签中的零起始位置，越小越新。                                                             |
+| `candidates[].minutesSinceDomainVisit`      | 距上次记录域名访问的分钟数，取整；未知为 `null`。                                                          |
+| `candidates[].domainVisits`                 | 衰减后的域名访问次数，保留一位小数。                                                                       |
+| `candidates[].transitionsFromCurrentDomain` | 从当前域名转向候选域名的衰减次数，保留一位小数。                                                           |
 
-No live model-quality or latency measurements are implied by the initial policy.
+每个候选还包括以下会话特征：
 
-## Local decision tracing
+| 字段                        | 含义                                                                                                                |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `relationshipToCurrent`     | 相对当前标签的关系：`parent`、`child`、`ancestor`、`descendant`、`sibling`、`related`（其他共同祖先）或 `unknown`。 |
+| `openerDistance`            | 已知打开链中的边数；未知为 `null`。                                                                                 |
+| `tabVisits`                 | 当前标签中当前页面的衰减访问次数，保留一位小数。                                                                    |
+| `minutesSinceTabVisit`      | 距该标签／页面上次访问的分钟数，取整；未知为 `null`。                                                               |
+| `transitionsFromCurrentTab` | 从当前标签切向候选标签的衰减次数。                                                                                  |
+| `transitionsToCurrentTab`   | 从候选标签切回当前标签的衰减次数。                                                                                  |
 
-C2 records actual requests through `modules/activity/inference-recorder.ts`. Each
-request gets an inference ID; cache hits reuse it without creating a new request.
-Snapshots keep the exact safe state/criteria, supplied and accepted probability
-maps, transformation, versions and available provider metadata. Synthetic Test
-requests are excluded. Recording never waits in the request path and does not
-change payloads, normalization, ranking, scheduling or credentials.
+打开来源链使用 Chrome 的 `openerTabId`；缺失时不从当时的活动标签推断。启用或初始化 ranking 时导入已有来源。原始来源关系在父标签关闭、Chrome 改写子标签父级及普通导航后保留；它描述标签来源，不保证当前页面仍属于同一任务。
 
-The popup reports its actual rendered order and first interaction lock separately.
-A result that arrived after locking is not counted as displayed. Missing cache
-origins or failed persistence remain explicit gaps. New records stay local and do
-not become additional model input. C3 exposes these records in Advanced →
-Diagnostics with bounded queries and explicit JSON/JSONL downloads.
+URL 改变会重置该标签的页面访问计数及关联切换计数。切换观察串行执行，保留快速激活的顺序；不符合条件的页面打断观察链，对应节点移除。已关闭但符合条件的节点可作为祖先链中间节点保留。Chrome 标签替换会移交身份与关系。
 
-Learning-data clear preserves provider configuration, credentials, request
-budgets and auth/rate pauses. It clears domain history, relations, cached
-predictions and the observation chain. A durable pending marker precedes the
-cross-store clear; startup resumes incomplete deletion before admitting old
-learning state. Failed recovery keeps saved configuration available while
-blocking prediction/collection; a successful retry restores the enabled state.
+session 最多保留 500 个节点和 1,000 条有向切换边，跨 worker 休眠恢复；浏览器重启或扩展重新加载／更新后清空。淘汰可能使旧关系变为未知。完整 URL 仅在本地用于识别导航，不进入模型请求。停用 ranking 清理该会话状态并停止采集。
 
-## Offline evaluation
+20 个候选的初筛综合近期访问、域名使用，并为标签访问、从当前标签切换及附近打开关系提供小幅加分。关系状态版本参与缓存签名，避免新证据出现后复用旧预测；仅标题变化不使缓存失效。这些权重是启发式，尚未证明带来效果提升。
 
-`evaluation.ts` and its contracts evaluate one explicit C3 diagnostic export;
-they are not imported by the extension runtime. The CLI and aggregate JSON /
-Markdown report are documented in [ranking-evaluation.md](../../../docs/ranking-evaluation.md).
-Paired MRU comparisons use the exact confirmation's ordinary rows. Model metrics
-require its exact referenced inference to be ready before presentation and choice.
-Unknowns keep separate denominators; unpresented linked predictions do not count
-as used. No training, new inference, storage access or ordering change occurs.
+每次最多发送 20 个符合条件的候选，不含当前标签。`questions.next_tab.criteria` 将候选 ID 映射为 `title (domain)`。模型输入不含固定状态、窗口 ID、完整 URL、正文或截图；API Key 仅进入鉴权头。连接 Test 使用合成示例数据，不使用真实标签上下文。
+
+现有协议参考：
+
+- [Jev 快速开始](https://docs.typesafe.ai/introduction/quickstart)
+- [百炼决策模型 API](https://help.aliyun.com/zh/model-studio/decision-model-api)
+- [百炼决策模型微调指南](https://help.aliyun.com/zh/model-studio/decision-model-tuning-guide)
+
+这些实现说明不代表已经完成真实模型质量、延迟或成本测量。
+
+## 本地决策追踪
+
+C2 通过 `modules/activity/inference-recorder.ts` 记录实际请求。每次请求有独立 inference ID；命中缓存时复用该 ID，不创建新请求。快照保存实际安全 state／criteria、服务商原始与系统接纳的概率、转换、版本及可用元数据；合成 Test 不进入学习记录。记录失败不影响原预测与交互，不改变请求内容、归一化、排序或凭据。
+
+浮窗分别回执真实渲染顺序和首次交互锁定。锁定后才到达的结果不计为已展示。缓存来源缺失、持久化失败保持明确缺口。新增活动记录留在本地，不自动成为额外模型输入。C3 在 Advanced → Diagnostics 提供有界查询及明确触发的 JSON／JSONL 下载。
+
+清除学习数据保留服务商配置、凭据、请求预算及鉴权／限流控制；清理域名历史、关系、预测缓存与观察链。跨存储清理前先写持久化 pending 标记；启动时先续做未完成删除，再接纳旧学习状态。恢复失败时保留已存配置，但阻止预测／采集；成功重试后恢复原启用状态。
+
+## 离线评估与后续边界
+
+`evaluation.ts` 及其契约只评估用户明确指定的一份 C3 导出，不由扩展运行入口导入。导出步骤、CLI 与汇总 JSON／Markdown 报告见[离线评估指南](../../../docs/ranking-evaluation.md)。
+
+配对 MRU 对照使用确认时真实展示的普通行。模型指标要求确认展示引用的同一次推理已在展示和选择前完成；未展示的关联推理不能替代它。当前 `modelPoolRecall` 只描述这类已采用预测的候选池，不覆盖没有预测、结果迟到或交互过早锁定的全部呼出。未知与排除样本使用独立分母，不当作 0。
+
+覆盖全部已知冻结候选池的召回指标、时间滚动学习评估、概率校准与本地学习仍是后续方案。现有冻结快照可用于第一轮 E1 分析，无需先重建完整事件回放系统。离线工具不训练模型、不发新推理、不读取扩展存储，也不改变在线排序。

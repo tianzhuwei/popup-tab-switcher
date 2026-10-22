@@ -1,10 +1,10 @@
 # 模块组织、功能接口与智能排序数据契约
 
-状态：**A、B1、B2、C1、C2、C3 已由用户验收；E1 离线评估工具已完成代码验证，实际效果分析待用户提供导出文件。线上算法尚未修改。** 更新时间：2026-10-22。本轮基础设施已合入 `master`；历史稳定源码基线：`bf002b2`（`20261021.1`，由标签保留）；当前源码及安装文件版本为 `20261022.5`，版本提交 `bfe2817`、C3 功能代码 `0a711b2`；用户已移除调试扩展，本轮已按授权更新 TabPop 文件，待用户手动重载；E1 工具代码 `a744943`，详见 [实施进度](implementation-progress.md)。
+用途：**现行工程契约与历史迁移依据。** 更新时间：2026-10-22。当前版本、代码提交、安装交付、验证和用户验收状态统一以 [实施进度](implementation-progress.md) 为准，本文不重复维护发布状态。
 
 本文是工程设计与后续执行参考，覆盖目标目录、功能接口、运行环境、状态归属、文件迁移、数据字段、存储生命周期、调试追踪和分阶段验收。`idea.md` 保留产品想法与算法研究；本文记录当前工程方案。
 
-**C1 数据底座、C2 决策记录闭环与 C3 诊断均已验收。** E1 先离线测量已有证据，不调整模型输入、排序政策或浮窗；个人模型、记忆及线上实验待后续明确。
+数据底座、决策记录闭环、诊断导出与 E1 离线评估工具已经落地。E1 先离线测量已有证据，不调整模型输入、排序政策或浮窗；个人模型、记忆及线上实验仍是后续提案。第 4 节的阶段记录保留历史事实，不是重新执行旧迁移的任务清单。
 
 本版替代此前“运行环境在外、功能在内”的目标目录，以及“一个功能目录同时包含 UI”的中间方案。旧方案不再是迁移依据。本文保留当前实现事实与既有数据契约，并用第 3、4、10 节统一新的工程边界。
 
@@ -40,7 +40,7 @@
 
 ## 2. 当前模块与依赖
 
-### 2.1 五个实际入口
+### 2.1 六个实际入口
 
 | 当前源码入口                | 构建产物            | 环境与职责                                 |
 | --------------------------- | ------------------- | ------------------------------------------ |
@@ -49,21 +49,23 @@
 | `src/app/pinch.ts`          | `pinch-gesture.js`  | 独立注册／注入的轻量手势监听               |
 | `src/app/settings/index.ts` | `settings/index.js` | 工具栏图标打开的设置面板及演示             |
 | `src/app/preview/index.ts`  | `preview/index.js`  | 扩展来源的截图 iframe，不是主浮窗入口      |
+| `src/app/diagnostics/index.ts` | `diagnostics/index.js` | 独立扩展标签页，诊断查询、导出和明确清学习数据 |
 
 ### 2.2 当前依赖图
 
-下图为 B2 确立的运行职责；C1 增加独立学习存储初始化。入口负责装配，状态归所属模块；虚线为原有消息通道。A、B1、B2 均已由用户验收。
+下图反映已落地的运行职责：入口负责装配，状态归所属模块；activity 负责采集、记录、查询与导出。虚线为原有消息通道，Diagnostics 通过受控客户端读取后台投影。
 
 ```mermaid
 flowchart TD
   APP[app/background：启动与监听] --> ROUTES[app/message-handlers：功能路由装配]
   APP --> SWITCH[modules/switcher：呼出与快照]
   APP --> TABS[modules/tabs：生命周期与注册表]
-  APP --> ACTIVITY[modules/activity：独立存储初始化]
+  APP --> ACTIVITY[modules/activity：存储、采集与诊断]
   ACTIVITY --> DB[(IndexedDB：学习记录)]
   ROUTES --> HANDLERS[各功能 handlers]
   HANDLERS --> SWITCH
   HANDLERS --> TABS
+  HANDLERS --> ACTIVITY
   SWITCH --> RANK[modules/ranking：预测服务]
   SWITCH --> PREVIEW[modules/previews：截图服务]
   SWITCH --> SETTINGS[modules/settings：配置服务]
@@ -74,8 +76,9 @@ flowchart TD
   CONTROL --> API[ui/api：功能客户端]
   API --> ORDER
   API -. Chrome 消息 .-> ROUTES
+  DIAGNOSTICS[ui/diagnostics：独立诊断页] --> API
   THEME[ui/theme] --> VIEW
-  THEME --> PAGES[设置页与预览 iframe]
+  THEME --> PAGES[设置页、预览 iframe 与诊断页]
 ```
 
 ### 2.3 当前职责与保持的行为
@@ -84,6 +87,7 @@ flowchart TD
 | ------------------------------------------------------------- | ---------------------------------------- | ---------------------------------------------- |
 | `app/background.ts / message-handlers.ts`                     | 启动顺序、监听注册与路由组合             | 不新增事件总线、通信或监听                     |
 | `app/settings-handlers.ts`                                    | 普通配置变化对多个模块的装配             | 原重置范围、权限校验及错误处理                 |
+| `app/diagnostics-handlers.ts / modules/activity/diagnostics` | 受控查询、导出与跨存储学习清空协调 | 仅接受诊断页顶层 sender；不扩大任意读写能力 |
 | `modules/settings/service.ts / modules/tabs/service.ts`       | 分别拥有配置和标签初始化／缓存／持久化   | 并发初始化去重、固定恢复、串行写入             |
 | `modules/tabs/lifecycle.ts`                                   | 标签操作与 MRU 更新                      | 激活竞态及关闭后自动切换抑制                   |
 | `modules/switcher/service.ts / popup-host.ts`                 | 文档身份、请求、快照、注入重试和补排交付 | 迟到结果、SPA 身份、共享初始化与期限           |
@@ -92,6 +96,7 @@ flowchart TD
 | `ui/switcher/popup.tsx / controller.ts / host.tsx`            | 分别负责展示、即时交互、Shadow DOM 宿主  | 本地锁定／关闭、选中 ID、动效与清理            |
 | `ui/switcher/pinch.ts / pinch-bridge.ts`                      | 事件接入与同文档窗口桥接                 | 首事件取消、外扩关闭、尾部消费；纯识别器留模块 |
 | `ui/theme / ui/settings/page-host.ts / ui/preview/preview.ts` | 多根主题、设置页高度、iframe 渲染与清理  | 原样式、布局、主题传输与权限失效规则           |
+| `app/diagnostics / ui/diagnostics / ui/api/diagnostics.ts` | 诊断页挂载、展示与类型化客户端 | 不读写 IndexedDB，不建立设置演示连接，不轮询 |
 
 后台和排序仍按原顺序订阅 Chrome 事件；此次职责迁移不改变观察串行化、请求合并或初始化语义。ranking 的调度、存储与特征可在后续实际调整时按需提取，不为目录完整增加层数。
 
@@ -107,11 +112,13 @@ src/
 │   ├── pinch.ts
 │   ├── settings/                 # 当前面板 HTML、挂载与入口生命周期
 │   ├── preview/                  # 截图 iframe HTML 与挂载
+│   ├── diagnostics/              # 独立诊断标签页 HTML 与挂载
 │   └── manifest.json
 ├── ui/                           # 所有显示与交互
 │   ├── switcher/                 # 列表、选中、布局、动画、输入控制器
 │   ├── settings/                 # 设置页面、各功能表单和编辑状态
 │   ├── preview/                  # 截图卡片与 iframe 渲染
+│   ├── diagnostics/              # 决策列表、详情、导出与清空交互
 │   ├── components/               # 通用按钮、开关、输入框、图标
 │   ├── theme/                    # 主题变量、明暗解析、应用与公共样式
 │   └── api/                      # 稳定功能客户端；本地调用或消息代理
@@ -185,7 +192,7 @@ flowchart LR
 
 以下示例解释目标边界，**不是要求纯搬迁阶段改消息字符串或一次性切换协议**。阶段 B 用适配层逐步满足契约，兼容现有 `GET_MODEL / GetSmartRankingUpdate` 及当前发送方校验。
 
-B1 已冻结实际兼容面：`ui/api/switcher.getPopupModel(popupId)` 返回 `modules/switcher/contracts.ts` 的 `IPopupModel`；`ui/api/ranking.getSmartRankingUpdate(popupId)` 返回原 `IPopupRankingUpdate`；截图使用 `IPreviewImage`，配置使用 `ISettings / ISettingsClient / ISmartRankingSettings`。消息名、字段与返回形状维持原样。B2 将两种排序投影收敛到同一纯实现，继续保持该兼容面。下述 `IRankingResult` 是 C2 接入真实决策追踪时的目标示例；当前不伪造 contextRevision／source 等协议没有的字段，也不要求为了本次职责迁移新增消息。
+B1 已冻结实际兼容面：`ui/api/switcher.getPopupModel(popupId)` 返回 `modules/switcher/contracts.ts` 的 `IPopupModel`；`ui/api/ranking.getSmartRankingUpdate(popupId)` 返回原 `IPopupRankingUpdate`；截图使用 `IPreviewImage`，配置使用 `ISettings / ISettingsClient / ISmartRankingSettings`。消息名、字段与返回形状维持原样。B2 将两种排序投影收敛到同一纯实现，继续保持该兼容面。下述 `IRankingResult` 是迁移设计阶段保留的示意，不是现行 wire；C2 的实际可选追踪字段见第 4.10 节。不伪造 contextRevision／source 等现行协议没有的字段，也不因文档示例新增消息。
 
 ```ts
 // 前端示意：调用稳定能力，按返回顺序显示，不再复制排序政策。
@@ -263,13 +270,15 @@ interface IRankingResult {
 
 后台模块不是永久存活的进程对象。保留异步初始化去重、运行期恢复、必要持久状态和幂等操作；重启后无法核对的结果标 unknown／interrupted。前端同一文档仍在时，不能仅因 worker 重启就解锁列表或重新应用排序。恢复不了就安全保留当前展示或取消更新，不能重开已关闭的会话。
 
+当前标签初始化从窗口快照中取焦点窗口的活动标签，不从多个窗口的 active 标志中任意选择。替换标签先移交实例 ID，再异步更新元数据；关闭事件和晚到的查询结果不能复活旧条目。activity 初始化失败后允许后续调用重试；采集仅在新的有效活动到来时按冷却间隔重连，仍受暂停／清空轮次约束，不重放失败期间的事件。ranking 的鉴权暂停与退避不能只放内存，具体持久化边界见第 7.1 节。
+
 预测结果版本与显示版本分开：本次模型成功但 UI 已锁定时，记录“成功但未采用”；截图授权集合允许覆盖多个合法快照，但不能被当作实际展示集合。完整数据契约见第 5–9 节。
 
 ### 3.7 主题与视觉职责
 
 - `ui/theme` 负责主题变量、明暗／系统跟随解析、根节点应用与变更订阅；`modules/settings` 负责保存选择，不需要处理 CSS。
 - 组件使用语义变量，例如 `--surface-background`、`--surface-protected`、`--surface-candidates`、`--item-selected-background`、`--text-primary`、`--action-hover-background`。这些名称是组织示意，首次迁移沿用当前变量名和值，不趁机重新配色。
-- 普通设置页面、Shadow DOM 浮窗、预览 iframe 各自初始化主题并正确清理订阅；不能认为一个文档切换 class 会自动穿过 iframe。现有 iframe 通过受控消息获得主题的方式可以继续使用。
+- 普通设置页面、Shadow DOM 浮窗、预览 iframe 与独立诊断页各自初始化主题并正确清理订阅；不能认为一个文档切换 class 会自动穿过 iframe。现有 iframe 通过受控消息获得主题的方式可以继续使用。
 - 主题初始化要覆盖首次显示及后续更改，避免暂时套错明暗主题；跨上下文同时存在时使用同一设置语义。
 - 布局、留白、截图比例、选中对比度仍由组件设计负责；主题变量不能自动保证视觉质量。
 - 原有 130ms 切换时长、增强开关、悬停选中、减少动态效果的处理、小加号、底部无文字提示、关闭后的布局补偿均保持。
@@ -433,7 +442,7 @@ interface IRankingResult {
 
 ### 4.5 构建、资源与现有兼容行为
 
-以下发布产物路径保持不变：`background.js`、`content.js`、`pinch-gesture.js`、`settings/index.html`、`settings/index.js`、`settings/global-styles/*`、`preview/index.html`、`preview/index.js`、`images/icon*.png`，以及根目录 `manifest.json`。
+本节保留目录迁移时的兼容约束。现行发布产物包括：`background.js`、`content.js`、`pinch-gesture.js`、`settings/index.html`、`settings/index.js`、`settings/global-styles/*`、`preview/index.html`、`preview/index.js`、`diagnostics/index.html`、`diagnostics/index.js`、`images/icon*.png`，以及根目录 `manifest.json`。Diagnostics 是 C3 后续新增入口，不计入 A 批历史文件数。
 
 1. 更新 Webpack entry、manifest 源路径、CopyWebpackPlugin 输入和 Sass 查找路径，但保留注入脚本名、HTML script／font URL、iframe URL、web-accessible resources 和可信 sender 判断。不能只改入口就认为迁移完成。
 2. 当前 settings 范围的 SCSS 使用 CSS modules／style 注入，popup 和 preview 使用原始 SCSS 字符串。控件移动到 `ui/components` 后也必须继续匹配原处理方式；不能因目录变化把样式整批转成另一种 loader。优先按明确文件模式与实际使用方式配置，保留现有选择器和值。
@@ -469,7 +478,7 @@ interface IRankingResult {
 | `modules/activity/collector.ts / decision-recorder.ts`                                    | 实际行为、冻结决策、渲染与结果采集                               | C2 已接入，见第 4.10 节     |
 | `modules/activity/diagnostics/`                                                           | 纯契约、可信处理器与受控导出；查询仍归已有 repository             | C3 已接入，见第 4.11 节   |
 | `platform/storage/`                                                                       | 仅提取无业务含义且实际复用的连接／事务基础工具                   | 按需，不强制包装所有 CRUD |
-| `app/diagnostics/`、`ui/diagnostics/`、`ui/api/diagnostics.ts`                               | 独立诊断页生命周期、展示和类型化客户端，Advanced 增加入口        | C3 用户已确认的界面方案   |
+| `app/diagnostics/`、`ui/diagnostics/`、`ui/api/diagnostics.ts`                               | 独立诊断页生命周期、展示和类型化客户端，Advanced 增加入口        | C3 已接入，见第 4.11 节   |
 
 后续实际文件命名可以在不改变职责的前提下微调，但需同步清单。文件很多不等于架构更好；不为凑目录拆出没有独立职责的小包装。
 
@@ -511,7 +520,7 @@ B1 当时保留的服务、排序和控制器／主题职责已在 B2 收敛，�
 
 B2 源码／构建版本为 `20261022.1`，代码提交 `e72d5c0`。33 项有针对性的代码测试及类型／调试构建通过；样式、HTML、字体和图标逐字节不变。用户已反馈 B2 测试未发现问题；这不等于测量了性能或模型效果改善。
 
-按实际需要才拆 scheduler、ranking-store、feature-builder、通用 storage／content-scripts，不新增无意义包装。设计中的追踪 revision 与结果元数据留 C2 实现真实记录时接入；本批保持现有 wire，不添加占位字段。
+按实际需要才拆 scheduler、ranking-store、feature-builder、通用 storage／content-scripts，不新增无意义包装。B2 当时将追踪 revision 与结果元数据留待 C2 接入，保持原 wire，不添加占位字段；后续实际记录方式见第 4.10 节。
 
 ### 4.9 C1 数据底座的实现位置
 
@@ -551,6 +560,8 @@ UI 仅在 DOM 行与本地列表一致时记录展示；初始选择完成后才
 
 C2 沿用旧域名统计和 session 关系作为当前模型特征，并冻结实际数值；未将旧统计伪造成新事件。`legacy_feature_lineage_unavailable` 明确这些特征还不能仅从新库 observationSeq 重建。候选上限 200、展示版本上限 128，快照受 128 KB 限制；截断、丢回执和缺预测来源都有缺失标记，不改变真实 UI 候选。
 
+已有冻结特征与真实选择可以支持第一轮离线基线分析，不需要先重建全部历史事件。后续若新增历史特征或要求按时间重算，才建立版本化特征目录与 builder：逐项定义实体层级、公式、单位、可用时间／截止水位、衰减、缺失值、重置规则及 featureVersion。该能力尚未实现，不能把当前快照诊断描述成完整训练回放流水线。
+
 `activityDecisionJournal` 只保存有界 owner／私有实例映射、轮次与选择状态，不含原始 URL／Key。worker 恢复时查询具体文档与 opening，确认仍打开才续接；无法确认或新 runtime 标 interrupted／unknown，未完成请求不重放。停用管理事务只收尾已接纳记录，仍拒绝新增浏览记录。producer 回执台账及 configRevision 保存在现有 meta 并计入预算，没有新 store 或权限；原始数据与 Key、截图的清理职责保持分离。
 
 ### 4.11 C3 诊断与导出的实际接入
@@ -578,6 +589,7 @@ C2 沿用旧域名统计和 session 关系作为当前模型特征，并冻结�
 - 排名指标仅用激活证据匹配明确选择的记录。`outcome.displayRevision` 必须匹配其实际 presentation 及 `displayedIndex`，不能使用最新 revision、baselineIndex 或任意已关联预测替代。保护角色使用确认时真实角色，可重叠计数；缺角色数据不默认普通标签。
 - 实际普通候选与 MRU 配对时使用同一组保留行，分别报告 Top1／Top3／MRR 和样本量；不凭快照重造完整候选池或声称重放了所有提入逻辑。模型使用该确认展示的精确 inference，且成功完成时间须早于展示及选择；同池普通候选 MRU 对照以该次冻结 state 的 recentRank 计算。
 - Recall@pool 用该精确 inference 的 criteria→tabKey，不使用 export manifest 的“任意关联预测曾包含目标”汇总。已知候选外目标计入模型端到端失败，但不进入条件模型名次；没有预测／缺记录／无效向量是 unknown。0 概率和 0 次操作有效，不替代为缺失；同分概率按冻结 MRU。
+- 上述 Recall@pool 是确认展示实际采用预测的样本口径，不能代表所有呼出的候选政策召回。后续若分析无缓存、迟到或提前锁定的决策，应另加基于冻结候选成员关系的指标；先核对截断与 unknown，不改写现有指标分母，也不将该补充指标标为已实现。
 - 预测可用率分别统计初次、确认前任意一次、确认时展示。缺失或截断展示不能证明“没有采用预测”；已证明采用仍有效。结果按 UTC 日期、版本与确认时引用的 provider 分组，输入 tokens／elapsedMs 按 inferenceId 去重并标出冲突，不能当作全日账单／真实 provider 延迟。
 - 报告只包含汇总和明确分母／排除原因，不输出页面元数据或记录 ID。分位数采用 nearest-rank。现有展示影响用户选择，离线统计不是无偏偏好或因果收益；无真实数据时不声称模型已变准。
 
@@ -612,7 +624,7 @@ C2 沿用旧域名统计和 session 关系作为当前模型特征，并冻结�
 
 ### 5.2 页面身份与数据范围
 
-先复用当前公开网页 eligibility：排除无痕、本地／浏览器页面、IP 和已识别内部域名；遇到排除页面中断行为链，不能把两端拼成直接转移。公开 DNS 不能证明内容公开，保留站点排除策略接口。
+当前复用公开网页 eligibility：排除无痕、本地／浏览器页面、IP 和已识别内部域名；遇到排除页面中断行为链，不能把两端拼成直接转移。公开 DNS 不能证明内容公开。代码保留站点排除策略接口，但尚无用户可配置的站点排除产品功能；扩展采集或模型输入前，需另行明确排除对采集、外发、旧记录与派生记忆的作用范围。
 
 默认保留合格页面最长 180 字符标题和 hostname 供本地分析；不新增正文、截图、输入、精细点击、完整 URL 或鼠标轨迹记录。完整 URL 只在后台临时参与身份计算。新学习数据的边界不要求重写现有固定恢复／截图的内部 URL 存储。
 
@@ -688,6 +700,8 @@ C2 沿用旧域名统计和 session 关系作为当前模型特征，并冻结�
 | `includedInModel, criterionId`             | boolean / nullable | 是否进入这次实际模型候选及对应 choice key                             |
 | `features`                                 | versioned object   | 当前各项访问、转移、关系特征，保留数值及 null；与 featureVersion 绑定 |
 
+当前 `features` 是实际输入的冻结数值，不代表所有字段已有独立、可重算的历史来源契约。新增字段需先说明要检验的假设、时间边界、缺失值和保留／外发范围；候选特征的计算与未来学习归 ranking，原始事实及生命周期继续归 activity，不另建 ranking 专属事件库。
+
 候选、模型输入、渲染列表不是同一集合。决策快照初始建议最多 200 个实例；超过时保存计数与截断标记。当前送模型最多 20 个不变。目标位于模型候选外时仍能通过最终结果计算召回失败；完整展示／全池分析缺数据时应标记不可计算，而不是补造列表。
 
 ### 6.3 推理记录 `IInferenceRecord` → `predictions`
@@ -759,23 +773,25 @@ C1 将 `stateSnapshot` 类型对齐当前 `createRankingPlan()` 的实际 state 
 
 ## 7. 当前存储与建议生命周期
 
-### 7.1 已有存储：先保持
+### 7.1 现行存储与生命周期
 
-| 介质与 key                                               | 当前用途与生命周期                                     | 第一轮处理                                                                            |
+| 介质与 key                                               | 当前用途与生命周期                                     | 保持的边界                                                                            |
 | -------------------------------------------------------- | ------------------------------------------------------ | ------------------------------------------------------------------------------------- |
 | local：`settings`                                        | 主题、交互、截图／手势等设置，跨重载和重启             | 保持 key、值与默认值                                                                  |
 | local：`tabs / pinnedTabIds / pinRecovery`               | MRU 与固定恢复信息                                     | 保持，不能与学习清理混在一起                                                          |
 | session：`tabRegistrySessionId / tabRegistryInitialized` | 注册表运行期识别与旧版兼容                             | 保持，不复用作学习数据库 epoch                                                        |
 | local：`smartRankingConfig / smartRankingProviders`      | 当前开关、服务商及各自凭据                             | 保持；学习导出与删除均不触碰 Key                                                      |
-| local：`smartRankingHistory`                             | 最多 100 域名、14 天半衰期，关闭排序清空               | 纯目录批次保持；新数据批次按第 7.3 节改为停用保留，迁移保留来源与水位，不伪造原始事件 |
+| local：`smartRankingHistory`                             | 最多 100 域名、14 天半衰期；停用排序保留               | C2 已实施停用保留；明确清学习数据时删除，不伪造旧统计对应的原始事件 |
 | local：`smartRankingDailyUsage`                          | 当日本地日期与请求计数                                 | 保持，关闭排序不清零，避免绕过预算                                                    |
 | session：`smartRankingCache`                             | 最多 8 份、10 分钟预测                                 | 保持；新记录补 inferenceId，不延长预测有效期                                          |
 | session：`smartRankingTabRelations`                      | 最多 500 节点／1,000 边，跨 worker 休眠                | 保持；重载／重启按 session 语义清空                                                   |
+| session：`smartRankingRequestControl`                    | 鉴权暂停、退避截止时间、递增等待与上次请求时间；跨 worker 恢复 | 与服务商／接口／凭据摘要核对；保存配置时重置，清学习数据时保留，不复制明文 Key |
 | local：`tabPreviewCache / tabPreviewUsage`               | 截图跨扩展更新／重载；浏览器启动、关闭标签或功能时清理 | 保持；最多 30 张、10,000,000 字节，并受当前约 9,000,000 字节 local 总预算保护         |
 | session：`tabPreviewSessions`                            | iframe 访问授权，30 分钟期限且验证所有者文档           | 保持；不是学习追踪 ID                                                                 |
 | session：`websiteGroupingUndo:<windowId>`                | 当前窗口撤销 journal                                   | 保持，不纳入学习清理                                                                  |
 | session：`pinchGestureInitialized`                       | 注入版本与重试标签集合                                 | 保持                                                                                  |
 | local：`activityLearningClearPending`                   | 显式学习清空的跨存储恢复标记                           | 不含页面／凭据；删除全部成功后移除，后台初始化续做未完成删除                            |
+| session：`activityRuntime / activityDecisionJournal`     | 运行期身份映射、决策所有者与恢复 journal               | 有界保留并核对轮次、文档和 live tabs；无法核实时中断，不重放动作 |
 
 `storage.session` 是内存会话存储：worker 休眠恢复保留，扩展重载／禁用／更新及浏览器重启会清空；`storage.local` 跨这些操作保留，卸载时删除。截图通过自己的 `onStartup` 逻辑清 local，不能将这套清理复制到长期学习数据。[Chrome storage](https://developer.chrome.com/docs/extensions/reference/api/storage)
 
@@ -792,13 +808,15 @@ C1 将 `stateSnapshot` 类型对齐当前 `createRankingPlan()` 的实际 state 
 
 ### 7.3 停用、恢复、清空三种操作
 
-这是新数据批次明确实施的产品变化，不能在纯目录迁移时顺便改变当前行为：
+以下是 C2／C3 已实施的产品语义，不再是待执行的目录迁移任务：
 
 - **停用**：停止模型请求和新行为采集，取消未完成推理，清理临时预测／观察状态；保留长期历史、聚合、模型权重和 identity 密钥。仅允许将已接纳的未完成记录收尾为 interrupted，不把停用当成全部候选的负例。
 - **恢复**：重新核对当前标签和权限，从新的观察边界开始；不把停用期间两端页面拼成一次转移，也不补造停用期间的活动。复用仍有效的长期记忆。
 - **清除学习数据**：独立明确操作，清原始数据、关联日志、聚合、模型和旧身份关联，轮换 dataEpoch／HMAC 密钥。Key、普通配置、MRU、固定标签、截图和请求预算均不受影响。清理完成后按照用户原来的启用状态恢复采集。
 
 `dataEpoch` 仅在明确清空／不兼容重建时轮换。新增 `collectionRevision`（持久化在 meta）在停用／恢复时递增，记录消息同时携带 epoch 与 collectionRevision；旧采集轮次回执不能在停用或恢复后混入新轮次。管理收尾由后台明确执行，不接纳旧端继续追加浏览数据。普通数据清理和旧 local 统计的协调需要记录进度，不能复用会重置凭据的 resetSmartRanking。
+
+未来若做 MRU／本地模型／影子预测对照，需另行定义采集授权、预测执行、实际展示策略及实验版本。当前只有既有 Smart ranking 开关，关闭仍表示停止新采集和预测；本文不新增实验模式，也不授权在关闭后继续采集。内部概念拆分不等于必须新增多个 UI 开关。
 
 ### 7.4 存储介质与实现选择
 
@@ -808,7 +826,7 @@ C1 将 `stateSnapshot` 类型对齐当前 `createRankingPlan()` 的实际 state 
 | chrome.storage.session | 临时预测、文档／实例映射、访问授权等运行期状态 | 保持各模块生命周期；不存长期学习历史                             |
 | IndexedDB              | 新行为、决策、预测、展示、结果和诊断记录       | 后台统一写入，模块内按主键／索引读取，不向 UI 暴露任意数据库读写 |
 
-学习库初始名称采用 `popup-tab-switcher-activity`，database version 从 1 开始；以 `idb` 的 Promise 封装使用 IndexedDB。依赖仅在数据批次加入并锁定版本，不引入云同步、ORM 或通用训练平台。不同于 storage.local 的配额，20 MB 是学习库自身的初始逻辑预算，不是 Chrome 对 IndexedDB 的固定上限。
+学习库名称为 `popup-tab-switcher-activity`；C1 从 database version 1 开始，C3 升至 version 2 增加诊断索引，recordVersion／control.schemaVersion 仍为 1。以 `idb` 的 Promise 封装使用 IndexedDB，依赖保持锁定；不引入云同步、ORM 或通用训练平台。不同于 storage.local 的配额，20 MB 是学习库自身的初始逻辑预算，不是 Chrome 对 IndexedDB 的固定上限。
 
 C1 的 HMAC 密钥保存为新库私有 `meta` 中的不可导出 `CryptoKey`；通过结构化克隆保留，原始密钥字节不暴露给查询／导出。清空在同一事务中删除新库记录并写入新 epoch 与新密钥，避免跨存储介质半完成。它与服务商 API Key 无关。`activityRuntime` 是新增的独立 session key；epoch／采集轮次变化立即使旧 token 失效，映射在下一次运行期操作时清空重建。单个运行期最多保存 2,000 个标签实例，达到上限返回缺失而不偷偷替换活跃实例。
 
@@ -840,6 +858,8 @@ C1 的 HMAC 密钥保存为新库私有 `meta` 中的不可导出 `CryptoKey`；
 C1 的具体口径：页面字典使用 1,000 条最近访问淘汰，不额外保留历史引用条目；历史决策已自带元数据快照，删除字典条目不会改变旧输入。这样不必为字典逐页扫描全部决策。决策头、展示与结果按族删除，预测清理同时检查 decision 与 presentation 两种引用。每批最多处理 100 个清理单位（一个决策族算一个单位，单族最多 128 个展示版本），另有最多 100 条 producer 水位检查；下一次启动／写入继续，不启动循环保活。
 
 数据记录和 producer 缺口台账计入逻辑字节预算；小型固定元信息、容量统计、CryptoKey、索引和数据库引擎开销不等于此数值。写事务超过预算则整体回滚并尝试有限清理，返回 `capacity`，重试必须沿用原 ID；不能清出足够空间时停止接纳，不能无限增长。`quota` 表示浏览器实际配额错误，两者区分。平均体积按当前保留的决策头计算，高分位使用最多 256 个近期保留头部样本，最早时间与淘汰原因由清理结果提供；这不是磁盘测量或无偏采样。
+
+后续校准容量需同时看总保留字节、完整决策族与关联推理的成本、实际保留跨度和淘汰原因。当前决策头平均／高分位不能代替这些成本；先依据真实状态和导出证据判断是否需要新增统计，不提前扩大采集量或承诺最低保留天数。
 
 ### 8.2 索引与查询
 
@@ -961,6 +981,8 @@ d-123  shortcut  首次显示 11:40:01.130
 | E1：离线评估工具   | 显式导出输入、配对 MRU／实际展示与精确模型池、覆盖缺口           | 工具开发与合成检查已完成；实际分析待导出数据，不改线上行为        |
 | E：后续效果迭代    | 基线、个人模型、System One 记忆／融合                           | 数据支持后再确认优先级；先预测再更新，避免未来信息泄漏            |
 
+E 阶段每批只验证一个主要假设，先写明样本范围、主指标、配对基线、资源上限、回退及推进条件。首轮真实 E1 报告用于确定有效样本量与跨天波动，再讨论数值阈值；合成检查通过、离线指标改善或模型名称更先进，都不能单独证明在线操作收益。Brier／log loss、时间滚动学习和影子实验仍属后续能力，不是现有 E1 工具已经交付的分析。
+
 目录归位、接口收敛、新数据和算法优化分开评审与提交；Git 提交与推送需按用户授权执行。每批应保持可编译，不以所有文件已搬完代替行为验收。允许保留过渡适配，但必须有后续移除条件，最终只保留一个公开调用路径和一个规则实现。
 
 先选择一次完整的切换／排序链路验证边界，再按相同原则扩展到截图、设置和其他功能。不能为了“全部模块化”一次重写所有状态机。不得在同批调整候选规则、概率显示、模型问题文本、配色、按钮、动效或权限。
@@ -1008,7 +1030,7 @@ d-123  shortcut  首次显示 11:40:01.130
 | 权限与 API | 首次申请保留点击上下文；拒绝授权不误开启；可信设置、内容脚本与预览 iframe 的能力边界不扩大 |
 | 截图       | 无图不显示空框；最多 30 张／10MB 及现有总预算；重载保留、浏览器启动和关闭标签／功能清理    |
 | 界面与主题 | 明暗、自动模式、玻璃与增强、悬停选中、小按钮、底部无提示、130ms 交换、多渲染根             |
-| 资源与构建 | 五个入口、最终路径、manifest、字体／图标、SCSS loader、iframe 与 sender URL                |
+| 资源与构建 | 六个入口、最终路径、manifest、字体／图标、SCSS loader、iframe 与 sender URL                |
 | 数据闭环   | 真实渲染与未采用结果区分；意图不被关闭通知改写；重复消息幂等；记录失败不影响操作           |
 | 清数据     | dataEpoch 更新后拒绝旧回执；Key、MRU、固定、截图和请求预算不被误清                         |
 | 样本边界   | 设置演示／探活不计样本；取消和自动激活不冒充明确选择；候选外目标可识别                     |
@@ -1043,7 +1065,7 @@ d-123  shortcut  首次显示 11:40:01.130
 - [Feature-Sliced Design 的模块／公开 API 原则](https://feature-sliced.design/docs/reference/slices-segments)：参考内聚和公开边界，本项目未采用其完整层级或同层导入规则。
 - [VS Code 源码组织说明](https://github.com/microsoft/vscode/blob/main/.github/instructions/source-code-organization.instructions.md)：参考运行环境与依赖边界，不引入其服务容器或完整目录体系。
 
-文中基础设施验收对应 C3 版本 20261022.4，A、B1、B2、C1、C2、C3 均已由用户验收；该调试安装与产物随后已移除。E1 仅新增离线评估工具，其实际代码提交和状态见进度文档；当时未交付新的扩展编译版。本轮另按用户要求编译 20261022.5 并更新原 TabPop 路径，浏览器验收仍由用户执行。旧阶段检查保留历史口径。E1 批次只用合成临时文件验证，没有读取用户保存的 Key、实际导出或真实浏览数据库，也未调用真实模型或操作 Chrome。
+各阶段的编译版本、代码提交、安装清理及用户验收记录统一见 [实施进度](implementation-progress.md)。旧阶段检查保留历史口径，不自动成为新版本的验证结论。E1 工具的合成验证不等于实际数据分析；浏览器验收仍由用户执行，不能从源码或构建检查推断已经通过。
 
 ## 12. 稳定基线、开发隔离与恢复约定
 
@@ -1063,15 +1085,15 @@ d-123  shortcut  首次显示 11:40:01.130
 | ------------ | -------------------------------------------------------------- | ---------------------------------------------------- |
 | 源码／恢复点 | master；stable/20261021.1 保留历史版本                         | master，与稳定版同源                                 |
 | 源码目录     | popup-tab-switcher，当前主工作区                               | popup-tab-switcher，按需显式构建                     |
-| 构建目录     | /Applications/01-CrhomeExtension/TabPop，20261022.5 共 22 文件 | 产物已清理；未来构建生成当前 checkout 的 build-dev/  |
+| 构建目录     | /Applications/01-CrhomeExtension/TabPop；交付状态见实施进度 | 产物已清理；未来构建生成当前 checkout 的 build-dev/  |
 | 显示名称     | Popup Tab Switcher - Development，现有名称保持不变             | Popup Tab Switcher - Debug                           |
 | 扩展 ID      | meonejnmljcnoodabklmloagmnmcmlam，原配置标注；未在 Chrome 核验 | bopagidonhpcicfkpamamhbmooplcolk，由独立公开密钥计算 |
 | 配置与数据   | 原有存储保持不变                                               | 独立的权限、设置、Key、截图与运行数据；不自动复制    |
 | 重载         | 原安装路径和身份保留；待用户手动重新加载                       | 仅手动加载／重新加载，不打开浏览器，不监听原重载地址 |
 
-`npm run build:dev` 和 `npm start` 默认输出到当前检出的 `build-dev/`，不再写入稳定安装目录。调试 manifest 使用固定的公开 RSA key，使调试扩展 ID 在重新编译和工作目录变化后保持一致；该 key 不是模型 API Key，也不包含私钥。生产构建配置与打包方式保持原样。历史稳定源码为 `20261021.1`，当前源码和本轮交付安装文件为 `20261022.5`；E1、G2 合并、G3 清理当时未重编译，本轮另按用户要求递增版本并编译。今后每个交付测试的编译版本均更新版本号并注明代码提交，文档修订不单独触发新编译版本。
+`npm run build:dev` 和 `npm start` 默认输出到当前检出的 `build-dev/`，不再写入稳定安装目录。调试 manifest 使用固定的公开 RSA key，使调试扩展 ID 在重新编译和工作目录变化后保持一致；该 key 不是模型 API Key，也不包含私钥。生产构建配置与打包方式保持原样。历史稳定源码由第 12.1 节标签保留，后续交付状态只在实施进度登记。每个交付测试的编译版本均更新版本号并注明代码提交，文档修订不单独触发新编译版本。
 
-本轮稳定安装更新使用临时目录中的 production 构建，保留已安装 manifest 的 key、名称和操作图标；最终 manifest 相比原安装只有 version 变化，不替换为 Debug 身份。22 个安装文件的文件集及 SHA-256 与校验后的产物一致，包含新诊断页及 production 生成的许可证说明；原有 13 个静态资源保持不变。临时产物已删除，没有恢复旧开发目录或 build-dev，也没有访问 Chrome 配置、设置或 Key；用户手动重新加载原扩展即可。
+稳定安装更新须先在临时目录中校验 production 构建，保留已安装 manifest 的 key、名称和操作图标，不替换为 Debug 身份。核对 manifest 的预期差异、文件集与逐文件 SHA-256，完成后清理临时产物；不得因此恢复已退役开发目录、读取 Chrome 配置／Key 或自动重载浏览器。每次实际交付的文件变化与验证结果记入实施进度。
 
 独立 ID 允许安装两版扩展；日常稳定版与调试版优先使用不同的 Chrome 配置文件。同一配置文件中启用两版仍可能争用快捷键和网页捏合事件，Git 分支或独立 ID 不能自动消除这些冲突。本轮不加载任何扩展，也不复制稳定版设置或 Key。
 

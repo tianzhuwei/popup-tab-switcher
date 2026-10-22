@@ -23,7 +23,7 @@
 
 ### 从源码构建
 
-先安装 Git、Node.js 和 npm，然后运行：
+先安装 Git、Node.js 和 npm。开发测试依赖 `fake-indexeddb` 在锁文件中要求 Node.js ≥ 18；仓库尚未固定统一验证的 Node 版本，环境整理见下文「发布前待办」。随后运行：
 
 ```bash
 git clone https://github.com/tianzhuwei/popup-tab-switcher.git
@@ -219,11 +219,19 @@ C1 的独立 IndexedDB 底座已接入 C2 决策记录闭环：后台负责采�
 
 调试构建使用独立名称 `Popup Tab Switcher - Debug` 和固定扩展 ID，输出到当前工作区的 `build-dev/`；不会覆盖已有稳定版，也不会打开 Chrome 或自动重新加载扩展。手动加载／重新加载即可。调试版的设置、权限、Key 和缓存与稳定版独立，建议放在单独的 Chrome 配置文件中使用，避免快捷键与捏合手势冲突。
 
-当前 `master` 已合入本轮基础设施改造，原开发 worktree 及 `popup-tab-switcher-dev/` 目录已移除，主目录中旧的 `build-dev/` 产物也已清理；旧稳定源码仍由 `stable/20261021.1` 标签保留。后续调试构建会在当前 checkout 重新生成 `build-dev/`。恢复方式和后续实施状态见 [架构与数据契约](docs/architecture-and-data-contracts.md#12-稳定基线开发隔离与恢复约定) 和 [实施进度](docs/implementation-progress.md)。A、B1、B2、C1、C2、C3 已由用户验收；源码 manifest 及本次编译交付版本为 **20261022.5**，代码提交 `bfe2817`。用户已移除调试扩展，本轮按其要求编译并更新 `/Applications/01-CrhomeExtension/TabPop`，保留原扩展 ID、名称、权限及图标；待用户手动重新加载。E1 新增离线评估工具，实际效果统计待用户提供导出文件；没有修改线上排序或模型输入。
+当前目录与数据契约见 [架构与数据契约](docs/architecture-and-data-contracts.md)；交付版本、提交、人工验收和历史迁移统一记录在 [实施进度](docs/implementation-progress.md)。README 只说明产品使用和开发入口，不重复个人安装路径或当前交付状态。恢复约定见 [稳定基线与恢复](docs/architecture-and-data-contracts.md#12-稳定基线开发隔离与恢复约定)。
 
-可使用 `npm run evaluate:ranking -- --input /absolute/export.jsonl` 分析一份诊断导出，生成 MRU／实际顺序、模型候选召回、保护区和预测可用率的汇总；支持分享版，不读取 Chrome、Key 或其他目录。详见 [离线评估使用说明](docs/ranking-evaluation.md)。`npm run test:evaluation` 只运行相关合成代码用例。
+可使用 `npm run evaluate:ranking -- --input /absolute/export.jsonl` 分析一份诊断导出，生成 MRU／实际顺序、已采用预测的模型池召回、保护区和预测可用率汇总；支持分享版，不读取 Chrome、Key 或其他目录。第一次分析建议按 [诊断导出与离线评估说明](docs/ranking-evaluation.md) 导出一份分享版 JSONL。E1 是现有展示策略下的观察性统计，整体冻结候选池召回、时间滚动学习与概率校准仍是后续实验。`npm run test:evaluation` 只运行相关合成代码用例。
 
 扩展版本以 `src/app/manifest.json` 为准，采用 `YYYYMMDD.N` 格式。`npm run lint` 仍保留，但目前未附项目规则配置，不作为现成的检查入口。
+
+## 发布前待办
+
+以下项目仍未完成，不代表当前构建已具备相应发布配置：
+
+- 核对来源与许可后补齐独立 `LICENSE`；将 `package.json` 中仍指向上游的仓库元信息与本项目实际地址对齐。
+- 固定并记录实际验证的 Node.js 版本，补充轻量 CI：`npm ci`、类型检查、源码测试、离线评估测试及生产构建。当前没有 Node 版本锁定文件或 CI 工作流；`npm run lint` 的规则配置仍待补齐。
+- 将百炼新安装默认值与维护者工作空间配置分开，明确要求新用户填写自己的完整 endpoint。当前预填地址仍属特定工作空间；后续调整默认值时应保留已有用户保存的地址与 Key。
 
 ## 已知边界与反馈
 
