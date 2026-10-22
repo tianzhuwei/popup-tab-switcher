@@ -57,7 +57,9 @@ this cannot identify every private site that uses a public-looking domain.
 Requests include bounded titles, domains, recent visits, domain/tab usage
 counts and opening relationships, without URL paths/query strings, screenshots
 or page bodies. Usage is
-bounded to 100 domains and cleared when disabled. API keys stay in trusted local
+bounded to 100 domains and retained when disabled. Disabling stops new observations
+and predictions and clears transient relation/cache state; resuming starts a fresh
+observation boundary. API keys stay in trusted local
 extension storage and are excluded from popup models and message logging.
 
 Jev uses `jev-latest`; Bailian uses `decision-model-preview`. Both use System One
@@ -136,3 +138,17 @@ References:
 - https://help.aliyun.com/zh/model-studio/decision-model-tuning-guide
 
 No live model-quality or latency measurements are implied by the initial policy.
+
+## Local decision tracing
+
+C2 records actual requests through `modules/activity/inference-recorder.ts`. Each
+request gets an inference ID; cache hits reuse it without creating a new request.
+Snapshots keep the exact safe state/criteria, supplied and accepted probability
+maps, transformation, versions and available provider metadata. Synthetic Test
+requests are excluded. Recording never waits in the request path and does not
+change payloads, normalization, ranking, scheduling or credentials.
+
+The popup reports its actual rendered order and first interaction lock separately.
+A result that arrived after locking is not counted as displayed. Missing cache
+origins or failed persistence remain explicit gaps. New records stay local and do
+not become additional model input. Diagnostics and export UI are a later phase.

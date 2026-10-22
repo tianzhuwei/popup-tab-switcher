@@ -4,6 +4,7 @@ import type {
   IPopupPoint,
 } from "../../modules/switcher/contracts";
 import { PINCH_GESTURE_ORIGINS } from "../../platform/chrome/gesture-permissions";
+import { ActivityMessage } from "../../modules/activity/trace-contracts";
 import { handleMessage } from "../../platform/messaging/dispatcher";
 import {
   sendMessage,
@@ -50,7 +51,7 @@ interface IPopupCommands {
 }
 
 export function subscribePopupCommands(commands: IPopupCommands) {
-  const listener = handleMessage<
+  const dispatch = handleMessage<
     messages.ISwitcherMessages,
     messages.ISwitcherResponses
   >(
@@ -67,6 +68,15 @@ export function subscribePopupCommands(commands: IPopupCommands) {
     },
     { messageTypes: Object.values(messages.SwitcherMessage) }
   );
+  const listener: typeof dispatch = (message, sender, respond) => {
+    if (
+      message &&
+      typeof message === "object" &&
+      (message as { type?: unknown }).type === ActivityMessage.ProbeDecision
+    )
+      return;
+    return dispatch(message, sender, respond);
+  };
   chrome.runtime.onMessage.addListener(listener);
   return () => chrome.runtime.onMessage.removeListener(listener);
 }

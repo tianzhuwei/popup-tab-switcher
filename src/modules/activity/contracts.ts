@@ -112,7 +112,7 @@ export interface IContextSnapshot {
 
 export interface IInferenceLink {
   inferenceId: string;
-  status: "delivered" | "applied" | "not_applied" | "missing";
+  status: "requested" | "delivered" | "applied" | "not_applied" | "missing";
   cacheAgeMs: number | null;
   displayRevision: number | null;
   reason:
@@ -319,6 +319,25 @@ export interface IProducerState {
   missingRanges: [number, number][];
   gapsTruncated: boolean;
   updatedAt: number;
+  source?: "receipt";
+  receiptIds?: { eventId: string; seq: number }[];
+  decisionIds?: string[];
+}
+
+export interface IActivityReceipt {
+  eventId: string;
+  runtimeSessionId: string;
+  producerId: string;
+  producerSeq: number;
+  decisionId: string;
+  receivedAt: number;
+  occurredAt?: number;
+}
+
+export interface IActivityConfigRevision {
+  key: "configRevision";
+  revision: number;
+  updatedAt: number;
 }
 
 export interface IActivityUsage {
@@ -344,7 +363,8 @@ export type ActivityMeta =
   | IActivityControl
   | IIdentityRecord
   | IProducerState
-  | IActivityUsage;
+  | IActivityUsage
+  | IActivityConfigRevision;
 export interface IActivityRecords {
   events: IBehaviorEvent;
   pages: IPageRecord;
@@ -377,6 +397,7 @@ export interface IWriteResult {
   duplicates: number;
   observationSeq: number;
   maintenanceError?: string;
+  receiptDuplicate?: boolean;
 }
 
 export interface IMaintenanceResult {

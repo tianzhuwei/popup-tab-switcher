@@ -3,7 +3,7 @@ import { ActivityIdentity } from "./identity";
 import { ActivityRuntime } from "./runtime";
 import { ActivityStorageError } from "./database";
 
-interface IActivityServices {
+export interface IActivityServices {
   repository: ActivityRepository;
   identity: ActivityIdentity;
   runtime: ActivityRuntime;

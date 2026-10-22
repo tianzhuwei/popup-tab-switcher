@@ -279,4 +279,58 @@ describe("parseRankingResponse", () => {
       parseRankingResponse(response({ tab_1: "high" }), ["tab_1"])
     );
   });
+
+  it("keeps supplied probabilities distinct from normalized and omitted values", () => {
+    const result = parseRankingResponse(
+      response({ tab_1: 0.6, tab_2: 0.38, other: 0.02 }),
+      ["tab_1", "tab_2", "tab_3"]
+    );
+    assert.deepStrictEqual(result.diagnostics.rawProbabilities, {
+      tab_1: 0.6,
+      tab_2: 0.38,
+    });
+    assert.strictEqual(result.probabilities.tab_1, 0.6 / 0.98);
+    assert.strictEqual(result.probabilities.tab_3, 0);
+    assert.strictEqual(result.confidence, 0.7);
+    assert.strictEqual(
+      result.diagnostics.probabilityTransform,
+      "rounding_normalized"
+    );
+  });
+
+  it("extracts only bounded provider metadata and preserves unknowns as null", () => {
+    const result = parseRankingResponse(
+      {
+        ...response({ tab_1: 1 }),
+        model: "resolved-model-1",
+        request_id: "request-1",
+        usage: { input_tokens: 0, private_field: "not retained" },
+        latency_ms: 12,
+        secret: "not retained",
+      },
+      ["tab_1"]
+    );
+    assert.deepStrictEqual(result.diagnostics, {
+      rawProbabilities: { tab_1: 1 },
+      probabilityTransform: "none",
+      httpStatus: null,
+      providerRequestId: "request-1",
+      resolvedModel: "resolved-model-1",
+      inputTokens: 0,
+      providerLatencyMs: 12,
+    });
+    const invalid = parseRankingResponse(
+      {
+        ...response({ tab_1: 1 }),
+        model: "https://example.com/private",
+        request_id: "a".repeat(129),
+        usage: { input_tokens: -1 },
+      },
+      ["tab_1"]
+    );
+    assert.strictEqual(invalid.diagnostics.resolvedModel, null);
+    assert.strictEqual(invalid.diagnostics.providerRequestId, null);
+    assert.strictEqual(invalid.diagnostics.inputTokens, null);
+    assert.strictEqual(invalid.diagnostics.providerLatencyMs, null);
+  });
 });

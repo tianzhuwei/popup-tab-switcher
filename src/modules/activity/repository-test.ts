@@ -558,4 +558,240 @@ describe("Activity IndexedDB foundation", () => {
         error instanceof ActivityStorageError && error.code === "unavailable"
     );
   });
+
+  it("commits UI receipt deduplication and sequence gaps with its records", async () => {
+    const receipt = (seq: number) => ({
+      eventId: `receipt-${seq}`,
+      runtimeSessionId: "session",
+      producerId: "ui-producer",
+      producerSeq: seq,
+      decisionId: "receipt-owner",
+      receivedAt: NOW,
+    });
+    await repository.write(
+      control,
+      { decisions: [decision("receipt-owner")] },
+      receipt(2)
+    );
+    assert.deepStrictEqual(
+      (await repository.getProducerState("session", "ui-producer"))
+        ?.missingRanges,
+      [[0, 1]]
+    );
+    await repository.write(
+      control,
+      { decisions: [decision("receipt-owner")] },
+      receipt(0)
+    );
+    await repository.write(
+      control,
+      { decisions: [decision("receipt-owner")] },
+      receipt(1)
+    );
+    assert.strictEqual(
+      (await repository.getProducerState("session", "ui-producer"))
+        ?.contiguousSeq,
+      2
+    );
+    assert.strictEqual(
+      (
+        await repository.write(
+          control,
+          { decisions: [decision("receipt-owner")] },
+          receipt(2)
+        )
+      ).receiptDuplicate,
+      true
+    );
+    await assert.rejects(
+      repository.write(
+        control,
+        { presentations: [presentation("unknown-owner", "inference")] },
+        receipt(3)
+      )
+    );
+    assert.strictEqual(
+      (await repository.getProducerState("session", "ui-producer"))?.highestSeq,
+      2
+    );
+  });
+
+  it("freezes context once and paginates pending records without rescanning terminal heads", async () => {
+    const records = Array.from({ length: 6 }, (_, index) => ({
+      ...decision(`page-${index}`),
+      state: index % 2 ? ("ended" as const) : ("attempted" as const),
+    }));
+    records[0].missingReasons = ["context_pending", "presentation"];
+    await repository.write(control, { decisions: records });
+    const source = decision("page-0");
+    const {
+      scope,
+      currentTabKey,
+      previousTabKey,
+      pinnedTabKeys,
+      contextSnapshot,
+      candidates,
+      candidateCount,
+      snapshotTruncated,
+      asOfObservationSeq,
+      versions,
+      inferenceLinks,
+      completeness,
+      missingReasons,
+    } = source;
+    const patch = {
+      scope,
+      currentTabKey,
+      previousTabKey,
+      pinnedTabKeys,
+      contextSnapshot,
+      candidates,
+      candidateCount,
+      snapshotTruncated,
+      asOfObservationSeq,
+      versions,
+      inferenceLinks,
+      completeness,
+      missingReasons,
+    };
+    assert.strictEqual(
+      await repository.freezeDecisionContext(control, "page-0", patch),
+      true
+    );
+    await assert.rejects(
+      repository.freezeDecisionContext(control, "page-0", patch)
+    );
+    const found: string[] = [];
+    let after: string | undefined;
+    do {
+      const page = await repository.getPendingPage({
+        decisionAfter: after,
+        limit: 2,
+      });
+      found.push(...page.decisions.map((entry) => entry.decisionId));
+      after = page.nextDecision || undefined;
+    } while (after);
+    assert.deepStrictEqual(found, ["page-0", "page-2", "page-4"]);
+  });
+
+  it("does not discard an unknown late UI receipt after its gap ledger was truncated", async () => {
+    const name = `receipt-truncated-${sequence++}`;
+    const repo = create({ name });
+    await repo.initialize();
+    control = await repo.setCollectionEnabled(true);
+    const receipt = {
+      eventId: "first-receipt",
+      runtimeSessionId: "session",
+      producerId: "ui-producer",
+      producerSeq: 0,
+      decisionId: "receipt-owner",
+      receivedAt: NOW,
+    };
+    await repo.write(
+      control,
+      { decisions: [decision("receipt-owner")] },
+      receipt
+    );
+    const raw = await openDB(name);
+    const state = await raw.get("meta", "producer:session:ui-producer");
+    await raw.put("meta", {
+      ...state,
+      highestSeq: 100,
+      contiguousSeq: 0,
+      missingRanges: [[1, 2]],
+      gapsTruncated: true,
+    });
+    raw.close();
+    const result = await repo.write(
+      control,
+      { decisions: [decision("receipt-owner")] },
+      { ...receipt, eventId: "late-receipt", producerSeq: 50 }
+    );
+    assert.notStrictEqual(result.receiptDuplicate, true);
+    assert(
+      (await repo.getProducerState("session", "ui-producer"))?.receiptIds?.some(
+        (item) => item.seq === 50
+      )
+    );
+  });
+
+  it("interrupts admitted work while paused without replacing a confirmed selection", async () => {
+    const selected = decision("selected");
+    selected.state = "ended";
+    selected.endedAt = NOW;
+    await repository.write(control, {
+      decisions: [decision("pending"), selected],
+      predictions: [prediction("pending-inference")],
+      outcomes: [
+        {
+          ...base(),
+          decisionId: "selected",
+          actionId: "action",
+          kind: "selection",
+          reason: "confirm",
+          requestedTabKey: "target",
+          requestedPageKey: null,
+          confirmationMethod: "space",
+          displayRevision: 0,
+          displayedIndex: 1,
+          baselineIndex: 2,
+          requestedAt: NOW,
+          elapsedMs: 10,
+          activationStatus: "pending",
+          activatedTabKey: null,
+          activatedAt: null,
+          failureCode: null,
+          keyboardSteps: 1,
+          pointerSelections: 0,
+          scrollEvents: 0,
+          trainingEligibility: "pending",
+          exclusionReasons: [],
+          endedAt: NOW,
+          updatedAt: NOW,
+        },
+      ],
+    });
+    const paused = await repository.setCollectionEnabled(false);
+    assert.strictEqual(
+      await repository.completeInference(paused, "pending-inference", {
+        status: "succeeded",
+      }),
+      false
+    );
+    assert.strictEqual(
+      await repository.interruptPending(paused, {
+        decisionIds: ["pending", "selected"],
+        inferenceIds: ["pending-inference"],
+        reason: "paused",
+      }),
+      true
+    );
+    assert.strictEqual(
+      (await repository.get("decisions", "pending"))?.state,
+      "interrupted"
+    );
+    assert.strictEqual(
+      (await repository.get("predictions", "pending-inference"))?.status,
+      "interrupted"
+    );
+    assert.strictEqual(
+      (await repository.get("outcomes", "selected"))?.kind,
+      "selection"
+    );
+    assert.strictEqual(
+      (await repository.get("outcomes", "selected"))?.activationStatus,
+      "unknown"
+    );
+    assert.strictEqual(
+      (await repository.write(paused, { events: [event(0)] })).status,
+      "disabled"
+    );
+    assert.strictEqual(
+      await repository.interruptPending(control, {
+        decisionIds: ["pending"],
+        reason: "paused",
+      }),
+      false
+    );
+  });
 });

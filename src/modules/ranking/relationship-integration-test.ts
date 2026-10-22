@@ -1,8 +1,14 @@
 import assert from "assert";
-import { IRankingInput, IRankingTabFeatures } from "./policy";
-import { ITabRelationsState } from "./tab-relations";
+import {
+  createRankingPlan,
+  IRankingInput,
+  IRankingTabFeatures,
+} from "./policy";
+import { TabRelations, ITabRelationsState } from "./tab-relations";
 import type { ITab } from "../tabs/contracts";
 import { defaultSmartRankingConfig } from "./config";
+import * as inferenceRecorder from "../activity/inference-recorder";
+import * as activityCollection from "../activity/collection";
 
 interface IEvent {
   addListener(listener: (...args: unknown[]) => void): void;
@@ -45,12 +51,20 @@ describe("smart ranking relationship integration", () => {
   const originalChrome = globalThis.chrome;
   const originalFetch = globalThis.fetch;
   const originalSetTimeout = globalThis.setTimeout;
+  const originalStart = inferenceRecorder.startRankingInference;
+  const originalFinish = inferenceRecorder.finishRankingInference;
+  const originalCollection = activityCollection.setActivityCollectionEnabled;
+  const originalRevision = activityCollection.advanceActivityConfigRevision;
   let timers: ReturnType<typeof setTimeout>[];
   let tabs: ITab[];
   let session: Record<string, unknown>;
   let events: Record<string, IEvent>;
   let ranking: typeof import("./service");
   let requests: ICapturedRequest[];
+  let local: Record<string, unknown>;
+  let inferenceStarts: Parameters<typeof originalStart>[0][];
+  let inferenceFinishes: Parameters<typeof originalFinish>[];
+  const inferenceId = "11111111-1111-4111-8111-111111111111";
 
   function reloadWorker() {
     timers.forEach(clearTimeout);
@@ -113,6 +127,21 @@ describe("smart ranking relationship integration", () => {
   beforeEach(() => {
     timers = [];
     requests = [];
+    inferenceStarts = [];
+    inferenceFinishes = [];
+    Object.assign(inferenceRecorder, {
+      startRankingInference: (start: Parameters<typeof originalStart>[0]) => {
+        inferenceStarts.push(start);
+        return inferenceId;
+      },
+      finishRankingInference: (...args: Parameters<typeof originalFinish>) => {
+        inferenceFinishes.push(args);
+      },
+    });
+    Object.assign(activityCollection, {
+      setActivityCollectionEnabled: () => {},
+      advanceActivityConfigRevision: () => {},
+    });
     tabs = [1, 2, 3].map(
       (id) =>
         ({
@@ -126,7 +155,7 @@ describe("smart ranking relationship integration", () => {
         } as ITab)
     );
     session = {};
-    const local = {
+    local = {
       smartRankingConfig: {
         ...defaultSmartRankingConfig,
         enabled: true,
@@ -180,6 +209,14 @@ describe("smart ranking relationship integration", () => {
     globalThis.setTimeout = originalSetTimeout;
     globalThis.fetch = originalFetch;
     globalThis.chrome = originalChrome;
+    Object.assign(inferenceRecorder, {
+      startRankingInference: originalStart,
+      finishRankingInference: originalFinish,
+    });
+    Object.assign(activityCollection, {
+      setActivityCollectionEnabled: originalCollection,
+      advanceActivityConfigRevision: originalRevision,
+    });
     delete require.cache[require.resolve("./service")];
   });
 
@@ -254,10 +291,11 @@ describe("smart ranking relationship integration", () => {
     );
   });
 
-  it("clears evidence when disabled and does not collect switches while off", async () => {
+  it("retains domain history while clearing session evidence and ignoring paused switches", async () => {
     activate(1);
     activate(2);
     await flush();
+    const history = JSON.parse(JSON.stringify(local.smartRankingHistory));
     await ranking.saveSmartRankingConfig({
       ...defaultSmartRankingConfig,
       enabled: false,
@@ -266,6 +304,7 @@ describe("smart ranking relationship integration", () => {
     activate(1);
     await flush();
     assert.strictEqual(session.smartRankingTabRelations, undefined);
+    assert.deepStrictEqual(local.smartRankingHistory, history);
     await ranking.saveSmartRankingConfig({
       ...defaultSmartRankingConfig,
       enabled: true,
@@ -279,5 +318,121 @@ describe("smart ranking relationship integration", () => {
     assert.strictEqual(candidate.tabVisits, 0);
     assert.strictEqual(candidate.transitionsFromCurrentTab, 0);
     assert.strictEqual(candidate.minutesSinceTabVisit, null);
+  });
+
+  it("records one actual inference and reuses its identity for cached popup results", async () => {
+    await flush();
+    const observed: string[] = [];
+    const first = await ranking.requestSmartRankingSnapshot(
+      input(),
+      (trace, phase) => {
+        observed.push(`${trace.inferenceId}:${phase}`);
+        throw new Error("recording failure");
+      }
+    );
+    assert(first);
+    assert.strictEqual(inferenceStarts.length, 1);
+    assert.deepStrictEqual(inferenceStarts[0].plan.state, requests[0].state);
+    assert.deepStrictEqual(
+      inferenceStarts[0].plan.criteria,
+      requests[0].questions.next_tab.criteria
+    );
+    assert.strictEqual(inferenceFinishes[0][0], inferenceId);
+    assert.strictEqual(inferenceFinishes[0][1].status, "succeeded");
+    assert.strictEqual(first.rankingTrace?.inferenceId, inferenceId);
+    const cached = await ranking.getSmartRankingSnapshot(input());
+    assert.strictEqual(cached.rankingTrace?.inferenceId, inferenceId);
+    assert.strictEqual(inferenceStarts.length, 1);
+    assert.strictEqual(requests.length, 1);
+    assert.deepStrictEqual(observed, [`${inferenceId}:requested`]);
+  });
+
+  it("records safe request failure without retaining arbitrary error text", async () => {
+    await flush();
+    globalThis.fetch = (async () => {
+      throw new Error("private-error-text");
+    }) as typeof fetch;
+    const observed: string[] = [];
+    assert.strictEqual(
+      await ranking.requestSmartRankingSnapshot(input(), (trace, phase) => {
+        observed.push(`${trace.inferenceId}:${phase}`);
+      }),
+      undefined
+    );
+    assert.strictEqual(inferenceFinishes.length, 1);
+    assert.strictEqual(inferenceFinishes[0][1].status, "failed");
+    assert.strictEqual(inferenceFinishes[0][1].errorCode, "network");
+    assert(!JSON.stringify(inferenceFinishes).includes("private-error-text"));
+    assert.deepStrictEqual(observed, [
+      `${inferenceId}:requested`,
+      `${inferenceId}:missing`,
+    ]);
+  });
+
+  it("links the popup deadline to the same still-running request without making another request", async () => {
+    await flush();
+    const fetchResponse = globalThis.fetch;
+    let release: (() => void) | undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    globalThis.fetch = (async (...args: Parameters<typeof fetch>) => {
+      await gate;
+      return fetchResponse(...args);
+    }) as typeof fetch;
+    const existingTimeout = globalThis.setTimeout;
+    globalThis.setTimeout = ((
+      handler: (...args: unknown[]) => void,
+      delay?: number,
+      ...args: unknown[]
+    ) =>
+      existingTimeout(
+        handler,
+        delay === 2000 ? 5 : delay,
+        ...args
+      )) as typeof setTimeout;
+    const observed: string[] = [];
+    assert.strictEqual(
+      await ranking.requestSmartRankingSnapshot(input(), (trace, phase) => {
+        observed.push(`${trace.inferenceId}:${phase}`);
+      }),
+      undefined
+    );
+    assert.deepStrictEqual(observed, [
+      `${inferenceId}:requested`,
+      `${inferenceId}:deadline`,
+    ]);
+    assert.strictEqual(inferenceStarts.length, 1);
+    release!();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.strictEqual(requests.length, 1);
+    assert.strictEqual(inferenceFinishes[0][1].status, "succeeded");
+  });
+
+  it("keeps valid cached predictions usable when their optional inference identity is missing or invalid", async () => {
+    await flush();
+    const first = await ranking.requestSmartRankingSnapshot(input());
+    assert(first);
+    await flush();
+    const entries = session.smartRankingCache as [
+      string,
+      { inferenceId?: unknown; signature: string }
+    ][];
+    entries[0][1].inferenceId = { secret: "not trace metadata" };
+    // Restore rebuilds lineage's revision; use its matching cache context here.
+    const restored = new TabRelations();
+    restored.restore(session.smartRankingTabRelations, tabs);
+    entries[0][1].signature = createRankingPlan(
+      input(),
+      new Map(),
+      Date.now(),
+      restored
+    )!.signature;
+    reloadWorker();
+    await flush();
+    const cached = await ranking.getSmartRankingSnapshot(input());
+    assert.deepStrictEqual(cached.tabProbabilities, first.tabProbabilities);
+    assert.strictEqual(cached.rankingTrace?.inferenceId, null);
+    assert.strictEqual(requests.length, 1);
   });
 });

@@ -4,12 +4,28 @@ import type { ITabsMessages, ITabsResponses } from "./contracts";
 import { TabService } from "./service";
 import { activateTab, closeRegistryTab } from "./lifecycle";
 import { websiteGroupingHandlers } from "./grouping-handlers";
+import {
+  armDecisionSelection,
+  completeDecisionSelection,
+} from "../activity/decision-recorder";
 
 export const tabHandlers: Partial<IHandlers<ITabsMessages, ITabsResponses>> = {
   ...websiteGroupingHandlers,
 
-  [Message.SWITCH_TAB]: async ({ selectedTab }) => {
-    await activateTab(selectedTab);
+  [Message.SWITCH_TAB]: async ({ selectedTab, selectionTrace }, sender) => {
+    const action =
+      selectionTrace && selectedTab.id !== undefined
+        ? armDecisionSelection(selectionTrace, sender, selectedTab.id)
+        : null;
+    if (action && !action.execute) return;
+    const success = await activateTab(selectedTab);
+    if (action) {
+      completeDecisionSelection(action.actionId, {
+        success,
+        alreadyCurrent:
+          selectedTab.id === sender.tab?.id && sender.tab?.active === true,
+      });
+    }
   },
   [Message.TogglePinTab]: async ({ tabId }) => {
     const registry = await TabService.getTabRegistry();

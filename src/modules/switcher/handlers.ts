@@ -19,7 +19,11 @@ import {
   notifyPreviewPopupHidden,
   openTabPreviewSession,
 } from "../previews/service";
-import { getSmartRankingSnapshot } from "../ranking/service";
+import {
+  getSmartRankingSnapshot,
+  freezeRankingPlanForActivity,
+} from "../ranking/service";
+import { captureDecisionContext } from "../activity/decision-recorder";
 import {
   popupDocumentRevisions,
   popupSnapshots,
@@ -138,6 +142,22 @@ export const switcherHandlers: Partial<
     const senderWindowId = sender.tab?.windowId;
     const input = getPopupRankingInput(registry, settings, senderWindowId);
     const ranked = await getSmartRankingSnapshot(input);
+    const tabVisitRanks = getTabVisitRanks(ranked.tabs, input);
+    if (validPopupId) {
+      captureDecisionContext(validPopupId, sender, {
+        input,
+        plan: freezeRankingPlanForActivity(input),
+        rankingTrace: ranked.rankingTrace || {
+          inferenceId: null,
+          source: "none",
+          cacheAgeMs: null,
+        },
+        tabProbabilities: ranked.tabProbabilities,
+        tabVisitRanks,
+        allWindows: settings.isShowingTabsFromAllWindows,
+        windowId: senderWindowId ?? null,
+      });
+    }
     if (
       ownerId !== undefined &&
       snapshot &&
@@ -152,9 +172,10 @@ export const switcherHandlers: Partial<
     }
     return {
       tabs: ranked.tabs as chrome.tabs.Tab[],
-      tabVisitRanks: getTabVisitRanks(ranked.tabs, input),
+      tabVisitRanks,
       tabProbabilities: ranked.tabProbabilities,
       rankingPending: ranked.pending,
+      rankingTrace: ranked.rankingTrace,
       tabPreviewIds:
         settings.isTabPreviewEnabled && !settings.isTabPreviewAutoEnabled
           ? await getAvailableTabPreviewIds(ranked.tabs)

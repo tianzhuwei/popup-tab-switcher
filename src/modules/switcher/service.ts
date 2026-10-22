@@ -25,6 +25,7 @@ import { createRankingInput } from "../ranking/policy";
 import type { IRankingInput } from "../ranking/policy";
 import type { ISettings } from "../settings/contracts";
 import type TabRegistry from "../tabs/tab-registry";
+import { recordDecisionInference } from "../activity/decision-recorder";
 
 type ChromeTab = chrome.tabs.Tab;
 
@@ -244,8 +245,29 @@ export async function preparePopupRankingUpdate(
 ): Promise<IPopupRankingUpdate | undefined> {
   const input = snapshot.rankingInput;
   if (!input || !snapshot.popupId) return;
-  const ranked = await requestSmartRankingSnapshot(input);
-  if (!ranked || popupSnapshots.get(ownerId) !== snapshot) return;
+  const decisionId = snapshot.popupId;
+  const ranked = await requestSmartRankingSnapshot(input, (trace, phase) => {
+    recordDecisionInference(
+      decisionId,
+      trace,
+      phase === "requested" ? "requested" : "not_applied",
+      phase === "requested" ? null : phase
+    );
+  });
+  if (!ranked) return;
+  const notApplied = (reason: "closed" | "context_changed") => {
+    if (ranked.rankingTrace)
+      recordDecisionInference(
+        decisionId,
+        ranked.rankingTrace,
+        "not_applied",
+        reason
+      );
+  };
+  if (popupSnapshots.get(ownerId) !== snapshot) {
+    notApplied("closed");
+    return;
+  }
   const [owner, settings, registry] = await Promise.all([
     chrome.tabs.get(ownerId),
     SettingsService.getSettings(),
@@ -264,13 +286,18 @@ export async function preparePopupRankingUpdate(
     getRankingFingerprint(
       getPopupRankingInput(registry, settings, owner.windowId)
     ) !== snapshot.rankingFingerprint
-  )
+  ) {
+    notApplied("context_changed");
     return;
+  }
   const tabPreviewIds =
     settings.isTabPreviewEnabled && !settings.isTabPreviewAutoEnabled
       ? await getAvailableTabPreviewIds(ranked.tabs)
       : [];
-  if (popupSnapshots.get(ownerId) !== snapshot) return;
+  if (popupSnapshots.get(ownerId) !== snapshot) {
+    notApplied("closed");
+    return;
+  }
   // A locked popup can retain its initial rows; preview sessions may serve either snapshot.
   snapshot.tabIds = [
     ...new Set([
@@ -278,11 +305,14 @@ export async function preparePopupRankingUpdate(
       ...ranked.tabs.map((tab) => tab.id),
     ]),
   ];
+  if (ranked.rankingTrace)
+    recordDecisionInference(decisionId, ranked.rankingTrace, "delivered", null);
   return {
     popupId: snapshot.popupId,
     tabs: ranked.tabs,
     tabVisitRanks: getTabVisitRanks(ranked.tabs, input),
     tabProbabilities: ranked.tabProbabilities,
+    rankingTrace: ranked.rankingTrace,
     tabPreviewIds,
   };
 }

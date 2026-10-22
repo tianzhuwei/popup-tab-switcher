@@ -2,10 +2,30 @@ import { applyRanking } from "./ordering";
 import { SettingsService } from "../settings/service";
 import { TabService } from "../tabs/service";
 import type { ITab } from "../tabs/contracts";
-import { defaultSmartRankingConfig, defaultSmartRankingProviders, getRankingPermissionOrigin, isValidRankingProbabilitySum, normalizeSmartRankingConfig, normalizeSmartRankingProviders } from "./config";
-import type { ISmartRankingConfig, ISmartRankingSettings, ISmartRankingStatus } from "./contracts";
+import {
+  defaultSmartRankingConfig,
+  defaultSmartRankingProviders,
+  getRankingPermissionOrigin,
+  isValidRankingProbabilitySum,
+  normalizeSmartRankingConfig,
+  normalizeSmartRankingProviders,
+} from "./config";
+import type {
+  ISmartRankingConfig,
+  ISmartRankingSettings,
+  ISmartRankingStatus,
+} from "./contracts";
 import { TabRelations } from "./tab-relations";
 import { RankingRequestError, requestTabRanking } from "./model-client";
+import {
+  finishRankingInference,
+  startRankingInference,
+} from "../activity/inference-recorder";
+import {
+  advanceActivityConfigRevision,
+  setActivityCollectionEnabled,
+} from "../activity/collection";
+import type { IInferenceTrace } from "../activity/trace-contracts";
 import {
   createRankingInput,
   createRankingPlan,
@@ -39,6 +59,7 @@ const MAX_CACHE_ENTRIES = 8;
 const MAX_DOMAINS = 100;
 
 interface ICachedRanking {
+  inferenceId?: string;
   provider: ISmartRankingConfig["provider"];
   endpoint: string;
   signature: string;
@@ -50,6 +71,7 @@ interface ICachedRanking {
 interface IRankingSnapshot {
   tabs: ITab[];
   tabProbabilities: Record<string, number>;
+  rankingTrace?: IInferenceTrace;
 }
 
 interface IRankingFlight {
@@ -60,7 +82,14 @@ interface IRankingFlight {
   preempted: boolean;
   controller: AbortController;
   promise: Promise<ICachedRanking | undefined>;
+  inferenceId?: string | null;
+  observers: Set<(trace: IInferenceTrace) => void>;
 }
+
+type InferenceObserver = (
+  trace: IInferenceTrace,
+  phase: "requested" | "deadline" | "missing"
+) => void;
 
 let config = { ...defaultSmartRankingConfig };
 let providers = normalizeSmartRankingProviders(undefined, config);
@@ -176,6 +205,7 @@ function initialize(): Promise<void> {
         await chrome.storage.local.set(migrated);
       }
       config = normalizeSmartRankingConfig(saved[CONFIG_KEY]);
+      setActivityCollectionEnabled(config.enabled);
       providers = normalizeSmartRankingProviders(saved[PROVIDERS_KEY], config);
       if (Array.isArray(saved[HISTORY_KEY])) {
         for (const entry of saved[HISTORY_KEY].slice(0, MAX_DOMAINS)) {
@@ -253,8 +283,18 @@ function initialize(): Promise<void> {
                 probability <= 1
             ) &&
             isValidRankingProbabilitySum(value.probabilities, config.provider)
-          )
-            cache.set(key, value);
+          ) {
+            const { inferenceId, ...legacy } = value;
+            const hasInferenceId =
+              typeof inferenceId === "string" &&
+              /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i.test(
+                inferenceId
+              );
+            cache.set(
+              key,
+              hasInferenceId ? { ...legacy, inferenceId } : legacy
+            );
+          }
         }
       }
       status = config.enabled
@@ -308,6 +348,8 @@ export async function saveSmartRankingConfig(
     await observationQueue;
     config = next;
     providers = nextProviders;
+    advanceActivityConfigRevision();
+    setActivityCollectionEnabled(next.enabled);
     revision += 1;
     controller?.abort();
     if (timer !== undefined) clearTimeout(timer);
@@ -319,8 +361,6 @@ export async function saveSmartRankingConfig(
     lastRequest = 0;
     persistCache();
     if (!next.enabled) {
-      usage.clear();
-      persistHistory();
       relations.clear();
       persistRelations();
     } else {
@@ -353,10 +393,35 @@ export async function resetSmartRanking(): Promise<void> {
     defaultSmartRankingConfig,
     defaultSmartRankingProviders
   );
+  usage.clear();
+  persistHistory();
+}
+
+/** A local telemetry snapshot; never schedules a request or waits for storage. */
+export function freezeRankingPlanForActivity(
+  input: IRankingInput
+): IRankingPlan | undefined {
+  try {
+    if (!config.enabled) return;
+    const plan = createRankingPlan(input, usage, Date.now(), relations);
+    return plan ? freezeSnapshot(JSON.parse(JSON.stringify(plan))) : undefined;
+  } catch {
+    return;
+  }
+}
+
+function freezeSnapshot<T>(value: T): T {
+  if (value && typeof value === "object") {
+    Object.values(value).forEach(freezeSnapshot);
+    Object.freeze(value);
+  }
+  return value;
 }
 
 /** Reading the cache never waits for a model or pushes changes into an open popup. */
-export async function getSmartRankingSnapshot(input: IRankingInput) {
+export async function getSmartRankingSnapshot(
+  input: IRankingInput
+): Promise<IRankingSnapshot & { pending: boolean }> {
   await initialize();
   await observationQueue;
   const fallback = {
@@ -377,7 +442,8 @@ export async function getSmartRankingSnapshot(input: IRankingInput) {
 
 /** An explicit popup miss requests this opening's plan without the background delay. */
 export async function requestSmartRankingSnapshot(
-  input: IRankingInput
+  input: IRankingInput,
+  onInference?: InferenceObserver
 ): Promise<IRankingSnapshot | undefined> {
   await initialize();
   await observationQueue;
@@ -386,14 +452,46 @@ export async function requestSmartRankingSnapshot(
   const plan = createRankingPlan(input, usage, Date.now(), relations);
   if (!plan) return;
   let waitTimer: ReturnType<typeof setTimeout> | undefined;
+  let observed: IInferenceTrace | undefined;
+  let deadline = false;
+  let settled = false;
+  const notify = (
+    trace: IInferenceTrace,
+    phase: Parameters<InferenceObserver>[1]
+  ) => {
+    try {
+      onInference?.({ ...trace }, phase);
+    } catch {
+      /* Recording never changes a request. */
+    }
+  };
+  const observe = (trace: IInferenceTrace) => {
+    if (observed?.inferenceId === trace.inferenceId) return;
+    observed = trace;
+    notify(trace, "requested");
+    if (deadline) notify(trace, "deadline");
+    else if (settled) notify(trace, "missing");
+  };
   const prediction = await Promise.race([
-    requestPrediction(plan, true, requestedRevision),
+    requestPrediction(plan, true, requestedRevision, observe),
     new Promise<undefined>((resolve) => {
-      waitTimer = setTimeout(() => resolve(undefined), POPUP_WAIT);
+      waitTimer = setTimeout(() => {
+        deadline = true;
+        if (observed) notify(observed, "deadline");
+        resolve(undefined);
+      }, POPUP_WAIT);
     }),
   ]);
+  settled = true;
   if (waitTimer !== undefined) clearTimeout(waitTimer);
-  if (!prediction || requestedRevision !== revision || !config.enabled) return;
+  if (!prediction || requestedRevision !== revision || !config.enabled) {
+    if (!deadline)
+      notify(
+        observed || { inferenceId: null, source: "none", cacheAgeMs: null },
+        "missing"
+      );
+    return;
+  }
   return createSnapshot(input, prediction);
 }
 
@@ -413,7 +511,11 @@ function createSnapshot(
     )
       tabProbabilities[String(tab.id)] = probability;
   }
-  return { tabs, tabProbabilities };
+  return {
+    tabs,
+    tabProbabilities,
+    rankingTrace: predictionTrace(prediction),
+  };
 }
 
 function getCachedPrediction(plan: IRankingPlan): ICachedRanking | undefined {
@@ -490,11 +592,15 @@ async function refreshRanking(): Promise<void> {
 async function requestPrediction(
   plan: IRankingPlan,
   priority: boolean,
-  requestedRevision: number
+  requestedRevision: number,
+  onInference?: (trace: IInferenceTrace) => void
 ): Promise<ICachedRanking | undefined> {
   while (config.enabled && requestedRevision === revision) {
     const previous = getCachedPrediction(plan);
-    if (previous) return previous;
+    if (previous) {
+      if (onInference) safelyObserve(onInference, predictionTrace(previous));
+      return previous;
+    }
     const current = flight;
     if (current) {
       if (
@@ -504,6 +610,7 @@ async function requestPrediction(
         !current.preempted
       ) {
         if (priority) current.priority = true;
+        attachInferenceObserver(current, onInference);
         return current.promise;
       }
       if (!priority) return;
@@ -548,18 +655,56 @@ async function requestPrediction(
       preempted: false,
       controller: new AbortController(),
       promise: Promise.resolve(undefined),
+      observers: new Set(),
     };
+    attachInferenceObserver(next, onInference);
     flight = next;
     controller = next.controller;
     const requestConfig = { ...config };
     next.promise = Promise.resolve()
       .then(() => runPrediction(next, requestConfig, plan))
       .finally(() => {
+        next.observers.clear();
         if (flight === next) flight = undefined;
         if (controller === next.controller) controller = undefined;
         if (config.enabled) scheduleSmartRanking();
       });
     return next.promise;
+  }
+}
+
+function predictionTrace(prediction: ICachedRanking): IInferenceTrace {
+  return {
+    inferenceId: prediction.inferenceId || null,
+    source: "remote",
+    cacheAgeMs: Math.max(0, Date.now() - prediction.createdAt),
+  };
+}
+
+function safelyObserve(
+  observer: (trace: IInferenceTrace) => void,
+  trace: IInferenceTrace
+): void {
+  try {
+    observer(trace);
+  } catch {
+    /* Telemetry must not affect the shared flight. */
+  }
+}
+
+function attachInferenceObserver(
+  request: IRankingFlight,
+  observer?: (trace: IInferenceTrace) => void
+): void {
+  if (!observer) return;
+  if (request.inferenceId !== undefined) {
+    safelyObserve(observer, {
+      inferenceId: request.inferenceId,
+      source: "remote",
+      cacheAgeMs: 0,
+    });
+  } else if (request.observers.size < 64) {
+    request.observers.add(observer);
   }
 }
 
@@ -569,6 +714,9 @@ async function runPrediction(
   plan: IRankingPlan
 ): Promise<ICachedRanking | undefined> {
   let timeout: ReturnType<typeof setTimeout> | undefined;
+  let inferenceId: string | null = null;
+  let startedClock = 0;
+  let inferenceFinished = false;
   try {
     const origin = getRankingPermissionOrigin(requestConfig);
     const granted = await chrome.permissions.contains({ origins: [origin] });
@@ -591,19 +739,41 @@ async function runPrediction(
       state: "waiting",
       message: "Preparing predictions…",
     };
+    const startedAt = Date.now();
+    startedClock = performance.now();
+    inferenceId = startRankingInference({
+      plan,
+      provider: requestConfig.provider,
+      trigger: request.priority ? "popup_miss" : "prefetch",
+      startedAt,
+    });
+    request.inferenceId = inferenceId;
+    for (const observer of request.observers) {
+      safelyObserve(observer, { inferenceId, source: "remote", cacheAgeMs: 0 });
+    }
+    request.observers.clear();
     const result = await requestTabRanking(
       requestConfig,
       plan.state,
       plan.criteria,
       request.controller.signal
     );
+    finishRankingInference(inferenceId, {
+      status: "succeeded",
+      finishedAt: Date.now(),
+      elapsedMs: Math.max(0, performance.now() - startedClock),
+      result,
+    });
+    inferenceFinished = true;
     if (request.revision !== revision || request.preempted || !config.enabled)
       return;
     const prediction: ICachedRanking = {
       provider: requestConfig.provider,
       endpoint: requestConfig.endpoint,
       signature: plan.signature,
-      ...result,
+      probabilities: result.probabilities,
+      confidence: result.confidence,
+      ...(inferenceId ? { inferenceId } : {}),
       createdAt: Date.now(),
     };
     cache.delete(plan.key);
@@ -619,6 +789,19 @@ async function runPrediction(
     };
     return prediction;
   } catch (error) {
+    if (inferenceId && !inferenceFinished) {
+      finishRankingInference(inferenceId, {
+        status:
+          request.controller.signal.aborted || request.preempted
+            ? "aborted"
+            : "failed",
+        finishedAt: Date.now(),
+        elapsedMs: Math.max(0, performance.now() - startedClock),
+        errorCode: error instanceof RankingRequestError ? error.kind : "server",
+        httpStatus:
+          error instanceof RankingRequestError ? error.httpStatus : null,
+      });
+    }
     if (request.revision !== revision || request.preempted) return;
     handleRequestError(error, request.revision);
   } finally {

@@ -1,4 +1,5 @@
 import type { ISettings } from "../settings/contracts";
+import type { IInferenceTrace } from "../activity/trace-contracts";
 
 export interface IPopupPoint {
   x: number;
@@ -16,6 +17,7 @@ export interface IPopupModel {
   tabProbabilities: Record<string, number>;
   tabPreviewIds: number[];
   rankingPending: boolean;
+  rankingTrace?: IInferenceTrace;
 }
 
 export enum SwitcherMessage {

@@ -1,3 +1,5 @@
+import type { IInferenceTrace } from "../activity/trace-contracts";
+
 export type RankingProvider = "bailian" | "jev";
 
 export interface ISmartRankingConfig {
@@ -41,6 +43,7 @@ export interface IPopupRankingUpdate {
   tabVisitRanks: Record<string, number>;
   tabProbabilities: Record<string, number>;
   tabPreviewIds: number[];
+  rankingTrace?: IInferenceTrace;
 }
 
 export enum RankingMessage {

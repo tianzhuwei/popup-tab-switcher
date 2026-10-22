@@ -115,7 +115,10 @@ export async function closeRegistryTab(tabId: number): Promise<void> {
   }
 }
 
-export async function activateTab({ id, windowId }: ChromeTab) {
+export async function activateTab({
+  id,
+  windowId,
+}: ChromeTab): Promise<boolean> {
   log(`[tab activation is started]`, { id, windowId });
   tabIdToBeActivated = id;
   try {
@@ -125,11 +128,13 @@ export async function activateTab({ id, windowId }: ChromeTab) {
     if (await isBrowserFocused()) {
       await chrome.windows.update(windowId, { focused: true });
     }
+    return true;
   } catch (e) {
     console.error(
       `Can not activate the tab id: ${id}, windowId: ${windowId}`,
       e
     );
+    return false;
   } finally {
     tabIdToBeActivated = undefined;
     log(`[tab activation is finished]`, { id, windowId });

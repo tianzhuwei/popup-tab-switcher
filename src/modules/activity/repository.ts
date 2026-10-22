@@ -28,6 +28,8 @@ import type {
   IPresentationRecord,
   IProducerState,
   IWriteResult,
+  IActivityReceipt,
+  IActivityConfigRevision,
 } from "./contracts";
 import { DEFAULT_ACTIVITY_LIMITS, maintainActivity } from "./retention";
 
@@ -157,6 +159,36 @@ export class ActivityRepository {
     return (await db.get("meta", "control")) as IActivityControl;
   }
 
+  async getConfigRevision(): Promise<number> {
+    const db = await this.connection();
+    const value = (await db.get("meta", "configRevision")) as
+      | IActivityConfigRevision
+      | undefined;
+    return value?.revision || 0;
+  }
+
+  async advanceConfigRevision(): Promise<number> {
+    const db = await this.connection();
+    const tx = db.transaction("meta", "readwrite");
+    void tx.done.catch(() => {});
+    try {
+      const previous = (await tx.store.get("configRevision")) as
+        | IActivityConfigRevision
+        | undefined;
+      const revision = (previous?.revision || 0) + 1;
+      await tx.store.put({
+        key: "configRevision",
+        revision,
+        updatedAt: this.now(),
+      });
+      await tx.done;
+      return revision;
+    } catch (error) {
+      await abortTransaction(tx);
+      throw storageError(error);
+    }
+  }
+
   async getIdentity(): Promise<{
     dataEpoch: string;
     identityVersion: string;
@@ -235,8 +267,10 @@ export class ActivityRepository {
 
   async write(
     token: ICollectionToken,
-    batch: IActivityBatch
+    batch: IActivityBatch,
+    receipt?: IActivityReceipt
   ): Promise<IWriteResult> {
+    receipt = receipt && { ...receipt };
     token = {
       dataEpoch: token.dataEpoch,
       collectionRevision: token.collectionRevision,
@@ -268,6 +302,17 @@ export class ActivityRepository {
       const usage = (await tx
         .objectStore("meta")
         .get("usage")) as IActivityUsage;
+      const duplicate = receipt && (await applyReceipt(tx, receipt, usage));
+      if (duplicate) {
+        await tx.done;
+        return {
+          status: "written",
+          inserted: 0,
+          duplicates: 1,
+          observationSeq: control.observationSeq,
+          receiptDuplicate: true,
+        };
+      }
       let inserted = 0;
       let duplicates = 0;
       for (const { store, record } of records) {
@@ -439,6 +484,45 @@ export class ActivityRepository {
   }
 
   /** Snapshots stay immutable. Only documented query projections can be completed. */
+  async freezeDecisionContext(
+    token: ICollectionToken,
+    id: string,
+    patch: Pick<
+      IDecisionRecord,
+      | "scope"
+      | "currentTabKey"
+      | "previousTabKey"
+      | "pinnedTabKeys"
+      | "contextSnapshot"
+      | "candidates"
+      | "candidateCount"
+      | "snapshotTruncated"
+      | "asOfObservationSeq"
+      | "versions"
+      | "inferenceLinks"
+      | "completeness"
+      | "missingReasons"
+    >
+  ): Promise<boolean> {
+    return this.update(
+      "decisions",
+      id,
+      token,
+      patch,
+      (previous, updated) => {
+        if (!previous.missingReasons.includes("context_pending"))
+          throw new ActivityStorageError("conflict");
+        updated.missingReasons = updated.missingReasons.filter(
+          (reason) => reason !== "context_pending"
+        );
+        updated.inferenceIds = [
+          ...new Set(updated.inferenceLinks.map((link) => link.inferenceId)),
+        ];
+      },
+      "scope currentTabKey previousTabKey pinnedTabKeys contextSnapshot candidates candidateCount snapshotTruncated asOfObservationSeq versions inferenceLinks completeness missingReasons"
+    );
+  }
+
   async updateDecision(
     token: ICollectionToken,
     id: string,
@@ -453,7 +537,8 @@ export class ActivityRepository {
         | "completeness"
         | "missingReasons"
       >
-    >
+    >,
+    receipt?: IActivityReceipt
   ): Promise<boolean> {
     return this.update(
       "decisions",
@@ -481,7 +566,8 @@ export class ActivityRepository {
           ...new Set(updated.inferenceLinks.map((link) => link.inferenceId)),
         ];
       },
-      "state firstRenderedAt endedAt inferenceLinks finalDisplayRevision completeness missingReasons"
+      "state firstRenderedAt endedAt inferenceLinks finalDisplayRevision completeness missingReasons",
+      receipt
     );
   }
 
@@ -505,7 +591,8 @@ export class ActivityRepository {
         | "resolvedModel"
         | "providerRequestId"
       >
-    >
+    >,
+    receipt?: IActivityReceipt
   ): Promise<boolean> {
     return this.update(
       "predictions",
@@ -519,7 +606,8 @@ export class ActivityRepository {
         )
           throw new ActivityStorageError("conflict");
       },
-      "finishedAt elapsedMs status errorCode httpStatus rawProbabilities acceptedProbabilities probabilityTransform confidence inputTokens providerLatencyMs resolvedModel providerRequestId"
+      "finishedAt elapsedMs status errorCode httpStatus rawProbabilities acceptedProbabilities probabilityTransform confidence inputTokens providerLatencyMs resolvedModel providerRequestId",
+      receipt
     );
   }
 
@@ -537,7 +625,8 @@ export class ActivityRepository {
         | "exclusionReasons"
         | "updatedAt"
       >
-    >
+    >,
+    receipt?: IActivityReceipt
   ): Promise<boolean> {
     return this.update(
       "outcomes",
@@ -545,13 +634,28 @@ export class ActivityRepository {
       token,
       patch,
       (previous, updated) => {
-        if (
-          previous.activationStatus !== "pending" &&
-          JSON.stringify(previous) !== JSON.stringify(updated)
-        )
-          throw new ActivityStorageError("conflict");
+        if (previous.activationStatus !== "pending") {
+          const changesFact =
+            previous.activationStatus !== updated.activationStatus ||
+            previous.activatedTabKey !== updated.activatedTabKey ||
+            previous.activatedAt !== updated.activatedAt ||
+            previous.failureCode !== updated.failureCode;
+          const upgradesLabel =
+            updated.trainingEligibility !== previous.trainingEligibility &&
+            updated.trainingEligibility !== "excluded";
+          if (
+            changesFact ||
+            upgradesLabel ||
+            updated.updatedAt < previous.updatedAt ||
+            previous.exclusionReasons.some(
+              (reason) => !updated.exclusionReasons.includes(reason)
+            )
+          )
+            throw new ActivityStorageError("conflict");
+        }
       },
-      "activationStatus activatedTabKey activatedAt failureCode trainingEligibility exclusionReasons updatedAt"
+      "activationStatus activatedTabKey activatedAt failureCode trainingEligibility exclusionReasons updatedAt",
+      receipt
     );
   }
 
@@ -559,7 +663,8 @@ export class ActivityRepository {
     token: ICollectionToken,
     key: [string, number],
     lockedAt: number,
-    lockReason: "keyboard" | "pointer" | "scroll"
+    lockReason: "keyboard" | "pointer" | "scroll",
+    receipt?: IActivityReceipt
   ): Promise<boolean> {
     return this.update(
       "presentations",
@@ -574,7 +679,8 @@ export class ActivityRepository {
         )
           throw new ActivityStorageError("conflict");
       },
-      "lockedAt lockReason"
+      "lockedAt lockReason",
+      receipt
     );
   }
 
@@ -587,8 +693,10 @@ export class ActivityRepository {
       previous: IActivityRecords[S],
       updated: IActivityRecords[S]
     ) => void,
-    allowed: string
+    allowed: string,
+    receipt?: IActivityReceipt
   ): Promise<boolean> {
+    receipt = receipt && { ...receipt };
     token = {
       dataEpoch: token.dataEpoch,
       collectionRevision: token.collectionRevision,
@@ -623,6 +731,10 @@ export class ActivityRepository {
       const usage = (await tx
         .objectStore("meta")
         .get("usage")) as IActivityUsage;
+      if (receipt && (await applyReceipt(tx, receipt, usage))) {
+        await tx.done;
+        return false;
+      }
       usage.logicalBytes += stored.__bytes - __bytes;
       if (store === "decisions") {
         usage.decisionBytesTotal += stored.__bytes - __bytes;
@@ -695,6 +807,219 @@ export class ActivityRepository {
     ).map(({ __bytes, ...record }) => record);
     await tx.done;
     return { decisions, predictions };
+  }
+
+  /** Primary-key checkpoints bound scans even when most retained records ended. */
+  async getPendingPage(
+    options: {
+      decisionAfter?: string;
+      predictionAfter?: string;
+      limit?: number;
+    } = {}
+  ): Promise<{
+    decisions: IDecisionRecord[];
+    predictions: IInferenceRecord[];
+    nextDecision: string | null;
+    nextPrediction: string | null;
+  }> {
+    const db = await this.connection();
+    const limit = Number.isFinite(options.limit)
+      ? Math.max(1, Math.min(100, Math.floor(options.limit!)))
+      : 100;
+    const tx = db.transaction(["decisions", "predictions"]);
+    void tx.done.catch(() => {});
+    const decisions: IDecisionRecord[] = [];
+    const predictions: IInferenceRecord[] = [];
+    let decisionCursor = await tx
+      .objectStore("decisions")
+      .openCursor(
+        options.decisionAfter
+          ? IDBKeyRange.lowerBound(options.decisionAfter, true)
+          : undefined
+      );
+    let decisionAfter: string | null = null;
+    for (let scanned = 0; decisionCursor && scanned < limit; scanned++) {
+      decisionAfter = decisionCursor.primaryKey;
+      const { __bytes, __mergedIds, ...record } = decisionCursor.value;
+      if (["attempted", "open", "finishing"].includes(record.state))
+        decisions.push(record);
+      decisionCursor = await decisionCursor.continue();
+    }
+    let predictionCursor = await tx
+      .objectStore("predictions")
+      .openCursor(
+        options.predictionAfter
+          ? IDBKeyRange.lowerBound(options.predictionAfter, true)
+          : undefined
+      );
+    let predictionAfter: string | null = null;
+    for (let scanned = 0; predictionCursor && scanned < limit; scanned++) {
+      predictionAfter = predictionCursor.primaryKey;
+      const { __bytes, __mergedIds, ...record } = predictionCursor.value;
+      if (record.status === "pending") predictions.push(record);
+      predictionCursor = await predictionCursor.continue();
+    }
+    await tx.done;
+    return {
+      decisions,
+      predictions,
+      nextDecision: decisionCursor ? decisionAfter : null,
+      nextPrediction: predictionCursor ? predictionAfter : null,
+    };
+  }
+
+  /** Backend management only: stop accepted work without permitting new collection. */
+  async interruptPending(
+    token: ICollectionToken,
+    options: { decisionIds?: string[]; inferenceIds?: string[]; reason: string }
+  ): Promise<boolean> {
+    token = { ...token };
+    const decisionIds = [...new Set(options.decisionIds || [])].slice(0, 100);
+    const inferenceIds = [...new Set(options.inferenceIds || [])].slice(0, 100);
+    const reason = options.reason;
+    if (!/^[a-z][a-z_]{0,63}$/.test(reason))
+      throw new ActivityStorageError("invalid_record");
+    const db = await this.connection();
+    const tx = db.transaction(ALL_ACTIVITY_STORES, "readwrite");
+    void tx.done.catch(() => {});
+    try {
+      const control = (await tx
+        .objectStore("meta")
+        .get("control")) as IActivityControl;
+      if (
+        control.dataEpoch !== token.dataEpoch ||
+        control.collectionRevision !== token.collectionRevision
+      ) {
+        await tx.done;
+        return false;
+      }
+      const usage = (await tx
+        .objectStore("meta")
+        .get("usage")) as IActivityUsage;
+      const now = this.now();
+      const put = async <S extends "decisions" | "predictions" | "outcomes">(
+        store: S,
+        record: IActivityRecords[S],
+        previous?: IActivityDatabase[S]["value"]
+      ) => {
+        const next = sized(validateRecord(store, record, this.limits));
+        usage.logicalBytes += next.__bytes - (previous?.__bytes || 0);
+        if (!previous) usage.counts[store]++;
+        if (store === "decisions") {
+          usage.decisionBytesTotal += next.__bytes - (previous?.__bytes || 0);
+          const sample = usage.decisionSizeSample.find(
+            (item) => item.decisionId === (record as IDecisionRecord).decisionId
+          );
+          if (sample) sample.bytes = next.__bytes;
+        }
+        await tx
+          .objectStore(store)
+          .put(next as unknown as IActivityDatabase[S]["value"]);
+      };
+      for (const id of decisionIds) {
+        const previous = await tx.objectStore("decisions").get(id);
+        if (!previous || previous.dataEpoch !== control.dataEpoch) continue;
+        const outcome = await tx.objectStore("outcomes").get(id);
+        if (
+          outcome?.kind === "selection" &&
+          outcome.activationStatus === "pending"
+        ) {
+          const { __bytes, __mergedIds, ...original } = outcome;
+          await put(
+            "outcomes",
+            {
+              ...original,
+              activationStatus: "unknown",
+              trainingEligibility: "excluded",
+              exclusionReasons: [
+                ...new Set([...original.exclusionReasons, reason]),
+              ],
+              updatedAt: now,
+            },
+            outcome
+          );
+        }
+        if (!["attempted", "open", "finishing"].includes(previous.state))
+          continue;
+        const { __bytes, __mergedIds, ...record } = previous;
+        await put(
+          "decisions",
+          {
+            ...record,
+            state: outcome?.kind === "selection" ? "ended" : "interrupted",
+            endedAt: record.endedAt ?? outcome?.endedAt ?? now,
+            completeness:
+              outcome?.kind === "selection" ? "partial" : "interrupted",
+            missingReasons: [
+              ...new Set([...record.missingReasons, reason]),
+            ].slice(0, 32),
+          },
+          previous
+        );
+        if (!outcome) {
+          await put("outcomes", {
+            recordVersion: 1,
+            dataEpoch: control.dataEpoch,
+            collectionRevision: control.collectionRevision,
+            createdAt: now,
+            decisionId: id,
+            actionId: null,
+            kind: "interrupted",
+            reason: "unknown",
+            requestedTabKey: null,
+            requestedPageKey: null,
+            confirmationMethod: null,
+            displayRevision: record.finalDisplayRevision,
+            displayedIndex: null,
+            baselineIndex: null,
+            requestedAt: null,
+            elapsedMs: null,
+            activationStatus: "not_applicable",
+            activatedTabKey: null,
+            activatedAt: null,
+            failureCode: null,
+            keyboardSteps: 0,
+            pointerSelections: 0,
+            scrollEvents: 0,
+            trainingEligibility: "excluded",
+            exclusionReasons: [reason],
+            endedAt: now,
+            updatedAt: now,
+          });
+        }
+      }
+      for (const id of inferenceIds) {
+        const previous = await tx.objectStore("predictions").get(id);
+        if (
+          !previous ||
+          previous.dataEpoch !== control.dataEpoch ||
+          previous.status !== "pending"
+        )
+          continue;
+        const { __bytes, __mergedIds, ...record } = previous;
+        await put(
+          "predictions",
+          {
+            ...record,
+            status: "interrupted",
+            errorCode: reason,
+            finishedAt: now,
+            elapsedMs: null,
+          },
+          previous
+        );
+      }
+      if (usage.logicalBytes > this.limits.maxBytes)
+        throw new ActivityStorageError("capacity");
+      usage.updatedAt = now;
+      usage.cleanupPending = true;
+      await tx.objectStore("meta").put(usage);
+      await tx.done;
+      return true;
+    } catch (error) {
+      await abortTransaction(tx);
+      throw storageError(error);
+    }
   }
 
   async getProducerState(
@@ -780,7 +1105,10 @@ function producerKey(session: string, producer: string) {
 
 async function updateProducer(
   tx: ActivityTransaction,
-  event: IBehaviorEvent
+  event: Pick<
+    IBehaviorEvent,
+    "runtimeSessionId" | "producerId" | "producerSeq" | "receivedAt"
+  >
 ): Promise<number> {
   const key = producerKey(event.runtimeSessionId, event.producerId);
   const previous = (await tx.objectStore("meta").get(key)) as
@@ -824,6 +1152,70 @@ async function updateProducer(
   state.updatedAt = Math.max(state.updatedAt, event.receivedAt);
   await tx.objectStore("meta").put(state);
   return logicalBytes(state) - previousBytes;
+}
+
+async function applyReceipt(
+  tx: ActivityTransaction,
+  receipt: IActivityReceipt,
+  usage: IActivityUsage
+): Promise<boolean> {
+  if (
+    [
+      receipt.eventId,
+      receipt.runtimeSessionId,
+      receipt.producerId,
+      receipt.decisionId,
+    ].some(
+      (value) => typeof value !== "string" || !value || value.length > 128
+    ) ||
+    !Number.isSafeInteger(receipt.producerSeq) ||
+    receipt.producerSeq < 0 ||
+    !Number.isFinite(receipt.receivedAt)
+  )
+    throw new ActivityStorageError("invalid_record");
+  const key = producerKey(receipt.runtimeSessionId, receipt.producerId);
+  const previous = (await tx.objectStore("meta").get(key)) as
+    | IProducerState
+    | undefined;
+  if (previous && previous.source !== "receipt")
+    throw new ActivityStorageError("conflict");
+  const knownId = previous?.receiptIds?.find(
+    (item) => item.eventId === receipt.eventId
+  );
+  const knownSeq = previous?.receiptIds?.find(
+    (item) => item.seq === receipt.producerSeq
+  );
+  if (
+    (knownId && knownId.seq !== receipt.producerSeq) ||
+    (knownSeq && knownSeq.eventId !== receipt.eventId)
+  )
+    throw new ActivityStorageError("conflict");
+  if (
+    knownId ||
+    (previous &&
+      (receipt.producerSeq <= previous.contiguousSeq ||
+        (!previous.gapsTruncated &&
+          receipt.producerSeq <= previous.highestSeq &&
+          !previous.missingRanges.some(
+            ([first, last]) =>
+              receipt.producerSeq >= first && receipt.producerSeq <= last
+          ))))
+  )
+    return true;
+  usage.logicalBytes += await updateProducer(tx, receipt);
+  const updated = (await tx.objectStore("meta").get(key)) as IProducerState;
+  const beforeBytes = logicalBytes(updated);
+  updated.source = "receipt";
+  updated.receiptIds = [
+    ...(updated.receiptIds || []),
+    { eventId: receipt.eventId, seq: receipt.producerSeq },
+  ].slice(-256);
+  updated.decisionIds = [
+    ...new Set([...(updated.decisionIds || []), receipt.decisionId]),
+  ].slice(-64);
+  usage.logicalBytes += logicalBytes(updated) - beforeBytes;
+  await tx.objectStore("meta").put(updated);
+  return false;
 }
 
 export function sized<T>(record: T, mergedIds?: string[]): T & ISizedRecord {

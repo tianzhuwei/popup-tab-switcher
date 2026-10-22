@@ -1,3 +1,5 @@
+import type { ISelectionTrace } from "../activity/trace-contracts";
+
 type ChromeTab = chrome.tabs.Tab;
 
 /** Internal registry shape; checkTab warns about missing API fields without filling them. */
@@ -34,8 +36,15 @@ export enum TabsMessage {
   UndoWebsiteGrouping = "UndoWebsiteGrouping",
 }
 
-export function switchTab(selectedTab: ChromeTab) {
-  return { type: TabsMessage.SWITCH_TAB, selectedTab } as const;
+export function switchTab(
+  selectedTab: ChromeTab,
+  selectionTrace?: ISelectionTrace
+) {
+  return {
+    type: TabsMessage.SWITCH_TAB,
+    selectedTab,
+    ...(selectionTrace ? { selectionTrace } : {}),
+  } as const;
 }
 
 export function togglePinTab(tabId: number) {

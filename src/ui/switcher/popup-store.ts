@@ -4,6 +4,7 @@ import { createStore, reconcile } from "solid-js/store";
 import { getPopupModel } from "../api/switcher";
 import { closeTab, togglePinTab } from "../api/tabs";
 import type { IPopupRankingUpdate } from "../../modules/ranking/contracts";
+import type { IInferenceTrace } from "../../modules/activity/trace-contracts";
 import { log } from "../../platform/logging/logger";
 import { defaultSettings } from "../../modules/settings/config";
 import type { ISettings } from "../../modules/settings/contracts";
@@ -19,6 +20,7 @@ interface IStore {
   previousTabId: number | undefined;
   tabProbabilities: Record<string, number>;
   tabPreviewIds: number[];
+  rankingTrace: IInferenceTrace;
 }
 
 export function createPopupStore() {
@@ -36,6 +38,7 @@ export function createPopupStore() {
     previousTabId: undefined,
     tabProbabilities: {},
     tabPreviewIds: [],
+    rankingTrace: { inferenceId: null, source: "none", cacheAgeMs: null },
   });
 
   const closePopup = () => {
@@ -85,6 +88,11 @@ export function createPopupStore() {
         });
         setStore("tabProbabilities", reconcile(model.tabProbabilities || {}));
         setStore("tabs", reconcile(tabs));
+        setStore("rankingTrace", {
+          inferenceId: model.rankingTrace?.inferenceId ?? null,
+          source: model.rankingTrace?.source ?? "none",
+          cacheAgeMs: model.rankingTrace?.cacheAgeMs ?? null,
+        });
       });
     }
     return model;
@@ -112,6 +120,11 @@ export function createPopupStore() {
       setStore("tabProbabilities", reconcile(update.tabProbabilities));
       setStore("tabPreviewIds", reconcile(update.tabPreviewIds));
       setStore("selectedTabIndex", selectedTabIndex);
+      setStore("rankingTrace", {
+        inferenceId: update.rankingTrace?.inferenceId ?? null,
+        source: update.rankingTrace?.source ?? "none",
+        cacheAgeMs: update.rankingTrace?.cacheAgeMs ?? null,
+      });
     });
     return true;
   };

@@ -252,20 +252,35 @@ export async function maintainActivity(
       const producer = producerCursor.value as IProducerState;
       scanned++;
       usage.producerCleanupCursor = producerCursor.key;
-      const retainedEvent = await tx
-        .objectStore("events")
-        .index("producer")
-        .getKey(
-          IDBKeyRange.bound(
-            [producer.runtimeSessionId, producer.producerId, 0],
-            [
-              producer.runtimeSessionId,
-              producer.producerId,
-              Number.MAX_SAFE_INTEGER,
-            ]
-          )
-        );
-      if (producer.updatedAt < now - limits.rawAgeMs || !retainedEvent) {
+      const retainedEvent =
+        producer.source === "receipt"
+          ? undefined
+          : await tx
+              .objectStore("events")
+              .index("producer")
+              .getKey(
+                IDBKeyRange.bound(
+                  [producer.runtimeSessionId, producer.producerId, 0],
+                  [
+                    producer.runtimeSessionId,
+                    producer.producerId,
+                    Number.MAX_SAFE_INTEGER,
+                  ]
+                )
+              );
+      let retainedDecision = false;
+      if (producer.source === "receipt") {
+        for (const id of (producer.decisionIds || []).slice(0, 64)) {
+          if (await tx.objectStore("decisions").getKey(id)) {
+            retainedDecision = true;
+            break;
+          }
+        }
+      }
+      if (
+        producer.updatedAt < now - limits.rawAgeMs ||
+        (producer.source === "receipt" ? !retainedDecision : !retainedEvent)
+      ) {
         await producerCursor.delete();
         usage.logicalBytes = Math.max(
           0,

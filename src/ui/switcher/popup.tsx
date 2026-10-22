@@ -32,6 +32,7 @@ export function Popup({ element }: IProps) {
     onFooterInteraction,
     openNewTab,
     setGroupingBusy,
+    onGroupingAction,
     switchTo,
     onPreviewHover,
     onPreviewFocus,
@@ -172,6 +173,7 @@ export function Popup({ element }: IProps) {
                 <WebsiteGrouping
                   isOpen={store.isOpen && !isSettingsDemo()}
                   onBusyChange={setGroupingBusy}
+                  onAction={onGroupingAction}
                 />
               </div>
             </div>

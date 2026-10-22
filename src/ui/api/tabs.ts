@@ -3,13 +3,17 @@ import type {
   IWebsiteGroupingResult,
   IWebsiteGroupingState,
 } from "../../modules/tabs/contracts";
+import type { ISelectionTrace } from "../../modules/activity/trace-contracts";
 import {
   sendMessage,
   sendMessageAndGetResponse,
 } from "../../platform/messaging/transport";
 
-export function switchTab(selectedTab: chrome.tabs.Tab) {
-  return sendMessage(messages.switchTab(selectedTab));
+export function switchTab(
+  selectedTab: chrome.tabs.Tab,
+  selectionTrace?: ISelectionTrace
+) {
+  return sendMessage(messages.switchTab(selectedTab, selectionTrace));
 }
 
 export function togglePinTab(tabId: number) {

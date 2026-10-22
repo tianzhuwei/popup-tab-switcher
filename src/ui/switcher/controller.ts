@@ -23,6 +23,18 @@ import uuid from "../../platform/uuid";
 import { SelectionAndFocus } from "./selection-and-focus";
 import { createThemeMode } from "../theme/use-theme-mode";
 import { getMinimumTabHeight } from "../../modules/settings/config";
+import {
+  beginDecisionTrace,
+  recordDecisionTrace,
+  subscribeDecisionProbe,
+} from "../api/activity";
+import { createDecisionTrace } from "./decision-trace";
+import type { ISelectionTrace } from "../../modules/activity/trace-contracts";
+import type {
+  IDecisionOutcome,
+  IPresentationRecord,
+  ProtectedReason,
+} from "../../modules/activity/contracts";
 import type { IPinchWindow } from "./pinch-bridge";
 import {
   createOpeningSession,
@@ -52,11 +64,15 @@ export function createPopupController(element: HTMLElement) {
   // Settings previews stay open when focus moves back to the settings panel.
   let isSettingsDemo = false;
   let isGestureOpening = false;
+  const decisionTrace = createDecisionTrace({
+    begin: beginDecisionTrace,
+    record: recordDecisionTrace,
+  });
   const pinchWindow = window as IPinchWindow;
   const pinchPopup = {
     isOpen: (): boolean => isPopupReady() && store.isOpen && !isSettingsDemo,
     cancel: (): void => {
-      if (pinchPopup.isOpen()) closePopup();
+      if (pinchPopup.isOpen()) closePopup("outward_pinch");
     },
   };
   // Resolves the effective theme (auto follows the OS, or a manual choice).
@@ -100,6 +116,10 @@ export function createPopupController(element: HTMLElement) {
   // Stores the last active element before the popup was opened.
   const selectionAndFocus = new SelectionAndFocus();
   let cleanUpListeners = () => {};
+  let pendingPresentation:
+    | { opening: IRankingOpening; reason: IPresentationRecord["reason"] }
+    | undefined;
+  let openingRequestFailed = false;
 
   // Mouse hover state tracking
   let isMouseOverCard = false;
@@ -154,6 +174,8 @@ export function createPopupController(element: HTMLElement) {
     if (pinchWindow.__popupTabSwitcherPinchPopup === pinchPopup)
       delete pinchWindow.__popupTabSwitcherPinchPopup;
     openingSession.invalidate();
+    pendingPresentation = undefined;
+    decisionTrace.end("interrupted", "unknown");
     cancelRankingMotion();
     cancelRankingOpeningFrame();
     popupTransition += 1;
@@ -235,6 +257,7 @@ export function createPopupController(element: HTMLElement) {
     onFooterInteraction,
     openNewTab,
     setGroupingBusy,
+    onGroupingAction,
     switchTo,
     onPreviewHover,
     onPreviewFocus,
@@ -605,10 +628,11 @@ export function createPopupController(element: HTMLElement) {
     });
   }
 
-  function lockRankingOrder() {
+  function lockRankingOrder(reason: "keyboard" | "pointer" | "scroll") {
     if (!openingSession.lock()) return;
     cancelRankingMotion();
     cancelRankingOpeningFrame();
+    decisionTrace.lock(reason);
   }
 
   function requestRankingUpdate(opening: IRankingOpening) {
@@ -621,8 +645,25 @@ export function createPopupController(element: HTMLElement) {
           !openingSession.canApply(opening, update.popupId) ||
           isDisposed ||
           !store.isOpen
-        )
+        ) {
+          if (update?.rankingTrace) {
+            const reason =
+              isDisposed || !store.isOpen
+                ? "closed"
+                : openingSession.opening !== opening ||
+                  update.popupId !== opening.id
+                ? "superseded"
+                : opening.locked
+                ? "locked"
+                : "superseded";
+            decisionTrace.rejectedRanking(
+              update.rankingTrace,
+              reason,
+              opening.id
+            );
+          }
           return;
+        }
         const previousPositions = new Map<number, number>();
         element.shadowRoot
           ?.querySelectorAll<HTMLElement>(".tab")
@@ -635,9 +676,15 @@ export function createPopupController(element: HTMLElement) {
         ignoreRankingLayoutScroll(opening);
         if (!applyRankingUpdate(update)) {
           isRankingHoverSuppressed = false;
+          if (update.rankingTrace)
+            decisionTrace.rejectedRanking(
+              update.rankingTrace,
+              "context_changed"
+            );
           return;
         }
         opening.updateApplied = true;
+        queuePresentation("ranking_applied");
         // Existing preview tokens only cover the original rows.
         setPreviewSessionRevision((value) => value + 1);
         if (isReducedMotion()) return;
@@ -688,10 +735,23 @@ export function createPopupController(element: HTMLElement) {
     }
   }
 
-  function closePopup() {
+  function closePopup(
+    reason: IDecisionOutcome["reason"] = "unknown",
+    outcome: "cancelled" | "interrupted" = "cancelled"
+  ) {
     delete pinchWindow.__popupTabSwitcherPinchRequest;
     // Invalidate the whole opening cycle, including requests still waiting to sync.
+    const previousOpening = openingSession.opening;
     openingSession.invalidate();
+    flushPresentation(previousOpening);
+    decisionTrace.end(
+      openingRequestFailed && !store.isOpen && outcome === "cancelled"
+        ? "open_failed"
+        : outcome,
+      reason
+    );
+    openingRequestFailed = false;
+    pendingPresentation = undefined;
     cancelRankingMotion();
     cancelRankingOpeningFrame();
     tabCloseLayout.reset();
@@ -707,7 +767,9 @@ export function createPopupController(element: HTMLElement) {
     }
   }
 
-  function dismissInactivePopup() {
+  function dismissInactivePopup(
+    reason: IDecisionOutcome["reason"] | Event = "blur"
+  ) {
     clearMousePosition();
     if (
       isDisposed ||
@@ -717,13 +779,100 @@ export function createPopupController(element: HTMLElement) {
     // Do not restore page focus or wait for an animation in a hidden document.
     selectionAndFocus.resetState();
     closeWithoutAnimation = true;
-    closePopup();
+    closePopup(typeof reason === "string" ? reason : "pagehide", "interrupted");
     hideOverlay();
   }
 
   function resetManualPreview() {
     setPreviewHoveredTabId(undefined);
     setPreviewFocusedTabId(undefined);
+  }
+
+  function queuePresentation(reason: IPresentationRecord["reason"]) {
+    const opening = openingSession.opening;
+    if (!opening || isSettingsDemo) return;
+    const pending = {
+      opening,
+      reason:
+        pendingPresentation?.reason === "initial"
+          ? ("initial" as const)
+          : reason,
+    };
+    pendingPresentation = pending;
+    queueMicrotask(() => {
+      if (pendingPresentation === pending) flushPresentation();
+    });
+  }
+
+  function flushPresentation(expected = openingSession.opening) {
+    try {
+      commitPresentation(expected);
+    } catch {
+      // Telemetry cannot interrupt confirmation, cancellation or grouping.
+    }
+  }
+
+  function commitPresentation(expected: IRankingOpening | undefined) {
+    const pending = pendingPresentation;
+    if (!pending || pending.opening !== expected) return;
+    pendingPresentation = undefined;
+    if (isDisposed || isSettingsDemo || !store.isOpen) return;
+    const card = element.shadowRoot?.querySelector(".card");
+    if (!card) return;
+    const rows = Array.from(card.querySelectorAll<HTMLElement>(".tab"));
+    if (
+      rows.length !== store.tabs.length ||
+      rows
+        .slice(0, 200)
+        .some(
+          (row, index) => Number(row.dataset.tabId) !== store.tabs[index].id
+        )
+    )
+      return;
+    const orderedTabIds = store.tabs
+      .slice(0, 200)
+      .map((tab) => tab.id)
+      .filter(
+        (id): id is number => id !== undefined && Number.isSafeInteger(id)
+      );
+    const protectedReasonsByTab: Record<string, ProtectedReason[]> = {};
+    const displayProbabilities: Record<string, number> = {};
+    orderedTabIds.forEach((id) => {
+      const reasons: ProtectedReason[] = [];
+      if (isPinned(id)) reasons.push("pinned");
+      if (id === store.activeTabId) reasons.push("current");
+      if (id === store.previousTabId) reasons.push("previous");
+      protectedReasonsByTab[String(id)] = reasons;
+      const value = store.tabProbabilities[String(id)];
+      if (
+        typeof value === "number" &&
+        Number.isFinite(value) &&
+        value >= 0 &&
+        value <= 1
+      )
+        displayProbabilities[String(id)] = value;
+    });
+    decisionTrace.presentation({
+      reason: pending.reason,
+      orderedTabIds,
+      selectedTabId:
+        interactionMode() === "tabs"
+          ? store.tabs[store.selectedTabIndex]?.id ?? null
+          : null,
+      protectedReasonsByTab,
+      displayProbabilities,
+      rankingTrace: { ...store.rankingTrace },
+      renderedCount: rows.length,
+      listTruncated: orderedTabIds.length !== rows.length,
+    });
+  }
+
+  function onGroupingAction(
+    action: "grouping" | "undo_grouping",
+    succeeded: boolean
+  ) {
+    flushPresentation();
+    decisionTrace.action(action, succeeded);
   }
 
   function requestPopup(
@@ -741,8 +890,13 @@ export function createPopupController(element: HTMLElement) {
     }
     const previousOpening = openingSession.opening;
     const opening = openingSession.begin();
+    if (!previousOpening && (increment !== undefined || isGesture)) {
+      openingRequestFailed = false;
+      decisionTrace.begin(opening.id, isGesture ? "pinch" : "shortcut");
+    }
     if (!previousOpening) isRankingHoverSuppressed = true;
-    if (previousOpening && increment !== undefined) lockRankingOrder();
+    if (previousOpening && increment !== undefined)
+      lockRankingOrder("keyboard");
     const generation = openingSession.generation;
     const isCurrent = () =>
       isPopupReady() &&
@@ -762,6 +916,7 @@ export function createPopupController(element: HTMLElement) {
       if (!model || !isCurrent()) {
         return;
       }
+      openingRequestFailed = false;
       if (
         isGesture &&
         (!model.settings.isPinchGestureEnabled || !document.hasFocus())
@@ -783,6 +938,7 @@ export function createPopupController(element: HTMLElement) {
         tabCloseLayout.cancelMotion();
         batch(() => {
           if (store.isOpen && increment !== undefined) {
+            decisionTrace.count("keyboardSteps");
             selectNextTab(increment);
           } else if (
             model.settings.isSwitchingToPreviouslyUsedTab &&
@@ -800,21 +956,43 @@ export function createPopupController(element: HTMLElement) {
       }
       if (!wasOpen) ignoreRankingLayoutScroll(opening);
       openPopup();
+      if (!wasOpen && !isSettingsDemo) queuePresentation("initial");
       if (isGesture) clearMouseIdleTimeout();
       else if (wasGestureOpening && isMouseOverCard) resetMouseIdleTimeout();
       if (!wasOpen && !isSettingsDemo && model.rankingPending)
         requestRankingUpdate(opening);
     });
+    void request.catch(() => {
+      if (openingSession.opening === opening && !store.isOpen)
+        openingRequestFailed = true;
+    });
     return request;
   }
 
-  function switchTo(selectedTab: ITab) {
-    switchTab(selectedTab);
+  function switchTo(
+    selectedTab: ITab,
+    method: ISelectionTrace["confirmationMethod"] = "click"
+  ) {
+    flushPresentation();
+    if (method === "click") decisionTrace.count("pointerSelections");
+    const selection =
+      selectedTab.id === undefined
+        ? undefined
+        : decisionTrace.selection(
+            selectedTab.id,
+            method,
+            interactionMode() === "tabs"
+              ? store.tabs.findIndex((tab) => tab.id === selectedTab.id)
+              : null
+          );
+    switchTab(selectedTab, selection);
     closeWithoutAnimation = true;
     closePopup();
   }
 
   function openNewTab() {
+    flushPresentation();
+    decisionTrace.end("action", "create_tab");
     createTab();
     closeWithoutAnimation = true;
     closePopup();
@@ -854,6 +1032,7 @@ export function createPopupController(element: HTMLElement) {
   }
 
   function selectFromKeyboard(increment: number) {
+    decisionTrace.count("keyboardSteps");
     tabCloseLayout.clearRelay();
     tabCloseLayout.cancelMotion();
     batch(() => {
@@ -899,7 +1078,7 @@ export function createPopupController(element: HTMLElement) {
     const disposeMessageListener = subscribePopupCommands({
       probe: async () => isPopupReady(),
       demo: () => requestPopup(),
-      close: closePopup,
+      close: () => closePopup("unknown", "interrupted"),
       select: (increment) => requestPopup(increment),
       showGesture: async (point, requestId) => {
         if (
@@ -912,6 +1091,10 @@ export function createPopupController(element: HTMLElement) {
         return isPopupReady() && store.isOpen;
       },
     });
+    const disposeDecisionProbe = subscribeDecisionProbe(() => ({
+      ...decisionTrace.probe(),
+      isOpen: store.isOpen && !isSettingsDemo,
+    }));
 
     const disposeFixUnfocusedDocumentInPdfFiles =
       fixUnfocusedDocumentInPdfFiles();
@@ -943,6 +1126,7 @@ export function createPopupController(element: HTMLElement) {
       window.removeEventListener("pagehide", dismissInactivePopup);
       try {
         disposeMessageListener();
+        disposeDecisionProbe();
       } catch {
         // Finish local cleanup even after an extension reload invalidates Chrome APIs.
       }
@@ -993,7 +1177,14 @@ export function createPopupController(element: HTMLElement) {
       openingSession.opening &&
       event.timeStamp >= openingSession.opening.startedAt
     ) {
-      lockRankingOrder();
+      const reason =
+        event.type === "keydown"
+          ? "keyboard"
+          : event.type === "wheel" || event.type === "scroll"
+          ? "scroll"
+          : "pointer";
+      if (reason === "scroll") decisionTrace.count("scrollEvents");
+      lockRankingOrder(reason);
     }
   }
 
@@ -1025,7 +1216,7 @@ export function createPopupController(element: HTMLElement) {
 
   function onVisibilityChange() {
     clearMousePosition();
-    if (document.hidden) dismissInactivePopup();
+    if (document.hidden) dismissInactivePopup("hidden");
   }
 
   function onOverlayClick(event: MouseEvent) {
@@ -1039,7 +1230,7 @@ export function createPopupController(element: HTMLElement) {
       return;
     }
     if (event.target === element) {
-      closePopup();
+      closePopup("outside");
     }
   }
 
@@ -1050,17 +1241,17 @@ export function createPopupController(element: HTMLElement) {
     onRankingInteraction(event);
     if (!store.isOpen) {
       if (event.key === "Escape") {
-        closePopup();
+        closePopup("escape");
       }
       return;
     }
     const handlers: { [key: string]: () => void } = {
-      Escape: () => closePopup(),
+      Escape: () => closePopup("escape"),
       Enter: () => {
         if (interactionMode() !== "tabs") return;
         const selectedTab = store.tabs[store.selectedTabIndex];
         if (selectedTab) {
-          switchTo(selectedTab);
+          switchTo(selectedTab, event.key === " " ? "space" : "enter");
         }
       },
       ArrowUp: () => selectFromKeyboard(-1),
@@ -1124,7 +1315,7 @@ export function createPopupController(element: HTMLElement) {
     if (["Alt", "Control", "Meta"].includes(event.key)) {
       const selectedTab = store.tabs[store.selectedTabIndex];
       if (selectedTab) {
-        switchTo(selectedTab);
+        switchTo(selectedTab, "modifier_release");
       }
       event.preventDefault();
       event.stopPropagation();
@@ -1176,7 +1367,7 @@ export function createPopupController(element: HTMLElement) {
     isMouseOverCard = false;
     clearMouseIdleTimeout();
     if (store.isOpen && !store.settings.isStayingOpen && !isGestureOpening) {
-      closePopup();
+      closePopup("pointer_leave");
     }
   }
 
@@ -1191,7 +1382,7 @@ export function createPopupController(element: HTMLElement) {
     }
     mouseIdleTimeout = window.setTimeout(() => {
       if (isMouseOverCard && store.isOpen && !store.settings.isStayingOpen) {
-        closePopup();
+        closePopup("timeout");
       }
     }, MOUSE_IDLE_DURATION);
   }
@@ -1256,6 +1447,7 @@ export function createPopupController(element: HTMLElement) {
     tabCloseLayout.cancelMotion();
     snapshotTabPositions();
     togglePin(tabId);
+    queuePresentation("pin_changed");
   }
 
   function onHoverTab(index: () => number) {
@@ -1266,6 +1458,8 @@ export function createPopupController(element: HTMLElement) {
         isHoverSelectionReady &&
         !isRankingHoverSuppressed
       ) {
+        if (index() !== store.selectedTabIndex)
+          decisionTrace.count("pointerSelections");
         selectTabIndex(index());
       }
       setInteractionMode("tabs");
@@ -1277,7 +1471,10 @@ export function createPopupController(element: HTMLElement) {
       suppressAutoClose();
       cancelPopupAnimation();
       cancelRowAnimations();
-      tabCloseLayout.close(tabId, event, () => removeTab(tabId));
+      tabCloseLayout.close(tabId, event, () => {
+        removeTab(tabId);
+        queuePresentation("tab_removed");
+      });
     }
   }
 }

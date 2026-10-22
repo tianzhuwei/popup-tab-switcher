@@ -3,6 +3,7 @@ import * as tabs from "../modules/tabs/contracts";
 import * as ranking from "../modules/ranking/contracts";
 import * as previews from "../modules/previews/contracts";
 import * as settings from "../modules/settings/contracts";
+import * as activity from "../modules/activity/trace-contracts";
 import { handleMessage } from "../platform/messaging/dispatcher";
 import type { IHandlers } from "../platform/messaging/dispatcher";
 import { switcherHandlers } from "../modules/switcher/handlers";
@@ -10,6 +11,7 @@ import { tabHandlers } from "../modules/tabs/handlers";
 import { rankingHandlers } from "../modules/ranking/handlers";
 import { previewHandlers } from "../modules/previews/handlers";
 import { settingsHandlers } from "./settings-handlers";
+import { activityHandlers } from "../modules/activity/handlers";
 
 export const Message = {
   ...switcher.SwitcherMessage,
@@ -17,18 +19,21 @@ export const Message = {
   ...ranking.RankingMessage,
   ...previews.PreviewsMessage,
   ...settings.SettingsMessage,
+  ...activity.ActivityMessage,
 };
 
 type IBackgroundMessages = switcher.ISwitcherMessages &
   tabs.ITabsMessages &
   ranking.IRankingMessages &
   previews.IPreviewsMessages &
-  settings.ISettingsMessages;
+  settings.ISettingsMessages &
+  activity.IActivityMessages;
 type IBackgroundResponses = switcher.ISwitcherResponses &
   tabs.ITabsResponses &
   ranking.IRankingResponses &
   previews.IPreviewsResponses &
-  settings.ISettingsResponses;
+  settings.ISettingsResponses &
+  activity.IActivityResponses;
 type IBackgroundHandlers = IHandlers<IBackgroundMessages, IBackgroundResponses>;
 
 export function createBackgroundMessageListener(
@@ -41,6 +46,10 @@ export function createBackgroundMessageListener(
       Message.GetSmartRankingSettings,
       Message.SetSmartRankingConfig,
       Message.TestSmartRankingConfig,
+      Message.SWITCH_TAB,
+      Message.BeginDecision,
+      Message.RecordDecision,
+      Message.ProbeDecision,
     ],
   });
 }
@@ -52,5 +61,6 @@ export function createBackgroundMessageHandlers(): Partial<IBackgroundHandlers> 
     ...previewHandlers,
     ...settingsHandlers,
     ...rankingHandlers,
+    ...activityHandlers,
   };
 }

@@ -26,17 +26,37 @@ import {
   setTabPreviewsEnabled,
 } from "../modules/previews/service";
 import { initSmartRanking } from "../modules/ranking/service";
-import { getActivityService } from "../modules/activity/service";
+import { initActivityCollection } from "../modules/activity/collection";
+import { initActivityCollector } from "../modules/activity/collector";
+import { interruptPendingInferences } from "../modules/activity/inference-recorder";
+import {
+  recoverDecisionRecords,
+  interruptDecisionRecords,
+} from "../modules/activity/decision-recorder";
 
 type IPort = chrome.runtime.Port;
 const CLOSE_TAB_MENU_ID = "close-current-tab";
 
+initActivityCollection({
+  recover: async (context) => {
+    await Promise.all([
+      recoverDecisionRecords(context),
+      interruptPendingInferences(context, "runtime_replaced"),
+    ]);
+  },
+  interrupt: async (context) => {
+    await Promise.all([
+      interruptDecisionRecords(context),
+      interruptPendingInferences(context, "paused"),
+    ]);
+  },
+});
 initTabPreviews();
 initSmartRanking();
 initPinchGestures();
 initListeners();
-// Storage preparation never delays the existing listeners or popup operations.
-void getActivityService();
+// Learning writes never delay existing listeners or popup operations.
+initActivityCollector();
 
 function initListeners() {
   /** NOTE:

@@ -9,6 +9,7 @@ import type { IWebsiteGroupingResult } from "../../modules/tabs/contracts";
 interface IProps {
   isOpen: boolean;
   onBusyChange: (busy: boolean) => void;
+  onAction: (action: "grouping" | "undo_grouping", succeeded: boolean) => void;
 }
 
 export function WebsiteGrouping(props: IProps) {
@@ -147,7 +148,12 @@ export function WebsiteGrouping(props: IProps) {
         throw new Error("The extension is unavailable. Reopen the switcher.");
       updateUndoAvailability(result.canUndo, wasUndoFocused);
       setFeedback(getFeedback(result));
+      props.onAction(
+        undo ? "undo_grouping" : "grouping",
+        result.status === "grouped" || result.status === "undone"
+      );
     } catch (error) {
+      props.onAction(undo ? "undo_grouping" : "grouping", false);
       if (!isDisposed)
         setFeedback(
           error instanceof Error ? error.message : "Unable to organize tabs."

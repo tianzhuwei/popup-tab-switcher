@@ -1,9 +1,20 @@
 import { getRankingPermissionOrigin } from "./config";
-import type { ISmartRankingConfig } from "./contracts";
+import type { ISmartRankingConfig, RankingProvider } from "./contracts";
+
+export interface IRankingDiagnostics {
+  rawProbabilities: Record<string, number>;
+  probabilityTransform: "none" | "rounding_normalized";
+  httpStatus: number | null;
+  providerRequestId: string | null;
+  resolvedModel: string | null;
+  inputTokens: number | null;
+  providerLatencyMs: number | null;
+}
 
 interface IRankingResponse {
   probabilities: Record<string, number>;
   confidence: number;
+  diagnostics: IRankingDiagnostics;
 }
 
 /**
@@ -20,7 +31,11 @@ export type RankingErrorKind =
   | "cancelled";
 
 export class RankingRequestError extends Error {
-  constructor(message: string, readonly kind: RankingErrorKind) {
+  constructor(
+    message: string,
+    readonly kind: RankingErrorKind,
+    readonly httpStatus: number | null = null
+  ) {
     super(message);
   }
 }
@@ -32,6 +47,12 @@ const MODELS = {
   bailian: "decision-model-preview",
   jev: "jev-latest",
 };
+
+export const RANKING_QUESTION_VERSION = "next-tab-v1";
+
+export function getRankingModel(provider: RankingProvider): string {
+  return MODELS[provider];
+}
 
 export async function requestTabRanking(
   config: ISmartRankingConfig,
@@ -148,30 +169,35 @@ export async function requestTabRanking(
     if (response.status === 401) {
       throw new RankingRequestError(
         "The API key is invalid or has expired.",
-        "auth"
+        "auth",
+        response.status
       );
     }
     if (response.status === 403) {
       throw new RankingRequestError(
         "The API key does not have access to this model or endpoint.",
-        "auth"
+        "auth",
+        response.status
       );
     }
     if (response.status === 404) {
       throw new RankingRequestError(
         "The smart ranking endpoint or model was not found.",
-        "config"
+        "config",
+        response.status
       );
     }
     if (response.status === 429) {
       throw new RankingRequestError(
         "The provider rate limit or quota was reached. Try again later.",
-        "rate"
+        "rate",
+        response.status
       );
     }
     throw new RankingRequestError(
       `The smart ranking provider returned HTTP ${response.status}.`,
-      "server"
+      "server",
+      response.status
     );
   }
 
@@ -179,9 +205,18 @@ export async function requestTabRanking(
   try {
     result = await response.json();
   } catch {
-    throw invalidResponse();
+    throw invalidResponse(response.status);
   }
-  return parseRankingResponse(result, Object.keys(choices));
+  let parsed: IRankingResponse;
+  try {
+    parsed = parseRankingResponse(result, Object.keys(choices));
+  } catch {
+    throw invalidResponse(response.status);
+  }
+  parsed.diagnostics.httpStatus = Number.isInteger(response.status)
+    ? response.status
+    : null;
+  return parsed;
 }
 
 /**
@@ -205,6 +240,7 @@ export function parseRankingResponse(
     throw invalidResponse();
   }
   const raw = answer.probabilities;
+  const rawProbabilities: Record<string, number> = {};
   const values: Record<string, number> = {};
   let sum = 0;
   let provided = 0;
@@ -216,6 +252,10 @@ export function parseRankingResponse(
     const probability = raw[candidate];
     if (!isProbability(probability)) throw invalidResponse();
     values[candidate] = probability;
+    Object.defineProperty(rawProbabilities, candidate, {
+      value: probability,
+      enumerable: true,
+    });
     sum += probability;
     provided += 1;
   }
@@ -234,7 +274,35 @@ export function parseRankingResponse(
   const confidence = isProbability(answer.confidence)
     ? answer.confidence
     : Math.max(...Object.values(probabilities));
-  return { probabilities, confidence };
+  return {
+    probabilities,
+    confidence,
+    diagnostics: {
+      rawProbabilities,
+      probabilityTransform:
+        Math.abs(sum - 1) > Number.EPSILON ? "rounding_normalized" : "none",
+      httpStatus: null,
+      providerRequestId: safeIdentifier(result.request_id),
+      resolvedModel: safeIdentifier(result.model),
+      inputTokens:
+        isRecord(result.usage) && isNonnegative(result.usage.input_tokens)
+          ? result.usage.input_tokens
+          : null,
+      providerLatencyMs: isNonnegative(result.latency_ms)
+        ? result.latency_ms
+        : null,
+    },
+  };
+}
+
+function safeIdentifier(value: unknown): string | null {
+  return typeof value === "string" && /^[a-z0-9_.:-]{1,128}$/i.test(value)
+    ? value
+    : null;
+}
+
+function isNonnegative(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -250,9 +318,12 @@ function isProbability(value: unknown): value is number {
   );
 }
 
-function invalidResponse(): RankingRequestError {
+function invalidResponse(
+  httpStatus: number | null = null
+): RankingRequestError {
   return new RankingRequestError(
     "The provider returned an invalid smart ranking response.",
-    "invalid"
+    "invalid",
+    httpStatus
   );
 }
