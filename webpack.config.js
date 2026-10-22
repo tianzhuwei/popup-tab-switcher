@@ -1,12 +1,10 @@
 const path = require("path");
 const webpack = require("webpack");
 const CopyWebpackPlugin = require("copy-webpack-plugin");
-const { exec } = require("child_process");
 
 const buildProdDir = path.join(__dirname, "build-prod");
-// Chrome loads the unpacked extension from this directory,
-// so dev builds output directly there (auto-overwrite on rebuild).
-const buildDevDir = "/Applications/01-CrhomeExtension/TabPop";
+// Keep debug builds inside this checkout, separate from the stable installation.
+const buildDevDir = path.join(__dirname, "build-dev");
 const srcDir = path.join(__dirname, "src");
 const settingsDir = path.join(srcDir, "settings");
 const stylesDir = path.join(srcDir, "styles");
@@ -108,12 +106,13 @@ module.exports = (env) => {
             const original = JSON.parse(content.toString());
             // Add the development extension identity and icons.
             const developmentProps = {
-              key: "popuptabswitcher", // id: meonejnmljcnoodabklmloagmnmcmlam
+              // Fixed public key keeps the debug identity stable across rebuilds.
+              key: "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAwEySsRNJA43Bik1aSZrBYBT+heVBfM3ihNLqyPnR6uGSitPjf56aIpjYJMI0KV6sdQCr/F9UBQjOQTIzCeSChesr1v2ov4xSxSBZPxfcyIiBkw3O6NTOCNxylGDG3PqQGe0I3JYKykHMNflvayQWi1pvAiFaI1iEGTlEJ+BBbCSe/NG00Kqa2i3qyQUkJC4Px4Jo//27CkrSdMD70Snjon/Lq7uTFQiJIsFai8cNx15X0oUpxBCFCwfuMxAL4c0ubp5PcnVL5zotHDzCaFRrQuouvpV3Or+hUfLZmdnWFhco/LC8VUQJcNGQbuaL9vn1on2ffqdVTM8NqNqRgk+HyQIDAQAB",
               action: {
                 default_icon: "images/icon48.png",
               },
               icons: { 48: "images/icon48.png" },
-              name: `${original.name} - Development`,
+              name: `${original.name} - Debug`,
             };
             return JSON.stringify(
               env.development
@@ -166,13 +165,6 @@ module.exports = (env) => {
         PRODUCTION: "false",
         DEVELOPMENT: "true",
       }),
-      {
-        apply: (compiler) => {
-          compiler.hooks.afterEmit.tap("ReloadExtensionPlugin", () => {
-            exec('open "https://popuptabswitcher/reload"');
-          });
-        },
-      },
     ];
   }
   return conf;

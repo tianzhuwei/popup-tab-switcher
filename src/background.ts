@@ -82,18 +82,6 @@ const popupSnapshots = new Map<number, IPopupSnapshot>();
 // Tracks the requested tab while asynchronous activation events arrive.
 let tabIdToBeActivated: undefined | number;
 
-if (DEVELOPMENT) {
-  chrome.tabs.onCreated.addListener(async (tab) => {
-    const url = tab.url || tab.pendingUrl;
-    const isReloadUrl = url === "https://popuptabswitcher/reload";
-    if (isReloadUrl) {
-      log(`[Reload extension]`);
-      chrome.tabs.remove(tab.id!);
-      chrome.runtime.reload();
-    }
-  });
-}
-
 initTabPreviews();
 initSmartRanking();
 initPinchGestures();
