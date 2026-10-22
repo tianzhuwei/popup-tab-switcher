@@ -58,3 +58,10 @@ export function openShortcutSettings() {
     url: "chrome://extensions/shortcuts#:~:text=Popup%20Tab%20Switcher",
   });
 }
+
+export function openDiagnostics() {
+  return chrome.tabs.create({
+    active: true,
+    url: chrome.runtime.getURL("diagnostics/index.html"),
+  });
+}

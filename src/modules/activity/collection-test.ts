@@ -193,4 +193,95 @@ describe("Activity collection boundaries", () => {
     );
     assert.strictEqual(reconciled, 2);
   });
+
+  it("keeps collection invalid while explicit clear persists both stores, then reconciles", async () => {
+    collection.initialize({});
+    collection.setEnabled(true);
+    await collection.whenIdle();
+    const previous = { ...control };
+    let released!: () => void;
+    let started!: () => void;
+    const starting = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const waiting = new Promise<void>((resolve) => {
+      released = resolve;
+    });
+    services.repository.clearLearningData = async () => {
+      control = {
+        ...control,
+        dataEpoch: "cleared",
+        collectionRevision: control.collectionRevision + 1,
+      };
+      return { ...control };
+    };
+    const clearing = collection.clearLearningData(
+      previous.dataEpoch,
+      async () => {
+        started();
+        await waiting;
+      }
+    );
+    await starting;
+    assert.strictEqual(collection.getToken(), null);
+    assert.strictEqual(await collection.request(async () => "old"), null);
+    await assert.rejects(
+      collection.clearLearningData(previous.dataEpoch, async () => {})
+    );
+    released();
+    await clearing;
+    await collection.whenIdle();
+    assert.strictEqual(
+      await collection.request(async (ctx) => ctx.control.dataEpoch),
+      "cleared"
+    );
+    assert.strictEqual(reconciled, 2);
+  });
+
+  it("refreshes the boundary after a legacy clear failure and preserves a concurrent pause", async () => {
+    collection.initialize({});
+    collection.setEnabled(true);
+    await collection.whenIdle();
+    services.repository.clearLearningData = async () => {
+      control = {
+        ...control,
+        dataEpoch: "new",
+        collectionRevision: control.collectionRevision + 1,
+      };
+      return { ...control };
+    };
+    await assert.rejects(
+      collection.clearLearningData(control.dataEpoch, async () => {
+        collection.setEnabled(false);
+        throw new Error("legacy storage failure");
+      })
+    );
+    await collection.whenIdle();
+    assert.strictEqual(collection.isEnabled(), false);
+    assert.strictEqual(collection.getToken(), null);
+    assert.strictEqual(control.collectionEnabled, false);
+    assert.strictEqual(await collection.request(async () => "paused"), null);
+    collection.setEnabled(true);
+    assert.strictEqual(
+      await collection.request(async (ctx) => ctx.control.dataEpoch),
+      "new"
+    );
+  });
+
+  it("rejects an old clear epoch without invalidating the current producer", async () => {
+    collection.initialize({});
+    collection.setEnabled(true);
+    await collection.whenIdle();
+    const before = collection.getGeneration();
+    await assert.rejects(
+      collection.clearLearningData("old-epoch", async () => {
+        throw new Error("must not run");
+      })
+    );
+    assert.strictEqual(collection.getGeneration(), before);
+    assert.strictEqual(
+      await collection.request(async () => "current"),
+      "current"
+    );
+  });
 });

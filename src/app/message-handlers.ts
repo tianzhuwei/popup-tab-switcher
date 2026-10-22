@@ -4,6 +4,7 @@ import * as ranking from "../modules/ranking/contracts";
 import * as previews from "../modules/previews/contracts";
 import * as settings from "../modules/settings/contracts";
 import * as activity from "../modules/activity/trace-contracts";
+import * as diagnostics from "../modules/activity/diagnostics/contracts";
 import { handleMessage } from "../platform/messaging/dispatcher";
 import type { IHandlers } from "../platform/messaging/dispatcher";
 import { switcherHandlers } from "../modules/switcher/handlers";
@@ -12,6 +13,7 @@ import { rankingHandlers } from "../modules/ranking/handlers";
 import { previewHandlers } from "../modules/previews/handlers";
 import { settingsHandlers } from "./settings-handlers";
 import { activityHandlers } from "../modules/activity/handlers";
+import { diagnosticsHandlers } from "./diagnostics-handlers";
 
 export const Message = {
   ...switcher.SwitcherMessage,
@@ -20,6 +22,7 @@ export const Message = {
   ...previews.PreviewsMessage,
   ...settings.SettingsMessage,
   ...activity.ActivityMessage,
+  ...diagnostics.DiagnosticsMessage,
 };
 
 type IBackgroundMessages = switcher.ISwitcherMessages &
@@ -27,13 +30,15 @@ type IBackgroundMessages = switcher.ISwitcherMessages &
   ranking.IRankingMessages &
   previews.IPreviewsMessages &
   settings.ISettingsMessages &
-  activity.IActivityMessages;
+  activity.IActivityMessages &
+  diagnostics.IDiagnosticsMessages;
 type IBackgroundResponses = switcher.ISwitcherResponses &
   tabs.ITabsResponses &
   ranking.IRankingResponses &
   previews.IPreviewsResponses &
   settings.ISettingsResponses &
-  activity.IActivityResponses;
+  activity.IActivityResponses &
+  diagnostics.IDiagnosticsResponses;
 type IBackgroundHandlers = IHandlers<IBackgroundMessages, IBackgroundResponses>;
 
 export function createBackgroundMessageListener(
@@ -50,6 +55,7 @@ export function createBackgroundMessageListener(
       Message.BeginDecision,
       Message.RecordDecision,
       Message.ProbeDecision,
+      ...Object.values(diagnostics.DiagnosticsMessage),
     ],
   });
 }
@@ -62,5 +68,6 @@ export function createBackgroundMessageHandlers(): Partial<IBackgroundHandlers> 
     ...settingsHandlers,
     ...rankingHandlers,
     ...activityHandlers,
+    ...diagnosticsHandlers,
   };
 }

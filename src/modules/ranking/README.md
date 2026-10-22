@@ -151,4 +151,12 @@ change payloads, normalization, ranking, scheduling or credentials.
 The popup reports its actual rendered order and first interaction lock separately.
 A result that arrived after locking is not counted as displayed. Missing cache
 origins or failed persistence remain explicit gaps. New records stay local and do
-not become additional model input. Diagnostics and export UI are a later phase.
+not become additional model input. C3 exposes these records in Advanced →
+Diagnostics with bounded queries and explicit JSON/JSONL downloads.
+
+Learning-data clear preserves provider configuration, credentials, request
+budgets and auth/rate pauses. It clears domain history, relations, cached
+predictions and the observation chain. A durable pending marker precedes the
+cross-store clear; startup resumes incomplete deletion before admitting old
+learning state. Failed recovery keeps saved configuration available while
+blocking prediction/collection; a successful retry restores the enabled state.

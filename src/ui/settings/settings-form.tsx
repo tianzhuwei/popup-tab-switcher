@@ -14,7 +14,7 @@ import { MNumberInput } from "../components/m-text-field/m-number-input";
 import { SmartRankingSettings } from "./smart-ranking-settings";
 import { requestPinchPermission } from "../api/switcher";
 import { requestTabPreviewPermission } from "../api/previews";
-import { openShortcutSettings } from "../api/settings";
+import { openDiagnostics, openShortcutSettings } from "../api/settings";
 
 interface IProps {
   store: ISettingsStoreObject;
@@ -500,6 +500,15 @@ export function SettingsForm(props: IProps) {
             }}
           />
         </Row>
+        <button
+          type="button"
+          class={styles.resetRow}
+          title="Open the local decision timeline and exports"
+          onClick={() => void openDiagnostics()}
+        >
+          <i class={styles.iconInLabel}>bug_report</i>
+          <span class={styles.resetRow__text}>Diagnostics</span>
+        </button>
         <button
           type="button"
           class={styles.resetRow}

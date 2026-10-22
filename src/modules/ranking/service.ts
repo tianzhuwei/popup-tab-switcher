@@ -26,6 +26,7 @@ import {
   setActivityCollectionEnabled,
 } from "../activity/collection";
 import type { IInferenceTrace } from "../activity/trace-contracts";
+import { getActivityService } from "../activity/service";
 import {
   createRankingInput,
   createRankingPlan,
@@ -42,6 +43,7 @@ const HISTORY_KEY = "smartRankingHistory";
 const CACHE_KEY = "smartRankingCache";
 const TAB_RELATIONS_KEY = "smartRankingTabRelations";
 const USAGE_COUNTER_KEY = "smartRankingDailyUsage";
+const LEARNING_CLEAR_PENDING_KEY = "activityLearningClearPending";
 const REQUEST_INTERVAL = 10_000;
 const CACHE_DURATION = 10 * 60_000;
 // Background prefetching waits for the user to settle on a page.
@@ -103,6 +105,8 @@ let controller: AbortController | undefined;
 let flight: IRankingFlight | undefined;
 let refreshing = false;
 let revision = 0;
+let learningDataRevision = 0;
+let learningClearPending = false;
 let lastRequest = 0;
 let retryAfter = 0;
 let rateLimitDelay = RETRY_DELAY;
@@ -174,6 +178,7 @@ function initialize(): Promise<void> {
         PROVIDERS_KEY,
         HISTORY_KEY,
         USAGE_COUNTER_KEY,
+        LEARNING_CLEAR_PENDING_KEY,
       ]);
       const counter = saved[USAGE_COUNTER_KEY];
       if (
@@ -182,6 +187,19 @@ function initialize(): Promise<void> {
         counter.count >= 0
       )
         dailyUsage = { day: counter.day, count: counter.count };
+      if (saved[LEARNING_CLEAR_PENDING_KEY] === true) {
+        config = normalizeSmartRankingConfig(saved[CONFIG_KEY]);
+        providers = normalizeSmartRankingProviders(
+          saved[PROVIDERS_KEY],
+          config
+        );
+        learningClearPending = true;
+        const services = await getActivityService();
+        if (!services) throw new Error("Activity storage is unavailable.");
+        await services.repository.clearLearningData();
+        await removeLearningStorage();
+        delete saved[HISTORY_KEY];
+      }
       // Replace only the former default, preserving credentials and custom endpoints.
       const legacyEndpoint =
         "https://dashscope.aliyuncs.com/compatible-mode/v1/systemone";
@@ -304,6 +322,7 @@ function initialize(): Promise<void> {
           }
         : { state: "off", message: "Smart ranking is off." };
     })().catch(() => {
+      if (learningClearPending) setActivityCollectionEnabled(false);
       status = {
         state: "error",
         message: "Could not load smart ranking settings.",
@@ -349,7 +368,7 @@ export async function saveSmartRankingConfig(
     config = next;
     providers = nextProviders;
     advanceActivityConfigRevision();
-    setActivityCollectionEnabled(next.enabled);
+    setActivityCollectionEnabled(next.enabled && !learningClearPending);
     revision += 1;
     controller?.abort();
     if (timer !== undefined) clearTimeout(timer);
@@ -397,12 +416,67 @@ export async function resetSmartRanking(): Promise<void> {
   persistHistory();
 }
 
+/** Persist the recovery boundary before clearing learning data across stores. */
+export async function prepareSmartRankingLearningClear(): Promise<void> {
+  await initialize();
+  learningClearPending = true;
+  await chrome.storage.local.set({ [LEARNING_CLEAR_PENDING_KEY]: true });
+}
+
+/** Clear learning evidence without changing settings or the request budget. */
+export async function clearSmartRankingLearningData(): Promise<void> {
+  await initialize();
+  learningClearPending = true;
+  const previousRevision = revision;
+  revision += 1;
+  learningDataRevision += 1;
+  if (pausedRevision === previousRevision) pausedRevision = revision;
+  controller?.abort();
+  if (timer !== undefined) clearTimeout(timer);
+  timer = undefined;
+  cache.clear();
+
+  // Running observations finish before the boundary; queued old events are skipped.
+  // New events wait for persistence and begin a fresh observation chain.
+  const cleared = observationQueue.then(async () => {
+    usage.clear();
+    relations.clear();
+    lastObserved = undefined;
+    const persisted = saveQueue.then(removeLearningStorage);
+    saveQueue = persisted.catch(() => {});
+    await persisted;
+  });
+  observationQueue = cleared.catch(() => {});
+  await cleared;
+  setActivityCollectionEnabled(config.enabled);
+  if (pausedRevision !== revision) {
+    status = config.enabled
+      ? {
+          state: "waiting",
+          message: "Waiting for a prediction for the active tab.",
+        }
+      : { state: "off", message: "Smart ranking is off." };
+  }
+}
+
+async function removeLearningStorage(): Promise<void> {
+  const results = await Promise.allSettled([
+    chrome.storage.local.remove(HISTORY_KEY),
+    chrome.storage.session.remove([CACHE_KEY, TAB_RELATIONS_KEY]),
+  ]);
+  for (const result of results) {
+    if (result.status === "rejected") throw result.reason;
+  }
+  await chrome.storage.local.remove(LEARNING_CLEAR_PENDING_KEY);
+  learningClearPending = false;
+}
+
 /** A local telemetry snapshot; never schedules a request or waits for storage. */
 export function freezeRankingPlanForActivity(
   input: IRankingInput
 ): IRankingPlan | undefined {
   try {
-    if (!config.enabled) return;
+    if (!config.enabled || learningClearPending) return;
     const plan = createRankingPlan(input, usage, Date.now(), relations);
     return plan ? freezeSnapshot(JSON.parse(JSON.stringify(plan))) : undefined;
   } catch {
@@ -422,6 +496,7 @@ function freezeSnapshot<T>(value: T): T {
 export async function getSmartRankingSnapshot(
   input: IRankingInput
 ): Promise<IRankingSnapshot & { pending: boolean }> {
+  const requestedLearningRevision = learningDataRevision;
   await initialize();
   await observationQueue;
   const fallback = {
@@ -429,7 +504,12 @@ export async function getSmartRankingSnapshot(
     tabProbabilities: {} as Record<string, number>,
     pending: false,
   };
-  if (!config.enabled) return fallback;
+  if (
+    !config.enabled ||
+    learningClearPending ||
+    requestedLearningRevision !== learningDataRevision
+  )
+    return fallback;
   const plan = createRankingPlan(input, usage, Date.now(), relations);
   if (!plan) return fallback;
   const prediction = getCachedPrediction(plan);
@@ -445,9 +525,15 @@ export async function requestSmartRankingSnapshot(
   input: IRankingInput,
   onInference?: InferenceObserver
 ): Promise<IRankingSnapshot | undefined> {
+  const requestedLearningRevision = learningDataRevision;
   await initialize();
   await observationQueue;
-  if (!config.enabled) return;
+  if (
+    !config.enabled ||
+    learningClearPending ||
+    requestedLearningRevision !== learningDataRevision
+  )
+    return;
   const requestedRevision = revision;
   const plan = createRankingPlan(input, usage, Date.now(), relations);
   if (!plan) return;
@@ -484,7 +570,12 @@ export async function requestSmartRankingSnapshot(
   ]);
   settled = true;
   if (waitTimer !== undefined) clearTimeout(waitTimer);
-  if (!prediction || requestedRevision !== revision || !config.enabled) {
+  if (
+    !prediction ||
+    requestedRevision !== revision ||
+    !config.enabled ||
+    learningClearPending
+  ) {
     if (!deadline)
       notify(
         observed || { inferenceId: null, source: "none", cacheAgeMs: null },
@@ -538,9 +629,16 @@ export function scheduleSmartRanking(): void {
 }
 
 async function refreshRanking(): Promise<void> {
+  const requestedLearningRevision = learningDataRevision;
   await initialize();
   await observationQueue;
-  if (!config.enabled || refreshing) return;
+  if (
+    !config.enabled ||
+    learningClearPending ||
+    refreshing ||
+    requestedLearningRevision !== learningDataRevision
+  )
+    return;
   refreshing = true;
   const requestedRevision = revision;
   const requestConfig = { ...config };
@@ -584,7 +682,12 @@ async function refreshRanking(): Promise<void> {
     };
   } finally {
     refreshing = false;
-    if (requestedRevision !== revision && config.enabled)
+    if (
+      requestedRevision !== revision &&
+      config.enabled &&
+      !learningClearPending &&
+      requestedLearningRevision === learningDataRevision
+    )
       scheduleSmartRanking();
   }
 }
@@ -595,7 +698,11 @@ async function requestPrediction(
   requestedRevision: number,
   onInference?: (trace: IInferenceTrace) => void
 ): Promise<ICachedRanking | undefined> {
-  while (config.enabled && requestedRevision === revision) {
+  while (
+    config.enabled &&
+    !learningClearPending &&
+    requestedRevision === revision
+  ) {
     const previous = getCachedPrediction(plan);
     if (previous) {
       if (onInference) safelyObserve(onInference, predictionTrace(previous));
@@ -661,13 +768,19 @@ async function requestPrediction(
     flight = next;
     controller = next.controller;
     const requestConfig = { ...config };
+    const requestedLearningRevision = learningDataRevision;
     next.promise = Promise.resolve()
       .then(() => runPrediction(next, requestConfig, plan))
       .finally(() => {
         next.observers.clear();
         if (flight === next) flight = undefined;
         if (controller === next.controller) controller = undefined;
-        if (config.enabled) scheduleSmartRanking();
+        if (
+          config.enabled &&
+          !learningClearPending &&
+          requestedLearningRevision === learningDataRevision
+        )
+          scheduleSmartRanking();
       });
     return next.promise;
   }
@@ -720,7 +833,12 @@ async function runPrediction(
   try {
     const origin = getRankingPermissionOrigin(requestConfig);
     const granted = await chrome.permissions.contains({ origins: [origin] });
-    if (request.revision !== revision || request.preempted || !config.enabled)
+    if (
+      request.revision !== revision ||
+      request.preempted ||
+      !config.enabled ||
+      learningClearPending
+    )
       return;
     if (!requestConfig.apiKey || !granted) {
       cache.clear();
@@ -765,7 +883,12 @@ async function runPrediction(
       result,
     });
     inferenceFinished = true;
-    if (request.revision !== revision || request.preempted || !config.enabled)
+    if (
+      request.revision !== revision ||
+      request.preempted ||
+      !config.enabled ||
+      learningClearPending
+    )
       return;
     const prediction: ICachedRanking = {
       provider: requestConfig.provider,
@@ -802,7 +925,12 @@ async function runPrediction(
           error instanceof RankingRequestError ? error.httpStatus : null,
       });
     }
-    if (request.revision !== revision || request.preempted) return;
+    if (
+      request.revision !== revision ||
+      request.preempted ||
+      learningClearPending
+    )
+      return;
     handleRequestError(error, request.revision);
   } finally {
     if (timeout !== undefined) clearTimeout(timeout);
@@ -859,12 +987,12 @@ async function observeTab(
   activationEvent = false
 ): Promise<void> {
   await initialize();
-  if (!config.enabled) return;
+  if (!config.enabled || learningClearPending) return;
   try {
     const tab = await chrome.tabs.get(tabId);
     if (!activationEvent && !tab.active) return;
     const window = await chrome.windows.get(tab.windowId);
-    if (!window.focused) return;
+    if (!window.focused || learningClearPending) return;
     relations.recordVisit(tab);
     const page = getPublicTabMetadata(tab);
     if (page) recordVisit(tabId, page.domain);
@@ -920,10 +1048,16 @@ function recordVisit(tabId: number, domain: string): void {
 
 /** Serialize browser events so activation and navigation observations keep their order. */
 function queueObservation(action: () => void | Promise<void>): void {
+  const requestedLearningRevision = learningDataRevision;
   observationQueue = observationQueue
     .then(async () => {
       await initialize();
-      if (!config.enabled) return;
+      if (
+        !config.enabled ||
+        learningClearPending ||
+        requestedLearningRevision !== learningDataRevision
+      )
+        return;
       await action();
       persistRelations();
     })

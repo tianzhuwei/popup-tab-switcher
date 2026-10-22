@@ -3,7 +3,7 @@ import { webcrypto } from "crypto";
 import "fake-indexeddb/auto";
 import { openDB } from "idb";
 import { ActivityRepository } from "./repository";
-import { ActivityStorageError } from "./database";
+import { ACTIVITY_DATABASE_VERSION, ActivityStorageError } from "./database";
 import type {
   IActivityControl,
   IBehaviorEvent,
@@ -539,7 +539,7 @@ describe("Activity IndexedDB foundation", () => {
     const name = `version-${sequence++}`;
     const repo = create({ name });
     const initial = await repo.initialize();
-    const upgraded = await openDB(name, 2);
+    const upgraded = await openDB(name, ACTIVITY_DATABASE_VERSION + 1);
     await assert.rejects(
       repo.getControl(),
       (error: unknown) =>

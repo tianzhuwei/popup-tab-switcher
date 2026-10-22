@@ -31,6 +31,13 @@ import type {
   IActivityReceipt,
   IActivityConfigRevision,
 } from "./contracts";
+import type {
+  IDiagnosticListRequest,
+  IDiagnosticList,
+  IDiagnosticDetail,
+  IDiagnosticStatus,
+  IDecisionSummary,
+} from "./diagnostics/contracts";
 import { DEFAULT_ACTIVITY_LIMITS, maintainActivity } from "./retention";
 
 interface IRepositoryOptions {
@@ -229,7 +236,8 @@ export class ActivityRepository {
     }
   }
 
-  async clearLearningData(): Promise<IActivityControl> {
+  async clearLearningData(expectedEpoch?: string): Promise<IActivityControl> {
+    if (expectedEpoch !== undefined) diagnosticIdentifier(expectedEpoch);
     const db = await this.connection();
     const secret = await createIdentitySecret();
     const tx = db.transaction(ALL_ACTIVITY_STORES, "readwrite");
@@ -238,6 +246,8 @@ export class ActivityRepository {
       const previous = (await tx
         .objectStore("meta")
         .get("control")) as IActivityControl;
+      if (expectedEpoch !== undefined && previous.dataEpoch !== expectedEpoch)
+        throw new ActivityStorageError("conflict");
       const now = this.now();
       const control: IActivityControl = {
         ...previous,
@@ -776,6 +786,446 @@ export class ActivityRepository {
     if (!stored) return;
     const { __bytes, __mergedIds, ...record } = stored;
     return record as unknown as IActivityRecords[S];
+  }
+
+  /** Bounded decision scan. Cursor advances even when a sparse filter matches nothing. */
+  async queryDiagnostics(
+    request: IDiagnosticListRequest
+  ): Promise<IDiagnosticList> {
+    request = validateDiagnosticRequest(request);
+    const { query, cursor: after } = request;
+    const limit = request.limit || 30;
+    const db = await this.connection();
+    const tx = db.transaction([
+      "meta",
+      "decisions",
+      "predictions",
+      "presentations",
+      "outcomes",
+      "logs",
+    ]);
+    void tx.done.catch(() => {});
+    try {
+      const control = (await tx
+        .objectStore("meta")
+        .get("control")) as IActivityControl;
+      const items: IDecisionSummary[] = [];
+      let scanned = 0;
+      let nextCursor: IDiagnosticList["nextCursor"] = null;
+      const matches = async (record: IDecisionRecord) => {
+        if (
+          record.dataEpoch !== control.dataEpoch ||
+          (query.from !== undefined && record.attemptedAt < query.from) ||
+          (query.to !== undefined && record.attemptedAt > query.to) ||
+          (after &&
+            (record.attemptedAt > after.attemptedAt ||
+              (record.attemptedAt === after.attemptedAt &&
+                record.decisionId >= after.decisionId)))
+        )
+          return;
+        const references = new Set(record.inferenceIds.slice(0, 8));
+        record.inferenceLinks
+          .slice(0, 8)
+          .forEach((link) => references.add(link.inferenceId));
+        if (query.inferenceId || query.code) {
+          let reference = await tx
+            .objectStore("presentations")
+            .index("decisionInference")
+            .openKeyCursor(
+              IDBKeyRange.bound(
+                [record.decisionId, ""],
+                [record.decisionId, "\uffff"]
+              ),
+              "nextunique"
+            );
+          for (let scanned = 0; reference && scanned < 128; scanned++) {
+            references.add((reference.key as [string, string])[1]);
+            reference = await reference.continue();
+          }
+        }
+        if (query.inferenceId && !references.has(query.inferenceId)) return;
+        if (query.code) {
+          const directLog = await tx
+            .objectStore("logs")
+            .index("decisionCode")
+            .get([record.decisionId, query.code]);
+          let codeMatches = directLog?.dataEpoch === control.dataEpoch;
+          for (const id of references) {
+            if (codeMatches) break;
+            const prediction = await tx.objectStore("predictions").get(id);
+            if (
+              prediction?.dataEpoch === control.dataEpoch &&
+              prediction.errorCode === query.code
+            ) {
+              codeMatches = true;
+            } else {
+              const inferenceLog = await tx
+                .objectStore("logs")
+                .index("inferenceCode")
+                .get([id, query.code]);
+              codeMatches = inferenceLog?.dataEpoch === control.dataEpoch;
+            }
+          }
+          if (!codeMatches) return;
+        }
+        const outcome = await tx.objectStore("outcomes").get(record.decisionId);
+        const current = record.contextSnapshot.current;
+        items.push({
+          decisionId: record.decisionId,
+          attemptedAt: record.attemptedAt,
+          trigger: record.trigger,
+          state: record.state,
+          title: typeof current?.title === "string" ? current.title : null,
+          domain: typeof current?.domain === "string" ? current.domain : null,
+          candidateCount: record.candidateCount,
+          completeness: record.completeness,
+          missingReasons: record.missingReasons
+            .filter((reason) => typeof reason === "string")
+            .slice(0, 32),
+          outcome:
+            outcome?.dataEpoch === control.dataEpoch ? outcome.kind : null,
+          activationStatus:
+            outcome?.dataEpoch === control.dataEpoch
+              ? outcome.activationStatus
+              : null,
+        });
+      };
+      if (query.decisionId) {
+        const record = await tx.objectStore("decisions").get(query.decisionId);
+        if (record) {
+          scanned++;
+          await matches(record);
+        }
+      } else {
+        const lower: [number, string] = [query.from ?? 0, ""];
+        const upper: [number, string] =
+          after && (query.to === undefined || after.attemptedAt <= query.to)
+            ? [after.attemptedAt, after.decisionId]
+            : [query.to ?? Number.MAX_SAFE_INTEGER, "\uffff"];
+        if (upper[0] >= lower[0]) {
+          const upperOpen =
+            !!after &&
+            upper[0] === after.attemptedAt &&
+            upper[1] === after.decisionId;
+          let cursor = await tx
+            .objectStore("decisions")
+            .index("attemptedId")
+            .openCursor(
+              IDBKeyRange.bound(lower, upper, false, upperOpen),
+              "prev"
+            );
+          let last: IDiagnosticList["nextCursor"] = null;
+          while (cursor && scanned < 200 && items.length < limit) {
+            const record = cursor.value;
+            scanned++;
+            last = {
+              attemptedAt: record.attemptedAt,
+              decisionId: record.decisionId,
+            };
+            await matches(record);
+            cursor = await cursor.continue();
+          }
+          nextCursor = cursor ? last : null;
+        }
+      }
+      await tx.done;
+      return { dataEpoch: control.dataEpoch, items, nextCursor, scanned };
+    } catch (error) {
+      await abortTransaction(tx);
+      throw storageError(error);
+    }
+  }
+
+  /** One readonly snapshot, including expired references and limited replay evidence. */
+  async getDiagnosticDetail(
+    decisionId: string,
+    dataEpoch: string
+  ): Promise<IDiagnosticDetail | null> {
+    diagnosticIdentifier(decisionId);
+    diagnosticIdentifier(dataEpoch);
+    const db = await this.connection();
+    const tx = db.transaction([
+      "meta",
+      "decisions",
+      "predictions",
+      "presentations",
+      "outcomes",
+      "logs",
+    ]);
+    void tx.done.catch(() => {});
+    try {
+      const control = (await tx
+        .objectStore("meta")
+        .get("control")) as IActivityControl;
+      if (dataEpoch !== control.dataEpoch)
+        throw new ActivityStorageError("conflict");
+      const stored = await tx.objectStore("decisions").get(decisionId);
+      if (!stored || stored.dataEpoch !== dataEpoch) {
+        await tx.done;
+        return null;
+      }
+      const decision = diagnosticRecord("decisions", stored);
+      const missing = new Set(decision.missingReasons);
+      const storedOutcome = await tx.objectStore("outcomes").get(decisionId);
+      const outcome =
+        storedOutcome?.dataEpoch === dataEpoch
+          ? diagnosticRecord("outcomes", storedOutcome)
+          : null;
+      const presentations: IPresentationRecord[] = [];
+      const predictions: IInferenceRecord[] = [];
+      const logs: IDiagnosticLog[] = [];
+      let truncated = false;
+      // Reserve bounded marker space while adding records one at a time. Avoid
+      // materializing 128 full presentation snapshots before applying the budget.
+      const maximumBytes = 2 * 1024 * 1024;
+      let bytes = logicalBytes({
+        dataEpoch,
+        decision,
+        predictions,
+        presentations,
+        outcome,
+        logs,
+        missing: [...missing],
+        truncated,
+      });
+      const accept = <T>(items: T[], record: T) => {
+        const extra = logicalBytes(record) + (items.length ? 1 : 0);
+        if (bytes + extra > maximumBytes - 64 * 1024) {
+          truncated = true;
+          missing.add("detail_byte_budget");
+          return false;
+        }
+        bytes += extra;
+        items.push(record);
+        return true;
+      };
+      const references = new Set(decision.inferenceIds);
+      decision.inferenceLinks.forEach((link) =>
+        references.add(link.inferenceId)
+      );
+      let reference = await tx
+        .objectStore("presentations")
+        .index("decisionInference")
+        .openKeyCursor(
+          IDBKeyRange.bound([decisionId, ""], [decisionId, "\uffff"]),
+          "nextunique"
+        );
+      for (let scanned = 0; reference && scanned < 128; scanned++) {
+        references.add((reference.key as [string, string])[1]);
+        reference = await reference.continue();
+      }
+      for (const id of references) {
+        const prediction = await tx.objectStore("predictions").get(id);
+        if (prediction?.dataEpoch === dataEpoch) {
+          if (
+            !accept(predictions, diagnosticRecord("predictions", prediction))
+          ) {
+            missing.add("predictions_truncated");
+            missing.add(`prediction_missing:${id}`);
+          }
+        } else missing.add(`prediction_missing:${id}`);
+      }
+      let presentationCursor = await tx
+        .objectStore("presentations")
+        .index("decisionId")
+        .openCursor(decisionId);
+      for (let scanned = 0; presentationCursor && scanned < 128; scanned++) {
+        if (presentationCursor.value.dataEpoch === dataEpoch) {
+          const presentation = diagnosticRecord(
+            "presentations",
+            presentationCursor.value
+          );
+          if (!accept(presentations, presentation)) {
+            missing.add("presentations_truncated");
+            missing.add(`presentation_missing:${presentation.displayRevision}`);
+          }
+        }
+        presentationCursor = await presentationCursor.continue();
+      }
+      if (presentationCursor) {
+        truncated = true;
+        missing.add("presentations_truncated");
+      }
+      if (!outcome) missing.add("outcome_missing");
+      if (!presentations.length) missing.add("presentation_missing");
+      if (decision.snapshotTruncated)
+        missing.add("candidate_snapshot_truncated");
+      if (presentations.length) missing.add("rendered_list_only");
+      if (presentations.some((p) => p.listTruncated))
+        missing.add("rendered_list_truncated");
+      for (const revision of [
+        decision.finalDisplayRevision,
+        outcome?.displayRevision,
+      ]) {
+        if (
+          revision != null &&
+          !presentations.some((p) => p.displayRevision === revision)
+        )
+          missing.add(`presentation_missing:${revision}`);
+      }
+      const target = outcome?.requestedTabKey;
+      if (target) {
+        if (!decision.candidates.some((c) => c.tabKey === target))
+          missing.add("target_outside_snapshot");
+        const knownIncluded = predictions.some((p) =>
+          Object.values(p.criteriaSnapshot.tabKeys).includes(target)
+        );
+        if (!knownIncluded) {
+          if (
+            !predictions.length ||
+            [...references].some(
+              (id) => !predictions.some((p) => p.inferenceId === id)
+            ) ||
+            missing.has("presentations_truncated")
+          ) {
+            missing.add("target_model_membership_unknown");
+          } else missing.add("target_outside_model_candidates");
+        }
+      }
+      const logIds = new Set<string>();
+      const addLogs = async (
+        index: "decisionId" | "inferenceId",
+        key: string
+      ) => {
+        let cursor = await tx.objectStore("logs").index(index).openCursor(key);
+        while (cursor) {
+          if (
+            cursor.value.dataEpoch === dataEpoch &&
+            !logIds.has(cursor.value.logId)
+          ) {
+            if (logs.length >= 200) {
+              truncated = true;
+              missing.add("logs_truncated");
+              break;
+            }
+            logIds.add(cursor.value.logId);
+            if (!accept(logs, diagnosticRecord("logs", cursor.value))) {
+              missing.add("logs_truncated");
+              break;
+            }
+          }
+          cursor = await cursor.continue();
+        }
+      };
+      await addLogs("decisionId", decisionId);
+      for (const id of references) {
+        if (missing.has("logs_truncated")) break;
+        await addLogs("inferenceId", id);
+      }
+      logs.sort(
+        (a, b) => a.occurredAt - b.occurredAt || a.logId.localeCompare(b.logId)
+      );
+      await tx.done;
+      const result = {
+        dataEpoch,
+        decision,
+        predictions,
+        presentations,
+        outcome,
+        logs,
+        missing: [...missing],
+        truncated,
+      };
+      // The normal admission reserve covers markers. Retain this final guard so
+      // larger historical marker sets can never exceed the response budget.
+      while (
+        logicalBytes(result) > maximumBytes &&
+        (logs.length || presentations.length || predictions.length)
+      ) {
+        result.truncated = true;
+        missing.add("detail_byte_budget");
+        if (logs.length) {
+          logs.pop();
+          missing.add("logs_truncated");
+        } else if (presentations.length) {
+          const presentation = presentations.pop()!;
+          missing.add("presentations_truncated");
+          missing.add(`presentation_missing:${presentation.displayRevision}`);
+        } else {
+          const prediction = predictions.pop()!;
+          missing.add("predictions_truncated");
+          missing.add(`prediction_missing:${prediction.inferenceId}`);
+          if (
+            target &&
+            !predictions.some((p) =>
+              Object.values(p.criteriaSnapshot.tabKeys).includes(target)
+            )
+          ) {
+            missing.delete("target_outside_model_candidates");
+            missing.add("target_model_membership_unknown");
+          }
+        }
+        result.missing = [...missing];
+      }
+      return result;
+    } catch (error) {
+      await abortTransaction(tx);
+      throw storageError(error);
+    }
+  }
+
+  /** Logical bytes are approximate serialized record sizes, not physical IndexedDB usage. */
+  async getDiagnosticStatus(): Promise<
+    Pick<
+      IDiagnosticStatus,
+      | "control"
+      | "usage"
+      | "limits"
+      | "earliestDecisionAt"
+      | "averageDecisionBytes"
+      | "p95DecisionBytes"
+      | "maintenanceError"
+    >
+  > {
+    const db = await this.connection();
+    const tx = db.transaction(["meta", "decisions"]);
+    void tx.done.catch(() => {});
+    try {
+      const control = (await tx
+        .objectStore("meta")
+        .get("control")) as IActivityControl;
+      const usage = (await tx
+        .objectStore("meta")
+        .get("usage")) as IActivityUsage;
+      const earliest = await tx
+        .objectStore("decisions")
+        .index("attemptedAt")
+        .openKeyCursor();
+      await tx.done;
+      const samples = usage.decisionSizeSample
+        .slice(0, 256)
+        .map((sample) => sample.bytes)
+        .sort((a, b) => a - b);
+      return {
+        control: pickScalars(
+          control,
+          "key schemaVersion dataEpoch collectionRevision collectionEnabled identityVersion createdAt updatedAt observationSeq"
+        ) as unknown as IActivityControl,
+        usage: {
+          ...pickScalars(
+            usage,
+            "key logicalBytes updatedAt cleanupPending decisionBytesTotal producerCleanupCursor"
+          ),
+          counts: pickScalars(usage.counts, ACTIVITY_STORES.join(" ")),
+          evicted: scalarMap(usage.evicted, "number", 64),
+          decisionSizeSample: usage.decisionSizeSample
+            .slice(0, 256)
+            .map((sample) => pickScalars(sample, "decisionId bytes")),
+        } as unknown as IActivityUsage,
+        limits: { ...this.limits },
+        earliestDecisionAt: earliest ? Number(earliest.key) : null,
+        averageDecisionBytes: usage.counts.decisions
+          ? usage.decisionBytesTotal / usage.counts.decisions
+          : null,
+        p95DecisionBytes: samples.length
+          ? samples[Math.ceil(samples.length * 0.95) - 1]
+          : null,
+        maintenanceError: this.getMaintenanceError(),
+      };
+    } catch (error) {
+      await abortTransaction(tx);
+      throw storageError(error);
+    }
   }
 
   /** Read-only recovery candidates. Ownership verification belongs to C2. */
@@ -1525,4 +1975,215 @@ async function abortTransaction(tx: {
     /* A failed request may already have aborted it. */
   }
   await tx.done.catch(() => {});
+}
+
+function diagnosticIdentifier(value: unknown): asserts value is string {
+  if (
+    typeof value !== "string" ||
+    !/^[a-z0-9][a-z0-9._:-]{0,127}$/i.test(value)
+  )
+    throw new ActivityStorageError("invalid_record");
+}
+
+function validateDiagnosticRequest(
+  value: IDiagnosticListRequest
+): IDiagnosticListRequest {
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    throw new ActivityStorageError("invalid_record");
+  assertFields(value, "query cursor limit");
+  if (
+    !value.query ||
+    typeof value.query !== "object" ||
+    Array.isArray(value.query)
+  )
+    throw new ActivityStorageError("invalid_record");
+  assertFields(value.query, "from to decisionId inferenceId code");
+  const { query, cursor, limit } = value;
+  const timestamp = (time: unknown) => {
+    if (typeof time !== "number" || !Number.isSafeInteger(time) || time < 0)
+      throw new ActivityStorageError("invalid_record");
+  };
+  if (query.from !== undefined) timestamp(query.from);
+  if (query.to !== undefined) timestamp(query.to);
+  if (
+    query.from !== undefined &&
+    query.to !== undefined &&
+    query.from > query.to
+  )
+    throw new ActivityStorageError("invalid_record");
+  if (query.decisionId !== undefined) diagnosticIdentifier(query.decisionId);
+  if (query.inferenceId !== undefined) diagnosticIdentifier(query.inferenceId);
+  if (
+    query.code !== undefined &&
+    (typeof query.code !== "string" ||
+      !/^[a-z][a-z0-9_]{0,63}$/i.test(query.code))
+  )
+    throw new ActivityStorageError("invalid_record");
+  if (
+    limit !== undefined &&
+    (!Number.isSafeInteger(limit) || limit < 1 || limit > 50)
+  )
+    throw new ActivityStorageError("invalid_record");
+  if (cursor !== undefined) {
+    if (!cursor || typeof cursor !== "object" || Array.isArray(cursor))
+      throw new ActivityStorageError("invalid_record");
+    assertFields(cursor, "attemptedAt decisionId");
+    timestamp(cursor.attemptedAt);
+    diagnosticIdentifier(cursor.decisionId);
+    if (
+      (query.from !== undefined && cursor.attemptedAt < query.from) ||
+      (query.to !== undefined && cursor.attemptedAt > query.to)
+    )
+      throw new ActivityStorageError("invalid_record");
+  }
+  return {
+    query: { ...query },
+    ...(cursor ? { cursor: { ...cursor } } : {}),
+    ...(limit !== undefined ? { limit } : {}),
+  };
+}
+
+/** Read projections never spread stored objects, including their nested objects. */
+function pickScalars(
+  value: object,
+  fields: string
+): Record<string, string | number | boolean | null> {
+  const source = value as Record<string, unknown>;
+  const result: Record<string, string | number | boolean | null> = {};
+  for (const key of fields.split(" ")) {
+    const scalar = source[key];
+    if (
+      scalar === null ||
+      typeof scalar === "string" ||
+      typeof scalar === "boolean" ||
+      (typeof scalar === "number" && Number.isFinite(scalar))
+    )
+      result[key] = scalar;
+  }
+  return result;
+}
+
+function scalarMap(
+  value: object | null,
+  kind: "string" | "number",
+  limit = 200
+): Record<string, string | number> | null {
+  if (!value) return null;
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(
+        ([key, scalar]) =>
+          /^[a-z0-9][a-z0-9._:-]{0,127}$/i.test(key) &&
+          !/^(?:url|pendingUrl|endpoint|headers|authorization|apiKey|key|body|html|message|payload|secret|constructor|prototype)$/i.test(
+            key
+          ) &&
+          typeof scalar === kind &&
+          (kind !== "number" || Number.isFinite(scalar))
+      )
+      .slice(0, limit)
+  );
+}
+
+function diagnosticRecord<
+  S extends "decisions" | "predictions" | "presentations" | "outcomes" | "logs"
+>(store: S, value: IActivityRecords[S]): IActivityRecords[S] {
+  const clean: Record<string, unknown> = pickScalars(
+    value,
+    `${BASE_FIELDS} ${RECORD_FIELDS[store]}`
+  );
+  const strings = (items: string[], limit = 200) =>
+    items.filter((item) => typeof item === "string").slice(0, limit);
+  const page = (item: object | null) =>
+    item && pickScalars(item, "pageKey title domain");
+  const versions = (item: object) =>
+    pickScalars(
+      item,
+      "extensionVersion featureVersion policyVersion questionVersion identityVersion"
+    );
+  if (store === "decisions") {
+    const decision = value as IDecisionRecord;
+    clean.scope = pickScalars(decision.scope, "allWindows windowId");
+    clean.pinnedTabKeys = strings(decision.pinnedTabKeys);
+    clean.contextSnapshot = {
+      current: page(decision.contextSnapshot.current),
+      recentVisits: decision.contextSnapshot.recentVisits
+        .slice(0, 200)
+        .map(page),
+      localTime: pickScalars(
+        decision.contextSnapshot.localTime,
+        "hour weekday"
+      ),
+      mruTabKeys: strings(decision.contextSnapshot.mruTabKeys),
+    };
+    clean.candidates = decision.candidates.slice(0, 200).map((candidate) => ({
+      ...pickScalars(
+        candidate,
+        "tabKey pageKey title domain mruRank eligibleForPrediction eligibilityReason includedInModel criterionId"
+      ),
+      protectedReasons: strings(candidate.protectedReasons, 3),
+      features: pickScalars(candidate.features, FEATURE_FIELDS),
+    }));
+    clean.versions = versions(decision.versions);
+    clean.inferenceLinks = decision.inferenceLinks
+      .slice(0, 8)
+      .map((link) =>
+        pickScalars(
+          link,
+          "inferenceId status cacheAgeMs displayRevision reason"
+        )
+      );
+    clean.inferenceIds = strings(decision.inferenceIds, 8);
+    clean.missingReasons = strings(decision.missingReasons, 32);
+  } else if (store === "predictions") {
+    const prediction = value as IInferenceRecord;
+    clean.versions = versions(prediction.versions);
+    clean.stateSnapshot = {
+      current: page(prediction.stateSnapshot.current),
+      localTime: pickScalars(
+        prediction.stateSnapshot.localTime,
+        "hour weekday"
+      ),
+      recentVisits: prediction.stateSnapshot.recentVisits
+        .slice(0, 200)
+        .map(page),
+      candidates: prediction.stateSnapshot.candidates
+        .slice(0, 20)
+        .map((candidate) =>
+          pickScalars(candidate, `id title domain recentRank ${FEATURE_FIELDS}`)
+        ),
+    };
+    clean.criteriaSnapshot = {
+      choices: scalarMap(prediction.criteriaSnapshot.choices, "string", 20),
+      tabKeys: scalarMap(prediction.criteriaSnapshot.tabKeys, "string", 20),
+    };
+    clean.rawProbabilities = scalarMap(prediction.rawProbabilities, "number");
+    clean.acceptedProbabilities = scalarMap(
+      prediction.acceptedProbabilities,
+      "number"
+    );
+  } else if (store === "presentations") {
+    const presentation = value as IPresentationRecord;
+    clean.orderedTabKeys = strings(presentation.orderedTabKeys);
+    clean.protectedReasonsByTab = Object.fromEntries(
+      Object.entries(presentation.protectedReasonsByTab)
+        .filter(([key]) => /^[a-z0-9][a-z0-9._:-]{0,127}$/i.test(key))
+        .slice(0, 200)
+        .map(([key, reasons]) => [key, strings(reasons, 3)])
+    );
+    clean.displayProbabilities = scalarMap(
+      presentation.displayProbabilities,
+      "number"
+    );
+  } else if (store === "outcomes") {
+    clean.exclusionReasons = strings(
+      (value as IDecisionOutcome).exclusionReasons,
+      32
+    );
+  } else if (store === "logs") {
+    clean.safeDetails = pickScalars(
+      (value as IDiagnosticLog).safeDetails,
+      "httpStatus cacheAgeMs candidateCount elapsedMs attempt mismatch reason"
+    );
+  }
+  return clean as unknown as IActivityRecords[S];
 }

@@ -24,6 +24,10 @@ const conf = {
       import: "./src/app/preview/index.ts",
       filename: "preview/index.js",
     },
+    diagnostics: {
+      import: "./src/app/diagnostics/index.ts",
+      filename: "diagnostics/index.js",
+    },
   },
 
   output: {
@@ -141,6 +145,10 @@ module.exports = (env) => {
       {
         from: "src/app/preview/index.html",
         to: "preview",
+      },
+      {
+        from: "src/app/diagnostics/index.html",
+        to: "diagnostics",
       },
       {
         from: "src/ui/theme/global-styles/",

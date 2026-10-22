@@ -6,7 +6,7 @@ import type {
 } from "./contracts";
 
 export const ACTIVITY_DATABASE_NAME = "popup-tab-switcher-activity";
-export const ACTIVITY_DATABASE_VERSION = 1;
+export const ACTIVITY_DATABASE_VERSION = 2;
 export const ACTIVITY_STORES: ActivityStore[] = [
   "events",
   "pages",
@@ -74,56 +74,76 @@ export function openActivityDatabase(
       reject(new ActivityStorageError("unavailable"));
     }, 3000);
     const opening = openDB<IActivityDatabase>(name, ACTIVITY_DATABASE_VERSION, {
-      upgrade(db) {
-        const events = db.createObjectStore("events", { keyPath: "eventId" });
-        events.createIndex("occurredAt", "occurredAt");
-        events.createIndex(
-          "producer",
-          ["runtimeSessionId", "producerId", "producerSeq"],
-          { unique: true }
-        );
-        events.createIndex("tabTime", ["tabKey", "occurredAt"]);
-        db.createObjectStore("pages", { keyPath: "pageKey" }).createIndex(
-          "lastSeenAt",
-          "lastSeenAt"
-        );
-        const decisions = db.createObjectStore("decisions", {
-          keyPath: "decisionId",
-        });
-        decisions.createIndex("attemptedAt", "attemptedAt");
-        decisions.createIndex("state", "state");
-        decisions.createIndex("stateTime", ["state", "attemptedAt"]);
-        decisions.createIndex("ownerTime", ["ownerTabKey", "attemptedAt"]);
-        decisions.createIndex("inferenceIds", "inferenceIds", {
-          multiEntry: true,
-        });
-        const predictions = db.createObjectStore("predictions", {
-          keyPath: "inferenceId",
-        });
-        predictions.createIndex("startedAt", "startedAt");
-        predictions.createIndex("status", "status");
-        predictions.createIndex("contextTime", ["contextKey", "startedAt"]);
-        const presentations = db.createObjectStore("presentations", {
-          keyPath: ["decisionId", "displayRevision"],
-        });
-        presentations.createIndex("decisionId", "decisionId");
-        presentations.createIndex("renderedAt", "renderedAt");
-        presentations.createIndex("inferenceId", "inferenceId");
-        const outcomes = db.createObjectStore("outcomes", {
-          keyPath: "decisionId",
-        });
-        outcomes.createIndex("endedAt", "endedAt");
-        outcomes.createIndex("kind", "kind");
-        const logs = db.createObjectStore("logs", { keyPath: "logId" });
-        logs.createIndex("occurredAt", "occurredAt");
-        logs.createIndex("decisionId", "decisionId");
-        logs.createIndex("inferenceId", "inferenceId");
-        logs.createIndex("componentCode", ["component", "code"]);
-        logs.createIndex("mergedIds", "__mergedIds", {
-          multiEntry: true,
-          unique: true,
-        });
-        db.createObjectStore("meta", { keyPath: "key" });
+      upgrade(db, oldVersion, _newVersion, tx) {
+        if (oldVersion < 1) {
+          const events = db.createObjectStore("events", { keyPath: "eventId" });
+          events.createIndex("occurredAt", "occurredAt");
+          events.createIndex(
+            "producer",
+            ["runtimeSessionId", "producerId", "producerSeq"],
+            { unique: true }
+          );
+          events.createIndex("tabTime", ["tabKey", "occurredAt"]);
+          db.createObjectStore("pages", { keyPath: "pageKey" }).createIndex(
+            "lastSeenAt",
+            "lastSeenAt"
+          );
+          const decisions = db.createObjectStore("decisions", {
+            keyPath: "decisionId",
+          });
+          decisions.createIndex("attemptedAt", "attemptedAt");
+          decisions.createIndex("state", "state");
+          decisions.createIndex("stateTime", ["state", "attemptedAt"]);
+          decisions.createIndex("ownerTime", ["ownerTabKey", "attemptedAt"]);
+          decisions.createIndex("inferenceIds", "inferenceIds", {
+            multiEntry: true,
+          });
+          const predictions = db.createObjectStore("predictions", {
+            keyPath: "inferenceId",
+          });
+          predictions.createIndex("startedAt", "startedAt");
+          predictions.createIndex("status", "status");
+          predictions.createIndex("contextTime", ["contextKey", "startedAt"]);
+          const presentations = db.createObjectStore("presentations", {
+            keyPath: ["decisionId", "displayRevision"],
+          });
+          presentations.createIndex("decisionId", "decisionId");
+          presentations.createIndex("renderedAt", "renderedAt");
+          presentations.createIndex("inferenceId", "inferenceId");
+          const outcomes = db.createObjectStore("outcomes", {
+            keyPath: "decisionId",
+          });
+          outcomes.createIndex("endedAt", "endedAt");
+          outcomes.createIndex("kind", "kind");
+          const logs = db.createObjectStore("logs", { keyPath: "logId" });
+          logs.createIndex("occurredAt", "occurredAt");
+          logs.createIndex("decisionId", "decisionId");
+          logs.createIndex("inferenceId", "inferenceId");
+          logs.createIndex("componentCode", ["component", "code"]);
+          logs.createIndex("mergedIds", "__mergedIds", {
+            multiEntry: true,
+            unique: true,
+          });
+          db.createObjectStore("meta", { keyPath: "key" });
+        }
+        if (oldVersion < 2) {
+          tx.objectStore("decisions").createIndex("attemptedId", [
+            "attemptedAt",
+            "decisionId",
+          ]);
+          tx.objectStore("presentations").createIndex("decisionInference", [
+            "decisionId",
+            "inferenceId",
+          ]);
+          tx.objectStore("logs").createIndex("decisionCode", [
+            "decisionId",
+            "code",
+          ]);
+          tx.objectStore("logs").createIndex("inferenceCode", [
+            "inferenceId",
+            "code",
+          ]);
+        }
       },
       blocked() {
         blocked = true;

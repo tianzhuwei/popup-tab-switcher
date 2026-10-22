@@ -2,6 +2,7 @@ import { getActivityService } from "./service";
 import type { IActivityServices } from "./service";
 import type { IActivityControl, ICollectionToken } from "./contracts";
 import type { IRuntimeIdentity } from "./runtime";
+import { ActivityStorageError } from "./database";
 
 export interface IActivityContext {
   services: IActivityServices;
@@ -34,6 +35,7 @@ export class ActivityCollection {
   private hooks: ICollectionHooks = {};
   private items: IQueueItem[] = [];
   private running = false;
+  private clearing = false;
   private idle: (() => void)[] = [];
   private boundaries = new Set<() => void>();
   private status = { dropped: 0, failures: 0, code: null as string | null };
@@ -109,7 +111,8 @@ export class ActivityCollection {
         );
         if (!(await services.runtime.reconcileTabs(ids, control))) return;
         await this.hooks.recover?.(context);
-        if (generation === this.generation) this.context = context;
+        if (generation === this.generation && !this.clearing)
+          this.context = context;
       },
       () => {},
       true
@@ -119,7 +122,7 @@ export class ActivityCollection {
   request<T>(
     task: (context: IActivityContext) => Promise<T>
   ): Promise<T | null> {
-    if (!this.enabled) return Promise.resolve(null);
+    if (!this.enabled || this.clearing) return Promise.resolve(null);
     const generation = this.generation;
     return new Promise((resolve) => {
       this.enqueue(
@@ -183,6 +186,43 @@ export class ActivityCollection {
       () => {},
       true
     );
+  }
+
+  /** Explicit user action; invalidate old producers before either storage awaits. */
+  async clearLearningData(
+    dataEpoch: string,
+    clearLegacy: () => Promise<void>,
+    prepare?: () => Promise<void>
+  ): Promise<IActivityControl> {
+    if (this.clearing) throw new ActivityStorageError("conflict");
+    this.clearing = true;
+    let invalidated = false;
+    try {
+      const services = this.services || (await this.load());
+      if (!services) throw new ActivityStorageError("unavailable");
+      this.services = services;
+      const previous = await services.repository.getControl();
+      if (previous.dataEpoch !== dataEpoch)
+        throw new ActivityStorageError("conflict");
+      this.generation++;
+      this.context = null;
+      invalidated = true;
+      for (const reset of this.boundaries) {
+        try {
+          reset();
+        } catch {
+          this.fail();
+        }
+      }
+      await prepare?.();
+      const control = await services.repository.clearLearningData(dataEpoch);
+      await clearLegacy();
+      return control;
+    } finally {
+      this.clearing = false;
+      if (invalidated && this.initialized && this.enabled !== undefined)
+        this.configure(this.enabled);
+    }
   }
 
   private enqueue(
@@ -289,4 +329,12 @@ export function onActivityBoundary(reset: () => void): void {
 }
 export function getActivityCollectionStatus() {
   return collection.getStatus();
+}
+
+export function clearActivityLearningData(
+  dataEpoch: string,
+  clearLegacy: () => Promise<void>,
+  prepare?: () => Promise<void>
+): Promise<IActivityControl> {
+  return collection.clearLearningData(dataEpoch, clearLegacy, prepare);
 }
