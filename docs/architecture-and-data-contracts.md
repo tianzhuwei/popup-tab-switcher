@@ -1,6 +1,6 @@
 # 模块组织、功能接口与智能排序数据契约
 
-状态：**A、B1、B2、C1、C2、C3 已由用户验收；E1 离线评估工具已完成代码验证，实际效果分析待用户提供导出文件。线上算法尚未修改。** 更新时间：2026-10-22。稳定源码基线：`bf002b2`（`20261021.1`）；运行扩展继续为 `20261022.4`、C3 代码 `0a711b2`；E1 工具代码 `a744943`，详见 [实施进度](implementation-progress.md)。
+状态：**A、B1、B2、C1、C2、C3 已由用户验收；E1 离线评估工具已完成代码验证，实际效果分析待用户提供导出文件。线上算法尚未修改。** 更新时间：2026-10-22。本轮基础设施已合入 `master`；历史稳定源码基线：`bf002b2`（`20261021.1`，由标签保留）；运行扩展继续为 `20261022.4`、C3 代码 `0a711b2`；E1 工具代码 `a744943`，详见 [实施进度](implementation-progress.md)。
 
 本文是工程设计与后续执行参考，覆盖目标目录、功能接口、运行环境、状态归属、文件迁移、数据字段、存储生命周期、调试追踪和分阶段验收。`idea.md` 保留产品想法与算法研究；本文记录当前工程方案。
 
@@ -1050,10 +1050,10 @@ d-123  shortcut  首次显示 11:40:01.130
 ### 12.1 已建立的 Git 恢复点
 
 - 稳定标签：`stable/20261021.1`，指向 `bf002b2a21eee97e96415bcc8a9977956683b344`；用户已确认该版本实际可用。
-- 稳定目录：`/Users/didi/Documents/001-Code/002-Open/popup-tab-switcher`，保留 `master`，不在该目录开展本次重构。
-- 开发分支：`refactor/architecture`，从稳定标签建立。
-- 独立 worktree：`/Users/didi/Documents/001-Code/002-Open/popup-tab-switcher-dev`。工程设计、产品研究和实施进度在该分支提交，后续按批次记录。
-- worktree 与稳定目录共享 Git 对象和引用，各自有工作目录和暂存区；删除旧归档不影响标签及提交历史。
+- 当前源码目录：`/Users/didi/Documents/001-Code/002-Open/popup-tab-switcher`，分支为 `master`。用户确认基础设施阶段可合入后，已从 `bf002b2a21eee97e96415bcc8a9977956683b344` 快进合入 `43bc3851e53e467cf685e712df325c2383fb92c5`，保留全部 16 个开发提交。
+- 原开发分支 `refactor/architecture` 从稳定标签建立，合入后保留为源码引用，不再要求后续工作继续使用该分支。
+- 原独立 worktree `/Users/didi/Documents/001-Code/002-Open/popup-tab-switcher-dev` 已移除 Git 登记、源码和依赖；该路径仅保留 `build-dev/` 编译产物，避免改变现有调试扩展的加载路径。
+- 移除 worktree 不删除分支、标签或提交历史；原稳定源码仍可通过稳定标签查看或建立独立恢复目录。
 - 已按用户要求删除 `popup-tab-switcher-backups/2026-10-22-baseline-bf002b2/` 中的 bundle、源码归档、编译包及说明，并删除空父目录。不继续维护重复归档。
 - 本轮不推送远程。标签保护已提交源码，Chrome 中的 Key、权限、设置和运行数据不包含在 Git 中。
 
@@ -1061,33 +1061,42 @@ d-123  shortcut  首次显示 11:40:01.130
 
 | 项目         | 稳定版                                                         | 调试版                                               |
 | ------------ | -------------------------------------------------------------- | ---------------------------------------------------- |
-| 分支／恢复点 | master／stable/20261021.1                                      | refactor/architecture                                |
-| 工作目录     | popup-tab-switcher                                             | popup-tab-switcher-dev                               |
-| 构建目录     | /Applications/01-CrhomeExtension/TabPop，现有文件保持不变      | 当前 worktree 的 build-dev/                          |
+| 源码／恢复点 | stable/20261021.1，历史版本源码                                | master，已合入本轮基础设施                           |
+| 源码目录     | 按需从标签建立恢复目录                                         | popup-tab-switcher，当前主工作区                     |
+| 构建目录     | /Applications/01-CrhomeExtension/TabPop，现有文件保持不变      | 默认当前 checkout 的 build-dev/；原路径产物单独保留  |
 | 显示名称     | Popup Tab Switcher - Development，现有名称保持不变             | Popup Tab Switcher - Debug                           |
 | 扩展 ID      | meonejnmljcnoodabklmloagmnmcmlam，原配置标注；未在 Chrome 核验 | bopagidonhpcicfkpamamhbmooplcolk，由独立公开密钥计算 |
 | 配置与数据   | 原有存储保持不变                                               | 独立的权限、设置、Key、截图与运行数据；不自动复制    |
-| 重载         | 现有安装与稳定源码不修改                                       | 仅手动加载／重新加载，不打开浏览器，不监听原重载地址 |
+| 重载         | 现有安装保持不变                                               | 仅手动加载／重新加载，不打开浏览器，不监听原重载地址 |
 
-开发分支的 `npm run build:dev` 和 `npm start` 默认输出到当前检出的 `build-dev/`，不再写入稳定安装目录。调试 manifest 使用固定的公开 RSA key，使调试扩展 ID 在重新编译和工作目录变化后保持一致；该 key 不是模型 API Key，也不包含私钥。生产构建的 manifest 与打包方式保持原样，稳定源码版本保持 `20261021.1`；C1 开发源码及调试 manifest 递增为 `20261022.2`，其余 manifest 字段不变。今后每个交付测试的编译版本均更新版本号并注明代码提交，文档修订不单独触发新编译版本。
+`npm run build:dev` 和 `npm start` 默认输出到当前检出的 `build-dev/`，不再写入稳定安装目录。调试 manifest 使用固定的公开 RSA key，使调试扩展 ID 在重新编译和工作目录变化后保持一致；该 key 不是模型 API Key，也不包含私钥。生产构建的 manifest 与打包方式保持原样。历史稳定源码版本为 `20261021.1`，当前源码与保留的调试编译版为 C3 版本 `20261022.4`；E1 和本轮合并／文档更新不重编译扩展、不递增 manifest。今后每个交付测试的编译版本均更新版本号并注明代码提交，文档修订不单独触发新编译版本。
 
 独立 ID 允许安装两版扩展；日常稳定版与调试版优先使用不同的 Chrome 配置文件。同一配置文件中启用两版仍可能争用快捷键和网页捏合事件，Git 分支或独立 ID 不能自动消除这些冲突。本轮不加载任何扩展，也不复制稳定版设置或 Key。
 
-每个 worktree 使用独立的 `node_modules`，不以符号链接共用可变依赖目录。G1 使用 APFS 文件克隆复用现有依赖文件的磁盘数据块，各目录可独立修改；C1 仅在开发 worktree 新增锁定版本的 idb 与开发测试依赖 fake-indexeddb，没有改变稳定目录的依赖。换机器或依赖变化时，在开发 worktree 内按锁文件执行 `npm ci`。
+每个 checkout 使用独立的 `node_modules`，不以符号链接共用可变依赖目录。G1 使用 APFS 文件克隆复用现有依赖文件的磁盘数据块；C1 当时仅在开发 worktree 新增锁定版本的 idb 与开发测试依赖 fake-indexeddb，原依赖版本不变。合入后，主工作区依赖也需与当前锁文件保持一致；换机器或依赖变化时，在实际工作区内按锁文件执行 `npm ci`。
 
-调试编译命令在开发目录执行：
+后续调试编译命令在当前源码目录执行：
 
 ```bash
 npm run build:dev
 ```
 
-实际输出：`/Users/didi/Documents/001-Code/002-Open/popup-tab-switcher-dev/build-dev/`。需要时由用户手动加载并在扩展管理页重新加载；本文记录构建隔离，不代表已经通过浏览器功能验收。
+默认输出：`/Users/didi/Documents/001-Code/002-Open/popup-tab-switcher/build-dev/`。本轮未重新构建，也未覆盖主目录中已有的旧编译产物；当前已交付调试版仍保留在 `/Users/didi/Documents/001-Code/002-Open/popup-tab-switcher-dev/build-dev/`，共 21 个文件，父目录不再是 Git worktree。该目录是使用中的编译输出，不是重复源码归档。更换加载路径或重新加载均由用户手动进行；保留路径不代表本轮操作过 Chrome。
+
+后续交付若需继续更新原调试扩展路径，可在主源码目录显式指定输出路径，不修改默认构建配置：
+
+```bash
+npm run build:dev -- --output-path ../popup-tab-switcher-dev/build-dev
+```
+
+该命令仅用于后续获授权的编译交付，本轮未执行；不会自动加载或重新加载 Chrome，主目录中已有的旧 `build-dev/` 也不会随之迁移。
 
 ### 12.3 分批实施与恢复
 
-- 后续改动只在开发 worktree 的 `refactor/architecture` 分支进行，按进度表拆成可审查的提交；A、B1、B2 已验收，C1 已授权；未经后续授权不开始 C2／C3／E 阶段。
-- 稳定标签和 master 暂时保留原提交，不移动标签，不覆盖安装目录，不合并未验收的开发结果。
-- 需要查看稳定源码时，直接使用稳定目录；需要独立恢复目录时，从仓库中执行：
+- 当前 `master` 为本轮基础设施的后续开发起点；新需求从当前 `master` 建立任务分支，必要时另建独立 worktree，按进度表拆成可审查的提交。
+- A、B1、B2、C1、C2、C3 已验收并按本次授权合入；E1 工具代码与合成验证完成，真实数据分析仍待导出，后续线上算法调整另行讨论。
+- 不移动历史稳定标签，不自动覆盖稳定安装目录，不把源码合入等同于扩展更新、浏览器测试或数据迁移。
+- 需要查看历史稳定源码时使用 `stable/20261021.1`；需要独立恢复目录时，从仓库中执行：
 
 ```bash
 git worktree add --detach ../popup-tab-switcher-recovery stable/20261021.1

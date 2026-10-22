@@ -127,13 +127,16 @@ Version in `src/app/manifest.json` follows `YYYYMMDD.N` format:
 
 ## Build Output
 
+- `master` in the primary `popup-tab-switcher` checkout contains the accepted infrastructure work. Start future task branches from current `master`; the former `refactor/architecture` worktree is retired.
 - `build-dev/` — checkout-local debug output with a dedicated extension ID
-- `/Applications/01-CrhomeExtension/TabPop` — existing stable installation; do not overwrite from this branch
+- `../popup-tab-switcher-dev/build-dev/` — retained compiled debug output only, preserving the existing unpacked-extension path; its parent is no longer a Git worktree
+- To explicitly update that retained debug output from the primary checkout, use `npm run build:dev -- --output-path ../popup-tab-switcher-dev/build-dev`; the default remains checkout-local and existing primary build output is not migrated automatically
+- `/Applications/01-CrhomeExtension/TabPop` — existing stable installation; do not overwrite without explicit authorization
 - `build-prod_<timestamp>/` — production build and ZIP archive (gitignored)
 - Debug builds use the name `Popup Tab Switcher - Debug` and a fixed public manifest key, separate from the stable extension
 - Builds never open Chrome or automatically reload extensions; loading and reloading are manual
 - Prefer a separate Chrome profile for debug to avoid shortcut and pinch gesture conflicts
-- Keep this worktree's dependencies independent; do not symlink `node_modules` to the stable checkout
+- Keep each checkout's dependencies independent; do not share a mutable `node_modules` through symlinks
 
 ## Key Patterns
 
