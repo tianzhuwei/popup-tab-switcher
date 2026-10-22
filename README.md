@@ -191,13 +191,15 @@ src/
 │   ├── components/            # 通用控件与图标
 │   ├── theme/                 # 主题、公共样式与全局 CSS
 │   └── api/                   # 功能客户端与可释放的消息／设置订阅
-├── modules/                   # tabs、switcher、ranking、previews、settings
+├── modules/                   # tabs、switcher、ranking、previews、settings、activity
 ├── platform/                  # Chrome 适配、通用消息传输／分发与日志
 ├── assets/                    # 图标与字体
 └── solid-jsx.d.ts
 ```
 
-目录归位、功能接口及 B2 职责收敛已完成：纯契约归各模块，前端通过 `ui/api` 调用；`app` 负责启动与消息装配，settings／tabs 服务各自维护缓存和持久化，switcher 管理呼出与文档快照。浮窗展示、即时控制和宿主已分开，排序集中在 `modules/ranking/ordering.ts`，主题应用集中在 `ui/theme`。旧 services-legacy 已移除，尚未引入学习数据库或改变排序策略。
+目录归位、功能接口及 B2 职责收敛已完成：纯契约归各模块，前端通过 `ui/api` 调用；`app` 负责启动与消息装配，settings／tabs 服务各自维护缓存和持久化，switcher 管理呼出与文档快照。浮窗展示、即时控制和宿主已分开，排序集中在 `modules/ranking/ordering.ts`，主题应用集中在 `ui/theme`。旧 services-legacy 已移除。
+
+C1 在 `modules/activity` 增加独立的 IndexedDB 存储底座，包括记录契约、事务去重、容量清理和本地页面身份。当前只初始化数据库与运行期身份，**尚未采集新的浏览／决策数据，也未接入排序开关或模型请求**。已有 Key、截图、配置、访问历史和排序策略不变。后续采集闭环与诊断入口分别在 C2、C3 实施。
 
 | 命令                                                       | 用途                                      |
 | ---------------------------------------------------------- | ----------------------------------------- |
@@ -210,7 +212,7 @@ src/
 
 调试构建使用独立名称 `Popup Tab Switcher - Debug` 和固定扩展 ID，输出到当前工作区的 `build-dev/`；不会覆盖已有稳定版，也不会打开 Chrome 或自动重新加载扩展。手动加载／重新加载即可。调试版的设置、权限、Key 和缓存与稳定版独立，建议放在单独的 Chrome 配置文件中使用，避免快捷键与捏合手势冲突。
 
-当前稳定点、开发 worktree、恢复方式和后续实施状态见 [架构与数据契约](docs/architecture-and-data-contracts.md#12-稳定基线开发隔离与恢复约定) 和 [实施进度](docs/implementation-progress.md)。A、B1 已由用户验收；B2 调试版本 **20261022.1**、代码提交 `e72d5c0` 已完成必要检查和编译，待用户手动验收。新数据功能尚未开始。
+当前稳定点、开发 worktree、恢复方式和后续实施状态见 [架构与数据契约](docs/architecture-and-data-contracts.md#12-稳定基线开发隔离与恢复约定) 和 [实施进度](docs/implementation-progress.md)。A、B1、B2 已由用户验收；本批 C1 调试版本为 **20261022.2**，具体检查、提交与人工验收状态以进度文档为准。
 
 扩展版本以 `src/app/manifest.json` 为准，采用 `YYYYMMDD.N` 格式。`npm run lint` 仍保留，但目前未附项目规则配置，不作为现成的检查入口。
 

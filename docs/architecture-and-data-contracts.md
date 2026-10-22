@@ -1,10 +1,10 @@
 # 模块组织、功能接口与智能排序数据契约
 
-状态：**A、B1 已由用户验收；B2 职责与主题收敛开发完成待验收。新数据与算法功能尚未实施。** 更新时间：2026-10-22。稳定源码基线：`bf002b2`（`20261021.1`）；本批调试版本：`20261022.1`，代码提交 `e72d5c0`。实施状态统一记录在 [实施进度](implementation-progress.md)。
+状态：**A、B1、B2 已由用户验收；C1 数据存储底座开发完成待用户验收。采集与算法功能尚未接入。** 更新时间：2026-10-22。稳定源码基线：`bf002b2`（`20261021.1`）；本批调试版本：`20261022.2`，代码提交 `c9a9728`。实施状态统一记录在 [实施进度](implementation-progress.md)。
 
 本文是工程设计与后续执行参考，覆盖目标目录、功能接口、运行环境、状态归属、文件迁移、数据字段、存储生命周期、调试追踪和分阶段验收。`idea.md` 保留产品想法与算法研究；本文记录当前工程方案。
 
-**本批完成 B2：模块服务、共用排序政策、后台协调、本地控制器与主题／页面宿主。** 原消息、模型输入、权限时机、排序语义和界面保持；不引入数据库／采集。只做必要代码检查与调试构建，Chrome 由用户验收。容量与窗口仍是后续数据阶段的初始预算。
+**本批完成 C1：独立数据库、记录契约、事务仓储、保留策略和身份映射。** 原消息、模型输入、权限时机、排序语义和界面保持；真实采集留 C2，诊断入口留 C3。28 项针对性代码测试、类型检查与调试构建通过，Chrome 由用户验收。容量与保留窗口是初始预算，不承诺留足 30 天。
 
 本版替代此前“运行环境在外、功能在内”的目标目录，以及“一个功能目录同时包含 UI”的中间方案。旧方案不再是迁移依据。本文保留当前实现事实与既有数据契约，并用第 3、4、10 节统一新的工程边界。
 
@@ -52,13 +52,15 @@
 
 ### 2.2 当前依赖图
 
-下图对应 B2 代码 `e72d5c0`。入口负责装配，状态归所属模块；虚线为原有消息通道。A、B1 已验收，B2 仍待用户 Chrome 验收。
+下图为 B2 确立的运行职责；C1 增加独立学习存储初始化。入口负责装配，状态归所属模块；虚线为原有消息通道。A、B1、B2 均已由用户验收。
 
 ```mermaid
 flowchart TD
   APP[app/background：启动与监听] --> ROUTES[app/message-handlers：功能路由装配]
   APP --> SWITCH[modules/switcher：呼出与快照]
   APP --> TABS[modules/tabs：生命周期与注册表]
+  APP --> ACTIVITY[modules/activity：独立存储初始化]
+  ACTIVITY --> DB[(IndexedDB：学习记录)]
   ROUTES --> HANDLERS[各功能 handlers]
   HANDLERS --> SWITCH
   HANDLERS --> TABS
@@ -119,7 +121,7 @@ src/
 │   ├── ranking/                  # 候选、特征、预测、排序、调度与缓存
 │   ├── previews/                 # 截图采集、缓存、清理和读取授权
 │   ├── settings/                 # 普通配置的读取、校验、保存、迁移
-│   └── activity/                 # 后续：行为／决策记录、生命周期、查询
+│   └── activity/                 # C1 存储与身份；采集／诊断后续接入
 ├── platform/                     # 具体技术支撑，按实际复用需要建立
 │   ├── chrome/                   # Chrome API、权限、注入等基础能力
 │   ├── messaging/                # 通用传输、超时与消息处理辅助
@@ -462,8 +464,9 @@ interface IRankingResult {
 | `modules/ranking/ordering.ts`                                                             | 若需要独立纯入口，容纳唯一最终排序政策；也可继续使用纯 policy.ts | B，不能新旧两套政策并存   |
 | `ui/preview/preview.ts`                                                                   | 从 iframe 入口提取实际 DOM 渲染与交互                            | B                         |
 | `ui/theme/apply-theme.ts`                                                                 | 多渲染根的统一应用与释放机制；保留现有主题传输方式               | B                         |
-| `modules/activity/contracts.ts / collector.ts / page-identity.ts / decision-recorder.ts`  | 有界行为、身份、决策与结果关联                                   | 数据底座／闭环            |
-| `modules/activity/database.ts / schema.ts / migrations.ts / retention.ts / repositories/` | 学习数据库及业务记录的关系、版本、清理与仓储                     | 数据底座                  |
+| `modules/activity/contracts.ts / identity.ts / runtime.ts / service.ts`                  | 记录契约、页面／实例身份与后台初始化                             | C1 已实现，见第 4.9 节    |
+| `modules/activity/database.ts / repository.ts / retention.ts`                             | 学习数据库、schema／索引、关系、版本、清理与事务仓储             | C1 已实现，不另建空层次   |
+| `modules/activity/collector.ts / decision-recorder.ts`                                    | 实际行为、冻结决策、渲染与结果采集                               | C2 按实际接入需要创建     |
 | `modules/activity/diagnostics/`                                                           | 查询、时间线、受控导出和结构化诊断记录                           | 查询导出                  |
 | `platform/storage/`                                                                       | 仅提取无业务含义且实际复用的连接／事务基础工具                   | 按需，不强制包装所有 CRUD |
 | `ui/settings/diagnostics.tsx`                                                             | 本地诊断 UI，功能经 activity API 调用                            | 查询导出，界面另行确认    |
@@ -506,9 +509,25 @@ B1 当时保留的服务、排序和控制器／主题职责已在 B2 收敛，�
 
 `app/services-legacy.ts` 已删除，`modules/settings/settings.ts` 已归 service。初始化测试归 switcher/popup-host-test，服务测试归 settings／tabs。生产模块不再反向导入 app／ui；platform 不再导入业务模块。
 
-本批源码／构建版本为 `20261022.1`，代码提交 `e72d5c0`。33 项有针对性的代码测试及类型／调试构建通过；样式、HTML、字体和图标逐字节不变。B2 Chrome 验收待用户，不能据此声称性能或模型效果改善。
+B2 源码／构建版本为 `20261022.1`，代码提交 `e72d5c0`。33 项有针对性的代码测试及类型／调试构建通过；样式、HTML、字体和图标逐字节不变。用户已反馈 B2 测试未发现问题；这不等于测量了性能或模型效果改善。
 
 按实际需要才拆 scheduler、ranking-store、feature-builder、通用 storage／content-scripts，不新增无意义包装。设计中的追踪 revision 与结果元数据留 C2 实现真实记录时接入；本批保持现有 wire，不添加占位字段。
+
+### 4.9 C1 数据底座的实现位置
+
+| 文件 | 职责 | 当前接入边界 |
+| --- | --- | --- |
+| `modules/activity/contracts.ts` | 八类存储实体、token、版本、预算与诊断结果类型 | 纯契约；没有 UI 消息或新模型输入 |
+| `modules/activity/database.ts` | idb 连接、schema／索引、受控存储错误 | 后台扩展来源；升级阻塞或失效时关闭写入，不重置旧数据 |
+| `modules/activity/repository.ts` | 原子批次、幂等、水位、有限投影更新、epoch／密钥轮换与恢复查询 | 快照不可覆盖；事务完成后才确认；只访问新库 |
+| `modules/activity/retention.ts` | 年龄／条数／逻辑字节清理、决策族与共享推理引用、容量统计 | 有限批次；无定时保活、无新增权限 |
+| `modules/activity/identity.ts` | 复用公开网页过滤、保守 URL HMAC 身份与站点排除接口 | 完整 URL 仅临时参与签名；返回有界标题、域名和 pageKey |
+| `modules/activity/runtime.ts` | 独立 session、worker 与标签实例映射 | 不订阅 Chrome 事件；由 C2 在观察前核对 live tabs |
+| `modules/activity/service.ts` | 初始化合并、错误隔离和后台诊断状态 | 现有监听注册后异步启动，不阻塞浮窗 |
+
+C1 默认 `collectionEnabled=false`，不会读取排序配置来开启采集，不会创建行为事件、候选快照或推理记录。`getPending()` 只读查询待续接记录，不把未知状态判为用户取消。所有者校验、旧运行期中断收尾、停用时取消推理以及停用／恢复与现有开关的协调，仍由 C2 接入；诊断 UI／导出留 C3。后台仓储 API 不通过任意读写消息暴露给网页。
+
+本批不新增 `platform/storage`：当前只有一个业务库，没有复用需要。运行依赖锁定 `idb@8.0.4`，`fake-indexeddb@6.2.6` 只供本地代码检查，不进入扩展 bundle。事务完成和升级连接管理遵循 [idb 官方 API](https://github.com/jakearchibald/idb#api)。
 
 ## 5. 数据模型的基础约定
 
@@ -637,6 +656,8 @@ B1 当时保留的服务、排序和控制器／主题职责已在 B2 收敛，�
 
 不保存 Authorization、Key、请求 headers、完整 endpoint、原始错误响应或页面正文。需要网络排障时只保留允许的 hostname、HTTP 状态、服务商 request ID 与错误类别。原始分布是数字映射，不等于存整个服务商响应体。
 
+C1 将 `stateSnapshot` 类型对齐当前 `createRankingPlan()` 的实际 state 形状；`criteriaSnapshot` 包含 `choices`（原始 criterion 文本）与 `tabKeys`（criterionId → tabKey）。不会拿标准化候选快照冒充真实请求，也不改变当前发送内容；这些记录在 C2 才开始写入。
+
 预测缓存只引用成功 inferenceId；若该记录已过期清理，缓存命中可以继续提供当前结果，但诊断必须标记引用缺失并保存最小结果快照，不能凭空还原原请求。
 
 ### 6.4 实际展示 `IPresentationRecord` → `presentations`
@@ -736,6 +757,8 @@ B1 当时保留的服务、排序和控制器／主题职责已在 B2 收敛，�
 
 学习库初始名称采用 `popup-tab-switcher-activity`，database version 从 1 开始；以 `idb` 的 Promise 封装使用 IndexedDB。依赖仅在数据批次加入并锁定版本，不引入云同步、ORM 或通用训练平台。不同于 storage.local 的配额，20 MB 是学习库自身的初始逻辑预算，不是 Chrome 对 IndexedDB 的固定上限。
 
+C1 的 HMAC 密钥保存为新库私有 `meta` 中的不可导出 `CryptoKey`；通过结构化克隆保留，原始密钥字节不暴露给查询／导出。清空在同一事务中删除新库记录并写入新 epoch 与新密钥，避免跨存储介质半完成。它与服务商 API Key 无关。`activityRuntime` 是新增的独立 session key；epoch／采集轮次变化立即使旧 token 失效，映射在下一次运行期操作时清空重建。单个运行期最多保存 2,000 个标签实例，达到上限返回缺失而不偷偷替换活跃实例。
+
 `modules/activity` 定义业务 schema、仓储、引用清理和保留政策；`platform/storage` 仅在确有复用时提取连接／事务工具。前端网页脚本的 IndexedDB 属于宿主网页来源，因此不得在那里创建学习库。设置页通过受控 activity API 查询，现有截图 iframe 不承担数据库写入。
 
 原始数据不自动上传；新增记录也不会自动加入现有模型请求。只有后续单独实施的记忆／特征优化才改变模型输入。
@@ -761,17 +784,21 @@ B1 当时保留的服务、排序和控制器／主题职责已在 B2 收敛，�
 
 原始样本、短期详细日志、长期派生记忆分别清理。日志到期后，关键锁定与未采用原因仍留在决策投影；原始事件到期后，未来聚合／权重继续按衰减与闲置规则保留，直至明确清学习数据。共享同次推理的决策只引用同一 inferenceId，避免重复复制整个输入；不得为了省空间依赖会变化的页面字典还原旧特征。
 
+C1 的具体口径：页面字典使用 1,000 条最近访问淘汰，不额外保留历史引用条目；历史决策已自带元数据快照，删除字典条目不会改变旧输入。这样不必为字典逐页扫描全部决策。决策头、展示与结果按族删除，预测清理同时检查 decision 与 presentation 两种引用。每批最多处理 100 个清理单位（一个决策族算一个单位，单族最多 128 个展示版本），另有最多 100 条 producer 水位检查；下一次启动／写入继续，不启动循环保活。
+
+数据记录和 producer 缺口台账计入逻辑字节预算；小型固定元信息、容量统计、CryptoKey、索引和数据库引擎开销不等于此数值。写事务超过预算则整体回滚并尝试有限清理，返回 `capacity`，重试必须沿用原 ID；不能清出足够空间时停止接纳，不能无限增长。`quota` 表示浏览器实际配额错误，两者区分。平均体积按当前保留的决策头计算，高分位使用最多 256 个近期保留头部样本，最早时间与淘汰原因由清理结果提供；这不是磁盘测量或无偏采样。
+
 ### 8.2 索引与查询
 
 | Store           | 主键                          | 最小索引                                                                           |
 | --------------- | ----------------------------- | ---------------------------------------------------------------------------------- |
 | `events`        | eventId                       | occurredAt；[runtimeSessionId, producerId, producerSeq] 唯一；[tabKey, occurredAt] |
 | `pages`         | pageKey                       | lastSeenAt                                                                         |
-| `decisions`     | decisionId                    | attemptedAt；state；[ownerTabKey, attemptedAt]；inferenceIds（multiEntry）         |
+| `decisions`     | decisionId                    | attemptedAt；state；[state, attemptedAt]；[ownerTabKey, attemptedAt]；inferenceIds（multiEntry） |
 | `predictions`   | inferenceId                   | startedAt；status；[contextKey, startedAt]                                         |
 | `presentations` | [decisionId, displayRevision] | decisionId；renderedAt；inferenceId                                                |
 | `outcomes`      | decisionId                    | endedAt；kind                                                                      |
-| `logs`          | logId                         | occurredAt；decisionId；inferenceId；[component, code]                             |
+| `logs`          | logId                         | occurredAt；decisionId；inferenceId；[component, code]；内部合并 ID（multiEntry、unique） |
 | `meta`          | key                           | 无，存 database schema、epoch、采集水位、版本及预算状态                            |
 
 decisions 与 outcomes 以 decisionId 一对一关联；不存在独立 outcomeId。outcomes 同时有 `endedAt`（首次确定结束事实的时间）和 `updatedAt`（激活结果补全时间），不得用更新时刻覆盖确认时刻。
@@ -874,8 +901,8 @@ d-123  shortcut  首次显示 11:40:01.130
 | 设计文档（已完成） | 本文、82 文件清单、功能 API、运行边界、数据与追踪约定          | 只更新文档；当前源码、配置、Key、运行状态不变                     |
 | A：归位（已验收）  | 按第 4 节移动、最小导入／构建／资源映射适配；列明过渡例外      | 产物 URL、入口、样式处理、权限、配置不变；每组可独立审查          |
 | B1：接口（已验收） | 功能契约、前端客户端、后台路由与模块装配                       | 原消息兼容；没有新增无意义的 RPC；前端不引入后台实现／Key         |
-| B2：职责（本批）   | 排序政策收敛、前端本地控制器、配置／标签服务接管、主题统一接入 | 单一规则来源，清除旧桥接与 legacy；保留即时响应和完整行为         |
-| C1：数据底座       | epoch、数据库、schema、仓储、保留策略、身份映射                | 能持久化、去重、恢复、清理；失败不阻塞 UI；Key 与现有存储不受影响 |
+| B2：职责（已验收） | 排序政策收敛、前端本地控制器、配置／标签服务接管、主题统一接入 | 单一规则来源，清除旧桥接与 legacy；保留即时响应和完整行为         |
+| C1：数据底座（本批） | epoch、数据库、schema、仓储、保留策略、身份映射              | 能持久化、去重、恢复、清理；失败不阻塞 UI；Key 与现有存储不受影响 |
 | C2：记录闭环       | 行为、候选／特征、推理、实际展示、锁定、意图与结果             | 完整决策可串起全链路；缺失明确标记；预测输入和排序行为保持        |
 | C3：诊断入口       | 时间线、单次调试包、JSONL 导出                                 | 能解释一次未排序／未采用原因；界面按单独确认的方案接入            |
 | E：效果迭代        | 基线、个人模型、System One 记忆／融合                          | 按时间先预测再更新；同时比较命中、召回、可用率、成本和操作体验    |
@@ -988,11 +1015,11 @@ d-123  shortcut  首次显示 11:40:01.130
 | 配置与数据   | 原有存储保持不变                                               | 独立的权限、设置、Key、截图与运行数据；不自动复制    |
 | 重载         | 现有安装与稳定源码不修改                                       | 仅手动加载／重新加载，不打开浏览器，不监听原重载地址 |
 
-开发分支的 `npm run build:dev` 和 `npm start` 默认输出到当前检出的 `build-dev/`，不再写入稳定安装目录。调试 manifest 使用固定的公开 RSA key，使调试扩展 ID 在重新编译和工作目录变化后保持一致；该 key 不是模型 API Key，也不包含私钥。生产构建的 manifest 与打包方式保持原样，稳定源码版本保持 `20261021.1`；B2 开发源码及调试 manifest 已递增为 `20261022.1`，其余 manifest 字段不变。今后每个交付测试的编译版本均更新版本号并注明代码提交，文档修订不单独触发新编译版本。
+开发分支的 `npm run build:dev` 和 `npm start` 默认输出到当前检出的 `build-dev/`，不再写入稳定安装目录。调试 manifest 使用固定的公开 RSA key，使调试扩展 ID 在重新编译和工作目录变化后保持一致；该 key 不是模型 API Key，也不包含私钥。生产构建的 manifest 与打包方式保持原样，稳定源码版本保持 `20261021.1`；C1 开发源码及调试 manifest 递增为 `20261022.2`，其余 manifest 字段不变。今后每个交付测试的编译版本均更新版本号并注明代码提交，文档修订不单独触发新编译版本。
 
 独立 ID 允许安装两版扩展；日常稳定版与调试版优先使用不同的 Chrome 配置文件。同一配置文件中启用两版仍可能争用快捷键和网页捏合事件，Git 分支或独立 ID 不能自动消除这些冲突。本轮不加载任何扩展，也不复制稳定版设置或 Key。
 
-每个 worktree 使用独立的 `node_modules`，不以符号链接共用可变依赖目录。本次使用 APFS 文件克隆复用现有依赖文件的磁盘数据块，各目录可独立修改；未安装新依赖，也未改变稳定目录的依赖。换机器或依赖变化时，在开发 worktree 内按锁文件执行 `npm ci`。
+每个 worktree 使用独立的 `node_modules`，不以符号链接共用可变依赖目录。G1 使用 APFS 文件克隆复用现有依赖文件的磁盘数据块，各目录可独立修改；C1 仅在开发 worktree 新增锁定版本的 idb 与开发测试依赖 fake-indexeddb，没有改变稳定目录的依赖。换机器或依赖变化时，在开发 worktree 内按锁文件执行 `npm ci`。
 
 调试编译命令在开发目录执行：
 
@@ -1004,7 +1031,7 @@ npm run build:dev
 
 ### 12.3 分批实施与恢复
 
-- 后续改动只在开发 worktree 的 `refactor/architecture` 分支进行，按进度表拆成可审查的提交；A、B1 已验收，B2 开发完成待验收；未经后续授权不开始 C／E 阶段。
+- 后续改动只在开发 worktree 的 `refactor/architecture` 分支进行，按进度表拆成可审查的提交；A、B1、B2 已验收，C1 已授权；未经后续授权不开始 C2／C3／E 阶段。
 - 稳定标签和 master 暂时保留原提交，不移动标签，不覆盖安装目录，不合并未验收的开发结果。
 - 需要查看稳定源码时，直接使用稳定目录；需要独立恢复目录时，从仓库中执行：
 

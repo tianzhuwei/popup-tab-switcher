@@ -46,14 +46,14 @@ src/
 │   ├── components/
 │   ├── theme/
 │   └── api/                   # Feature clients; preserve synchronous UI behavior
-├── modules/                   # Tabs, switcher, ranking, previews, settings
+├── modules/                   # Tabs, switcher, ranking, previews, settings, activity
 ├── platform/                  # Chrome helpers, generic messaging, logging
 ├── assets/                    # Icons and fonts; published URLs stay unchanged
 └── solid-jsx.d.ts
 ```
 
-Phases A and B1 were accepted by the user. B2 consolidates module services,
-popup ownership, ordering and theme hosts; Chrome acceptance remains manual.
+Phases A, B1 and B2 were accepted by the user. C1 adds an isolated activity
+storage foundation; behavior collection and diagnostics UI remain C2/C3.
 `app/services-legacy.ts` is removed. Settings and tab services own initialization
 and persistence; `modules/switcher/popup-host.ts` owns content-script readiness.
 UI components use `ui/api` and local controllers. Keep selection, locking,
@@ -139,4 +139,5 @@ Version in `src/app/manifest.json` follows `YYYYMMDD.N` format:
 - **Popup UI**: `popup.tsx` renders, `controller.ts` owns immediate interaction, and `host.tsx` owns Shadow DOM lifecycle
 - **Opening**: `modules/switcher/opening-policy.ts` is pure local ownership/locking; backend document snapshots live in `modules/switcher/service.ts`
 - **Ordering**: `modules/ranking/ordering.ts` shares slot ranking between backend candidate promotion and local protected-row projection
+- **Activity storage**: backend-only `modules/activity`, separate IndexedDB and session identity; never wait for it in popup/gesture paths. C1 leaves collection disabled and does not wire the Smart ranking switch. Keep identity keys private and learning-data clearing separate from settings, provider keys and previews.
 - **SCSS variables**: Theme colors defined in `src/ui/theme/_variables.scss` via mixins
