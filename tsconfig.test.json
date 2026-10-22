@@ -3,6 +3,11 @@
   "compilerOptions": {
     "types": ["chrome", "mocha", "node"]
   },
-  "include": ["src/**/*-test.ts", "src/**/*-test.js", "webpack.d.ts"],
+  "include": [
+    "src/**/*-test.ts",
+    "src/**/*-test.js",
+    "scripts/**/*-test.ts",
+    "webpack.d.ts"
+  ],
   "exclude": []
 }

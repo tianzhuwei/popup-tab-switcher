@@ -12,6 +12,8 @@
     "clean": "rm -rf build*",
     "lint": "eslint --ext .ts,.js ./",
     "start": "webpack watch --env development",
+    "evaluate:ranking": "ts-node scripts/evaluate-ranking.ts",
+    "test:evaluation": "mocha --require ts-node/register --bail src/modules/ranking/evaluation-test.ts scripts/evaluate-ranking-test.ts",
     "test": "mocha --require ts-node/register --bail './src/**/*-test.{js,ts}'",
     "test:ts": "tsc --noEmit && tsc --noEmit -p tsconfig.test.json"
   },

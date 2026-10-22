@@ -160,3 +160,13 @@ predictions and the observation chain. A durable pending marker precedes the
 cross-store clear; startup resumes incomplete deletion before admitting old
 learning state. Failed recovery keeps saved configuration available while
 blocking prediction/collection; a successful retry restores the enabled state.
+
+## Offline evaluation
+
+`evaluation.ts` and its contracts evaluate one explicit C3 diagnostic export;
+they are not imported by the extension runtime. The CLI and aggregate JSON /
+Markdown report are documented in [ranking-evaluation.md](../../../docs/ranking-evaluation.md).
+Paired MRU comparisons use the exact confirmation's ordinary rows. Model metrics
+require its exact referenced inference to be ready before presentation and choice.
+Unknowns keep separate denominators; unpresented linked predictions do not count
+as used. No training, new inference, storage access or ordering change occurs.
