@@ -1,6 +1,6 @@
 # 模块组织、功能接口与智能排序数据契约
 
-状态：**A、B1、B2、C1、C2、C3 已由用户验收；E1 离线评估工具已完成代码验证，实际效果分析待用户提供导出文件。线上算法尚未修改。** 更新时间：2026-10-22。本轮基础设施已合入 `master`；历史稳定源码基线：`bf002b2`（`20261021.1`，由标签保留）；运行扩展继续为 `20261022.4`、C3 代码 `0a711b2`；E1 工具代码 `a744943`，详见 [实施进度](implementation-progress.md)。
+状态：**A、B1、B2、C1、C2、C3 已由用户验收；E1 离线评估工具已完成代码验证，实际效果分析待用户提供导出文件。线上算法尚未修改。** 更新时间：2026-10-22。本轮基础设施已合入 `master`；历史稳定源码基线：`bf002b2`（`20261021.1`，由标签保留）；当前源码 manifest 为 `20261022.4`、C3 代码 `0a711b2`；用户已移除调试扩展，当前保留安装版为 `20261021.1`；E1 工具代码 `a744943`，详见 [实施进度](implementation-progress.md)。
 
 本文是工程设计与后续执行参考，覆盖目标目录、功能接口、运行环境、状态归属、文件迁移、数据字段、存储生命周期、调试追踪和分阶段验收。`idea.md` 保留产品想法与算法研究；本文记录当前工程方案。
 
@@ -1043,7 +1043,7 @@ d-123  shortcut  首次显示 11:40:01.130
 - [Feature-Sliced Design 的模块／公开 API 原则](https://feature-sliced.design/docs/reference/slices-segments)：参考内聚和公开边界，本项目未采用其完整层级或同层导入规则。
 - [VS Code 源码组织说明](https://github.com/microsoft/vscode/blob/main/.github/instructions/source-code-organization.instructions.md)：参考运行环境与依赖边界，不引入其服务容器或完整目录体系。
 
-文中运行扩展对应 C3 版本 20261022.4，A、B1、B2、C1、C2、C3 均已由用户验收。E1 仅新增离线评估工具，其实际代码提交和状态见进度文档；未交付新的扩展编译版。旧阶段检查保留历史口径。本批只用合成临时文件验证，没有读取用户保存的 Key、实际导出或真实浏览数据库，也未调用真实模型或操作 Chrome。
+文中基础设施验收对应 C3 版本 20261022.4，A、B1、B2、C1、C2、C3 均已由用户验收；该调试安装与产物随后已移除，当前仅保留原稳定安装。E1 仅新增离线评估工具，其实际代码提交和状态见进度文档；未交付新的扩展编译版。旧阶段检查保留历史口径。E1 批次只用合成临时文件验证，没有读取用户保存的 Key、实际导出或真实浏览数据库，也未调用真实模型或操作 Chrome。
 
 ## 12. 稳定基线、开发隔离与恢复约定
 
@@ -1052,7 +1052,7 @@ d-123  shortcut  首次显示 11:40:01.130
 - 稳定标签：`stable/20261021.1`，指向 `bf002b2a21eee97e96415bcc8a9977956683b344`；用户已确认该版本实际可用。
 - 当前源码目录：`/Users/didi/Documents/001-Code/002-Open/popup-tab-switcher`，分支为 `master`。用户确认基础设施阶段可合入后，已从 `bf002b2a21eee97e96415bcc8a9977956683b344` 快进合入 `43bc3851e53e467cf685e712df325c2383fb92c5`，保留全部 16 个开发提交。
 - 原开发分支 `refactor/architecture` 从稳定标签建立，合入后保留为源码引用，不再要求后续工作继续使用该分支。
-- 原独立 worktree `/Users/didi/Documents/001-Code/002-Open/popup-tab-switcher-dev` 已移除 Git 登记、源码和依赖；该路径仅保留 `build-dev/` 编译产物，避免改变现有调试扩展的加载路径。
+- 原独立 worktree `/Users/didi/Documents/001-Code/002-Open/popup-tab-switcher-dev` 已移除 Git 登记、源码和依赖；用户确认已手动移除调试扩展后，原路径保留的编译产物与整个目录也已删除。
 - 移除 worktree 不删除分支、标签或提交历史；原稳定源码仍可通过稳定标签查看或建立独立恢复目录。
 - 已按用户要求删除 `popup-tab-switcher-backups/2026-10-22-baseline-bf002b2/` 中的 bundle、源码归档、编译包及说明，并删除空父目录。不继续维护重复归档。
 - 本轮不推送远程。标签保护已提交源码，Chrome 中的 Key、权限、设置和运行数据不包含在 Git 中。
@@ -1063,13 +1063,13 @@ d-123  shortcut  首次显示 11:40:01.130
 | ------------ | -------------------------------------------------------------- | ---------------------------------------------------- |
 | 源码／恢复点 | stable/20261021.1，历史版本源码                                | master，已合入本轮基础设施                           |
 | 源码目录     | 按需从标签建立恢复目录                                         | popup-tab-switcher，当前主工作区                     |
-| 构建目录     | /Applications/01-CrhomeExtension/TabPop，现有文件保持不变      | 默认当前 checkout 的 build-dev/；原路径产物单独保留  |
+| 构建目录     | /Applications/01-CrhomeExtension/TabPop，现有文件保持不变      | 产物已清理；未来构建生成当前 checkout 的 build-dev/  |
 | 显示名称     | Popup Tab Switcher - Development，现有名称保持不变             | Popup Tab Switcher - Debug                           |
 | 扩展 ID      | meonejnmljcnoodabklmloagmnmcmlam，原配置标注；未在 Chrome 核验 | bopagidonhpcicfkpamamhbmooplcolk，由独立公开密钥计算 |
 | 配置与数据   | 原有存储保持不变                                               | 独立的权限、设置、Key、截图与运行数据；不自动复制    |
 | 重载         | 现有安装保持不变                                               | 仅手动加载／重新加载，不打开浏览器，不监听原重载地址 |
 
-`npm run build:dev` 和 `npm start` 默认输出到当前检出的 `build-dev/`，不再写入稳定安装目录。调试 manifest 使用固定的公开 RSA key，使调试扩展 ID 在重新编译和工作目录变化后保持一致；该 key 不是模型 API Key，也不包含私钥。生产构建的 manifest 与打包方式保持原样。历史稳定源码版本为 `20261021.1`，当前源码与保留的调试编译版为 C3 版本 `20261022.4`；E1 和本轮合并／文档更新不重编译扩展、不递增 manifest。今后每个交付测试的编译版本均更新版本号并注明代码提交，文档修订不单独触发新编译版本。
+`npm run build:dev` 和 `npm start` 默认输出到当前检出的 `build-dev/`，不再写入稳定安装目录。调试 manifest 使用固定的公开 RSA key，使调试扩展 ID 在重新编译和工作目录变化后保持一致；该 key 不是模型 API Key，也不包含私钥。生产构建的 manifest 与打包方式保持原样。历史稳定源码及当前保留安装版为 `20261021.1`，当前源码 manifest 为 C3 版本 `20261022.4`；调试安装由用户移除，生成目录已清理。E1、合并及本轮产物清理不重编译扩展、不递增 manifest。今后每个交付测试的编译版本均更新版本号并注明代码提交，文档修订不单独触发新编译版本。
 
 独立 ID 允许安装两版扩展；日常稳定版与调试版优先使用不同的 Chrome 配置文件。同一配置文件中启用两版仍可能争用快捷键和网页捏合事件，Git 分支或独立 ID 不能自动消除这些冲突。本轮不加载任何扩展，也不复制稳定版设置或 Key。
 
@@ -1081,15 +1081,7 @@ d-123  shortcut  首次显示 11:40:01.130
 npm run build:dev
 ```
 
-默认输出：`/Users/didi/Documents/001-Code/002-Open/popup-tab-switcher/build-dev/`。本轮未重新构建，也未覆盖主目录中已有的旧编译产物；当前已交付调试版仍保留在 `/Users/didi/Documents/001-Code/002-Open/popup-tab-switcher-dev/build-dev/`，共 21 个文件，父目录不再是 Git worktree。该目录是使用中的编译输出，不是重复源码归档。更换加载路径或重新加载均由用户手动进行；保留路径不代表本轮操作过 Chrome。
-
-后续交付若需继续更新原调试扩展路径，可在主源码目录显式指定输出路径，不修改默认构建配置：
-
-```bash
-npm run build:dev -- --output-path ../popup-tab-switcher-dev/build-dev
-```
-
-该命令仅用于后续获授权的编译交付，本轮未执行；不会自动加载或重新加载 Chrome，主目录中已有的旧 `build-dev/` 也不会随之迁移。
+默认输出：`/Users/didi/Documents/001-Code/002-Open/popup-tab-switcher/build-dev/`。用户确认调试扩展已移除、稳定扩展使用 `/Applications/01-CrhomeExtension/TabPop` 后，已删除原 `popup-tab-switcher-dev/` 中的 21 个编译文件，以及主目录旧 `build-dev/` 中的 19 个文件；两个目录均已移除。本轮没有重新构建或操作 Chrome，稳定安装 19 个文件的 SHA-256 保持不变。未来获授权的调试构建会重新生成默认输出目录，不恢复已退役的旧开发目录。
 
 ### 12.3 分批实施与恢复
 
