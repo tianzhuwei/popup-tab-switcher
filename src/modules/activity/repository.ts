@@ -1,0 +1,1136 @@
+import uuid from "../../platform/uuid";
+import {
+  ACTIVITY_STORES,
+  ALL_ACTIVITY_STORES,
+  ActivityDatabase,
+  ActivityStorageError,
+  ActivityTransaction,
+  IActivityDatabase,
+  ISizedRecord,
+  logicalBytes,
+  openActivityDatabase,
+} from "./database";
+import type {
+  ActivityStore,
+  IActivityBatch,
+  IActivityControl,
+  IActivityLimits,
+  IActivityRecords,
+  IActivityUsage,
+  IBehaviorEvent,
+  ICollectionToken,
+  IDecisionOutcome,
+  IDecisionRecord,
+  IDiagnosticLog,
+  IIdentityRecord,
+  IInferenceRecord,
+  IPageRecord,
+  IPresentationRecord,
+  IProducerState,
+  IWriteResult,
+} from "./contracts";
+import { DEFAULT_ACTIVITY_LIMITS, maintainActivity } from "./retention";
+
+interface IRepositoryOptions {
+  name?: string;
+  now?: () => number;
+  limits?: Partial<IActivityLimits>;
+}
+
+const RECORD_FIELDS: Record<ActivityStore, string> = {
+  events:
+    "eventId kind runtimeSessionId workerRunId producerId producerSeq occurredAt receivedAt timeQuality tabKey pageKey windowId previousTabKey previousPageKey activationCause relatedDecisionId actionId focusedDurationMs durationQuality navigationKind eligibilityVersion",
+  pages: "pageKey identityVersion title domain firstSeenAt lastSeenAt",
+  decisions:
+    "decisionId runtimeSessionId ownerTabKey ownerDocumentId trigger attemptedAt firstRenderedAt endedAt state scope currentTabKey previousTabKey pinnedTabKeys contextSnapshot candidates candidateCount snapshotTruncated asOfObservationSeq versions inferenceLinks inferenceIds finalDisplayRevision completeness missingReasons",
+  predictions:
+    "inferenceId source trigger provider requestedModel resolvedModel providerRequestId configRevision contextKey signature versions startedAt finishedAt elapsedMs stateSnapshot criteriaSnapshot status errorCode httpStatus rawProbabilities acceptedProbabilities probabilityTransform confidence inputTokens providerLatencyMs",
+  presentations:
+    "decisionId displayRevision reason renderedAt receivedAt elapsedMs orderedTabKeys selectedTabKey selectedIndex protectedReasonsByTab inferenceId rankingSource cacheAgeMs displayProbabilities lockedAt lockReason renderedCount listTruncated visibilityScope",
+  outcomes:
+    "decisionId actionId kind reason requestedTabKey requestedPageKey confirmationMethod displayRevision displayedIndex baselineIndex requestedAt elapsedMs activationStatus activatedTabKey activatedAt failureCode keyboardSteps pointerSelections scrollEvents trainingEligibility exclusionReasons endedAt updatedAt",
+  logs: "logId level component event occurredAt receivedAt runtimeSessionId workerRunId decisionId inferenceId displayRevision actionId code safeDetails repeatCount lastOccurredAt",
+};
+const BASE_FIELDS = "recordVersion dataEpoch collectionRevision createdAt";
+const FEATURE_FIELDS =
+  "domainVisits minutesSinceDomainVisit transitionsFromCurrentDomain relationshipToCurrent openerDistance tabVisits minutesSinceTabVisit transitionsFromCurrentTab transitionsToCurrentTab";
+
+/** Backend-only repository. Callers never wait for this on the UI action path. */
+export class ActivityRepository {
+  private opening?: Promise<ActivityDatabase>;
+  private failure?: ActivityStorageError;
+  private database?: ActivityDatabase;
+  private maintenanceFailure: ActivityStorageError | null = null;
+  readonly limits: IActivityLimits;
+  private now: () => number;
+
+  constructor(private options: IRepositoryOptions = {}) {
+    this.now = options.now || Date.now;
+    this.limits = { ...DEFAULT_ACTIVITY_LIMITS, ...options.limits };
+  }
+
+  async initialize(): Promise<IActivityControl> {
+    return this.getControl();
+  }
+
+  private async connection(): Promise<ActivityDatabase> {
+    if (this.failure) throw this.failure;
+    if (!this.opening) {
+      this.opening = this.openAndSeed().catch((error) => {
+        this.failure = storageError(error);
+        throw this.failure;
+      });
+    }
+    return this.opening;
+  }
+
+  private async openAndSeed(): Promise<ActivityDatabase> {
+    const db = await openActivityDatabase(this.options.name, (code) => {
+      this.failure = new ActivityStorageError(code);
+    });
+    let seedTransaction: { abort(): void; done: Promise<unknown> } | undefined;
+    try {
+      // Crypto is deliberately outside the transaction; it can yield the event loop.
+      const secret = await createIdentitySecret();
+      const tx = db.transaction("meta", "readwrite");
+      seedTransaction = tx;
+      void tx.done.catch(() => {});
+      const existing = await tx.store.get("control");
+      if (!existing) {
+        const now = this.now();
+        const control: IActivityControl = {
+          key: "control",
+          schemaVersion: 1,
+          dataEpoch: uuid(),
+          collectionRevision: 0,
+          collectionEnabled: false,
+          identityVersion: "1",
+          createdAt: now,
+          updatedAt: now,
+          observationSeq: 0,
+        };
+        await tx.store.put(control);
+        await tx.store.put({
+          key: "identity",
+          dataEpoch: control.dataEpoch,
+          identityVersion: "1",
+          secret,
+        });
+        await tx.store.put(emptyUsage(now));
+      } else {
+        const identity = (await tx.store.get("identity")) as
+          | IIdentityRecord
+          | undefined;
+        const usage = (await tx.store.get("usage")) as
+          | IActivityUsage
+          | undefined;
+        const control = existing as IActivityControl;
+        if (
+          control.schemaVersion !== 1 ||
+          !identity ||
+          identity.dataEpoch !== control.dataEpoch ||
+          identity.identityVersion !== control.identityVersion ||
+          identity.secret?.type !== "secret" ||
+          identity.secret.extractable ||
+          !usage ||
+          !Number.isFinite(usage.logicalBytes) ||
+          !usage.counts ||
+          !Array.isArray(usage.decisionSizeSample)
+        ) {
+          tx.abort();
+          await tx.done.catch(() => {});
+          throw new ActivityStorageError("unavailable");
+        }
+      }
+      await tx.done;
+      this.database = db;
+      return db;
+    } catch (error) {
+      if (seedTransaction) await abortTransaction(seedTransaction);
+      db.close();
+      throw error;
+    }
+  }
+
+  async getControl(): Promise<IActivityControl> {
+    const db = await this.connection();
+    return (await db.get("meta", "control")) as IActivityControl;
+  }
+
+  async getIdentity(): Promise<{
+    dataEpoch: string;
+    identityVersion: string;
+    key: CryptoKey;
+  }> {
+    const db = await this.connection();
+    const tx = db.transaction("meta");
+    void tx.done.catch(() => {});
+    const control = (await tx.store.get("control")) as IActivityControl;
+    const identity = (await tx.store.get("identity")) as IIdentityRecord;
+    await tx.done;
+    if (!identity || identity.dataEpoch !== control.dataEpoch)
+      throw new ActivityStorageError("unavailable");
+    return {
+      dataEpoch: control.dataEpoch,
+      identityVersion: identity.identityVersion,
+      key: identity.secret,
+    };
+  }
+
+  async setCollectionEnabled(enabled: boolean): Promise<IActivityControl> {
+    const db = await this.connection();
+    const tx = db.transaction("meta", "readwrite");
+    void tx.done.catch(() => {});
+    try {
+      const control = (await tx.store.get("control")) as IActivityControl;
+      if (control.collectionEnabled !== enabled) {
+        control.collectionEnabled = enabled;
+        control.collectionRevision++;
+        control.updatedAt = this.now();
+        await tx.store.put(control);
+      }
+      await tx.done;
+      return control;
+    } catch (error) {
+      await abortTransaction(tx);
+      throw storageError(error);
+    }
+  }
+
+  async clearLearningData(): Promise<IActivityControl> {
+    const db = await this.connection();
+    const secret = await createIdentitySecret();
+    const tx = db.transaction(ALL_ACTIVITY_STORES, "readwrite");
+    void tx.done.catch(() => {});
+    try {
+      const previous = (await tx
+        .objectStore("meta")
+        .get("control")) as IActivityControl;
+      const now = this.now();
+      const control: IActivityControl = {
+        ...previous,
+        dataEpoch: uuid(),
+        collectionRevision: previous.collectionRevision + 1,
+        observationSeq: 0,
+        createdAt: now,
+        updatedAt: now,
+      };
+      for (const store of ALL_ACTIVITY_STORES)
+        await tx.objectStore(store).clear();
+      await tx.objectStore("meta").put(control);
+      await tx.objectStore("meta").put({
+        key: "identity",
+        dataEpoch: control.dataEpoch,
+        identityVersion: "1",
+        secret,
+      });
+      await tx.objectStore("meta").put(emptyUsage(now));
+      await tx.done;
+      return control;
+    } catch (error) {
+      await abortTransaction(tx);
+      throw storageError(error);
+    }
+  }
+
+  async write(
+    token: ICollectionToken,
+    batch: IActivityBatch
+  ): Promise<IWriteResult> {
+    token = {
+      dataEpoch: token.dataEpoch,
+      collectionRevision: token.collectionRevision,
+    };
+    const records = ACTIVITY_STORES.flatMap((store) =>
+      (batch[store] || []).map((record) => {
+        const clean = validateRecord(store, record, this.limits);
+        return { store, record: clean };
+      })
+    );
+    if (records.length > 100) throw new ActivityStorageError("invalid_record");
+    const db = await this.connection();
+    const tx = db.transaction(ALL_ACTIVITY_STORES, "readwrite");
+    void tx.done.catch(() => {});
+    try {
+      const control = (await tx
+        .objectStore("meta")
+        .get("control")) as IActivityControl;
+      const rejected = tokenStatus(control, token);
+      if (rejected) {
+        await tx.done;
+        return {
+          status: rejected,
+          inserted: 0,
+          duplicates: 0,
+          observationSeq: control.observationSeq,
+        };
+      }
+      const usage = (await tx
+        .objectStore("meta")
+        .get("usage")) as IActivityUsage;
+      let inserted = 0;
+      let duplicates = 0;
+      for (const { store, record } of records) {
+        if (
+          record.dataEpoch !== token.dataEpoch ||
+          record.collectionRevision !== token.collectionRevision
+        )
+          throw new ActivityStorageError("invalid_record");
+        const objectStore = tx.objectStore(store);
+        const key = recordKey(store, record);
+        const existing = await objectStore.get(key);
+        if (existing) {
+          if (store === "pages") {
+            const page = record as IPageRecord;
+            const previous = existing as IPageRecord & ISizedRecord;
+            if (page.lastSeenAt >= previous.lastSeenAt) {
+              const updated = sized({
+                ...page,
+                firstSeenAt: Math.min(page.firstSeenAt, previous.firstSeenAt),
+                createdAt: previous.createdAt,
+              });
+              usage.logicalBytes += updated.__bytes - previous.__bytes;
+              await objectStore.put(updated);
+            }
+          } else if (store === "events") {
+            const event = record as IBehaviorEvent;
+            const previous = existing as IBehaviorEvent;
+            if (
+              event.runtimeSessionId !== previous.runtimeSessionId ||
+              event.producerId !== previous.producerId ||
+              event.producerSeq !== previous.producerSeq
+            )
+              throw new ActivityStorageError("conflict");
+          }
+          duplicates++;
+          continue;
+        }
+        if (store === "events") {
+          const event = record as IBehaviorEvent;
+          const previous = await tx
+            .objectStore("events")
+            .index("producer")
+            .get([event.runtimeSessionId, event.producerId, event.producerSeq]);
+          if (previous) throw new ActivityStorageError("conflict");
+          usage.logicalBytes += await updateProducer(tx, event);
+          control.observationSeq++;
+        }
+        if (store === "logs") {
+          const log = record as IDiagnosticLog;
+          if (
+            await tx.objectStore("logs").index("mergedIds").getKey(log.logId)
+          ) {
+            duplicates++;
+            continue;
+          }
+          const recent = await tx
+            .objectStore("logs")
+            .index("componentCode")
+            .getAll([log.component, log.code], 32);
+          const repeated = recent.find(
+            (entry) =>
+              (entry.__mergedIds?.length || 1) < 128 &&
+              entry.runtimeSessionId === log.runtimeSessionId &&
+              entry.workerRunId === log.workerRunId &&
+              entry.displayRevision === log.displayRevision &&
+              entry.level === log.level &&
+              entry.event === log.event &&
+              entry.decisionId === log.decisionId &&
+              entry.inferenceId === log.inferenceId &&
+              entry.actionId === log.actionId &&
+              log.occurredAt >= entry.lastOccurredAt &&
+              log.occurredAt - entry.lastOccurredAt < 60_000 &&
+              JSON.stringify(entry.safeDetails) ===
+                JSON.stringify(log.safeDetails)
+          );
+          if (repeated) {
+            const { __bytes, __mergedIds, ...original } = repeated;
+            const updated = sized(
+              {
+                ...original,
+                repeatCount: original.repeatCount + 1,
+                lastOccurredAt: log.occurredAt,
+              },
+              [...(__mergedIds || [original.logId]), log.logId]
+            );
+            await tx.objectStore("logs").put(updated);
+            usage.logicalBytes += updated.__bytes - __bytes;
+            duplicates++;
+            continue;
+          }
+        }
+        if (store === "presentations" || store === "outcomes") {
+          const recordWithOwner = record as
+            | IPresentationRecord
+            | IDecisionOutcome;
+          if (
+            !(await tx.objectStore("decisions").get(recordWithOwner.decisionId))
+          )
+            throw new ActivityStorageError("conflict");
+          if (
+            store === "presentations" &&
+            (await tx
+              .objectStore("presentations")
+              .index("decisionId")
+              .count(recordWithOwner.decisionId)) >= 128
+          )
+            throw new ActivityStorageError("invalid_record");
+        }
+        const stored = sized(
+          record,
+          store === "logs" ? [(record as IDiagnosticLog).logId] : undefined
+        );
+        await objectStore.add(stored);
+        usage.logicalBytes += stored.__bytes;
+        usage.counts[store]++;
+        if (store === "decisions") {
+          usage.decisionBytesTotal += stored.__bytes;
+          usage.decisionSizeSample.push({
+            decisionId: (record as IDecisionRecord).decisionId,
+            bytes: stored.__bytes,
+          });
+          usage.decisionSizeSample = usage.decisionSizeSample.slice(-256);
+        }
+        inserted++;
+      }
+      usage.updatedAt = this.now();
+      usage.cleanupPending = true;
+      if (usage.logicalBytes > this.limits.maxBytes)
+        throw new ActivityStorageError("capacity");
+      await tx.objectStore("meta").put(usage);
+      await tx.objectStore("meta").put(control);
+      await tx.done;
+      // One bounded indexed cleanup per committed batch; no timer or keepalive.
+      await this.runMaintenance().catch((error) => {
+        this.maintenanceFailure = storageError(error);
+      });
+      return {
+        status: "written",
+        inserted,
+        duplicates,
+        observationSeq: control.observationSeq,
+        ...(this.maintenanceFailure
+          ? { maintenanceError: this.maintenanceFailure.code }
+          : {}),
+      };
+    } catch (error) {
+      try {
+        tx.abort();
+      } catch {
+        /* An IDB request may already have aborted it. */
+      }
+      await tx.done.catch(() => {});
+      if (error instanceof ActivityStorageError && error.code === "capacity") {
+        const reserve = records.reduce(
+          (total, item) => total + logicalBytes(item.record),
+          0
+        );
+        await maintainActivity(
+          db,
+          {
+            ...this.limits,
+            maxBytes: Math.max(0, this.limits.maxBytes - reserve),
+          },
+          this.now()
+        ).catch(() => {});
+      }
+      throw storageError(error);
+    }
+  }
+
+  /** Snapshots stay immutable. Only documented query projections can be completed. */
+  async updateDecision(
+    token: ICollectionToken,
+    id: string,
+    patch: Partial<
+      Pick<
+        IDecisionRecord,
+        | "state"
+        | "firstRenderedAt"
+        | "endedAt"
+        | "inferenceLinks"
+        | "finalDisplayRevision"
+        | "completeness"
+        | "missingReasons"
+      >
+    >
+  ): Promise<boolean> {
+    return this.update(
+      "decisions",
+      id,
+      token,
+      patch,
+      (previous, updated) => {
+        const stateOrder = {
+          attempted: 0,
+          open: 1,
+          finishing: 2,
+          ended: 3,
+          interrupted: 3,
+        };
+        if (
+          (["ended", "interrupted"].includes(previous.state) &&
+            previous.state !== updated.state) ||
+          stateOrder[updated.state] < stateOrder[previous.state] ||
+          (previous.endedAt !== null && updated.endedAt !== previous.endedAt) ||
+          (previous.firstRenderedAt !== null &&
+            updated.firstRenderedAt !== previous.firstRenderedAt)
+        )
+          throw new ActivityStorageError("conflict");
+        updated.inferenceIds = [
+          ...new Set(updated.inferenceLinks.map((link) => link.inferenceId)),
+        ];
+      },
+      "state firstRenderedAt endedAt inferenceLinks finalDisplayRevision completeness missingReasons"
+    );
+  }
+
+  async completeInference(
+    token: ICollectionToken,
+    id: string,
+    patch: Partial<
+      Pick<
+        IInferenceRecord,
+        | "finishedAt"
+        | "elapsedMs"
+        | "status"
+        | "errorCode"
+        | "httpStatus"
+        | "rawProbabilities"
+        | "acceptedProbabilities"
+        | "probabilityTransform"
+        | "confidence"
+        | "inputTokens"
+        | "providerLatencyMs"
+        | "resolvedModel"
+        | "providerRequestId"
+      >
+    >
+  ): Promise<boolean> {
+    return this.update(
+      "predictions",
+      id,
+      token,
+      patch,
+      (previous, updated) => {
+        if (
+          previous.status !== "pending" &&
+          JSON.stringify(previous) !== JSON.stringify(updated)
+        )
+          throw new ActivityStorageError("conflict");
+      },
+      "finishedAt elapsedMs status errorCode httpStatus rawProbabilities acceptedProbabilities probabilityTransform confidence inputTokens providerLatencyMs resolvedModel providerRequestId"
+    );
+  }
+
+  async completeOutcome(
+    token: ICollectionToken,
+    id: string,
+    patch: Partial<
+      Pick<
+        IDecisionOutcome,
+        | "activationStatus"
+        | "activatedTabKey"
+        | "activatedAt"
+        | "failureCode"
+        | "trainingEligibility"
+        | "exclusionReasons"
+        | "updatedAt"
+      >
+    >
+  ): Promise<boolean> {
+    return this.update(
+      "outcomes",
+      id,
+      token,
+      patch,
+      (previous, updated) => {
+        if (
+          previous.activationStatus !== "pending" &&
+          JSON.stringify(previous) !== JSON.stringify(updated)
+        )
+          throw new ActivityStorageError("conflict");
+      },
+      "activationStatus activatedTabKey activatedAt failureCode trainingEligibility exclusionReasons updatedAt"
+    );
+  }
+
+  async lockPresentation(
+    token: ICollectionToken,
+    key: [string, number],
+    lockedAt: number,
+    lockReason: "keyboard" | "pointer" | "scroll"
+  ): Promise<boolean> {
+    return this.update(
+      "presentations",
+      key,
+      token,
+      { lockedAt, lockReason },
+      (previous, updated) => {
+        if (
+          previous.lockedAt !== null &&
+          (previous.lockedAt !== updated.lockedAt ||
+            previous.lockReason !== updated.lockReason)
+        )
+          throw new ActivityStorageError("conflict");
+      },
+      "lockedAt lockReason"
+    );
+  }
+
+  private async update<S extends ActivityStore>(
+    store: S,
+    key: IActivityDatabase[S]["key"],
+    token: ICollectionToken,
+    patch: Partial<IActivityRecords[S]>,
+    check: (
+      previous: IActivityRecords[S],
+      updated: IActivityRecords[S]
+    ) => void,
+    allowed: string
+  ): Promise<boolean> {
+    token = {
+      dataEpoch: token.dataEpoch,
+      collectionRevision: token.collectionRevision,
+    };
+    key = (Array.isArray(key) ? [...key] : key) as IActivityDatabase[S]["key"];
+    patch = JSON.parse(JSON.stringify(patch)) as Partial<IActivityRecords[S]>;
+    assertFields(patch, allowed);
+    const db = await this.connection();
+    const tx = db.transaction(ALL_ACTIVITY_STORES, "readwrite");
+    void tx.done.catch(() => {});
+    try {
+      const control = (await tx
+        .objectStore("meta")
+        .get("control")) as IActivityControl;
+      if (tokenStatus(control, token)) {
+        await tx.done;
+        return false;
+      }
+      const previous = await tx.objectStore(store).get(key);
+      if (!previous) {
+        await tx.done;
+        return false;
+      }
+      const { __bytes, __mergedIds, ...original } = previous;
+      const updated = {
+        ...original,
+        ...patch,
+      } as unknown as IActivityRecords[S];
+      check(original as unknown as IActivityRecords[S], updated);
+      const clean = validateRecord(store, updated, this.limits);
+      const stored = sized(clean);
+      const usage = (await tx
+        .objectStore("meta")
+        .get("usage")) as IActivityUsage;
+      usage.logicalBytes += stored.__bytes - __bytes;
+      if (store === "decisions") {
+        usage.decisionBytesTotal += stored.__bytes - __bytes;
+        const sample = usage.decisionSizeSample.find(
+          (item) => item.decisionId === key
+        );
+        if (sample) sample.bytes = stored.__bytes;
+      }
+      usage.cleanupPending = true;
+      usage.updatedAt = this.now();
+      if (usage.logicalBytes > this.limits.maxBytes)
+        throw new ActivityStorageError("capacity");
+      await tx
+        .objectStore(store)
+        .put(stored as unknown as IActivityDatabase[S]["value"]);
+      await tx.objectStore("meta").put(usage);
+      await tx.done;
+      await this.runMaintenance().catch((error) => {
+        this.maintenanceFailure = storageError(error);
+      });
+      return true;
+    } catch (error) {
+      try {
+        tx.abort();
+      } catch {}
+      await tx.done.catch(() => {});
+      throw storageError(error);
+    }
+  }
+
+  async get<S extends ActivityStore>(
+    store: S,
+    key: IActivityDatabase[S]["key"]
+  ): Promise<IActivityRecords[S] | undefined> {
+    if (!ACTIVITY_STORES.includes(store))
+      throw new ActivityStorageError("invalid_record");
+    const db = await this.connection();
+    const stored = await db.get(store, key);
+    if (!stored) return;
+    const { __bytes, __mergedIds, ...record } = stored;
+    return record as unknown as IActivityRecords[S];
+  }
+
+  /** Read-only recovery candidates. Ownership verification belongs to C2. */
+  async getPending(limit = 100): Promise<{
+    decisions: IDecisionRecord[];
+    predictions: IInferenceRecord[];
+  }> {
+    const db = await this.connection();
+    const bounded = Number.isFinite(limit)
+      ? Math.max(0, Math.min(100, Math.floor(limit)))
+      : 100;
+    if (!bounded) return { decisions: [], predictions: [] };
+    const tx = db.transaction(["decisions", "predictions"]);
+    void tx.done.catch(() => {});
+    const decisions: IDecisionRecord[] = [];
+    for (const state of ["attempted", "open", "finishing"]) {
+      if (decisions.length >= bounded) break;
+      const records = await tx
+        .objectStore("decisions")
+        .index("state")
+        .getAll(state, bounded - decisions.length);
+      decisions.push(...records.map(({ __bytes, ...record }) => record));
+    }
+    const predictions = (
+      await tx
+        .objectStore("predictions")
+        .index("status")
+        .getAll("pending", bounded)
+    ).map(({ __bytes, ...record }) => record);
+    await tx.done;
+    return { decisions, predictions };
+  }
+
+  async getProducerState(
+    runtimeSessionId: string,
+    producerId: string
+  ): Promise<IProducerState | undefined> {
+    const db = await this.connection();
+    return (await db.get("meta", producerKey(runtimeSessionId, producerId))) as
+      | IProducerState
+      | undefined;
+  }
+
+  async runMaintenance() {
+    const db = await this.connection();
+    try {
+      const result = await maintainActivity(db, this.limits, this.now());
+      this.maintenanceFailure = null;
+      return result;
+    } catch (error) {
+      this.maintenanceFailure = storageError(error);
+      throw this.maintenanceFailure;
+    }
+  }
+
+  getMaintenanceError(): string | null {
+    return this.maintenanceFailure?.code || null;
+  }
+
+  close(): void {
+    this.database?.close();
+    if (!this.database && this.opening)
+      void this.opening.then(
+        (db) => db.close(),
+        () => {}
+      );
+    this.failure = new ActivityStorageError("unavailable");
+  }
+}
+
+export function emptyUsage(now: number): IActivityUsage {
+  return {
+    key: "usage",
+    logicalBytes: 0,
+    counts: {
+      events: 0,
+      pages: 0,
+      decisions: 0,
+      predictions: 0,
+      presentations: 0,
+      outcomes: 0,
+      logs: 0,
+    },
+    evicted: {},
+    updatedAt: now,
+    cleanupPending: false,
+    decisionBytesTotal: 0,
+    decisionSizeSample: [],
+    producerCleanupCursor: null,
+  };
+}
+
+function createIdentitySecret(): Promise<CryptoKey> {
+  return crypto.subtle.generateKey({ name: "HMAC", hash: "SHA-256" }, false, [
+    "sign",
+  ]);
+}
+
+function tokenStatus(
+  control: IActivityControl,
+  token: ICollectionToken
+): "stale" | "disabled" | undefined {
+  if (
+    control.dataEpoch !== token.dataEpoch ||
+    control.collectionRevision !== token.collectionRevision
+  )
+    return "stale";
+  if (!control.collectionEnabled) return "disabled";
+}
+
+function producerKey(session: string, producer: string) {
+  return `producer:${session}:${producer}`;
+}
+
+async function updateProducer(
+  tx: ActivityTransaction,
+  event: IBehaviorEvent
+): Promise<number> {
+  const key = producerKey(event.runtimeSessionId, event.producerId);
+  const previous = (await tx.objectStore("meta").get(key)) as
+    | IProducerState
+    | undefined;
+  const previousBytes = previous ? logicalBytes(previous) : 0;
+  const state: IProducerState = previous || {
+    key,
+    runtimeSessionId: event.runtimeSessionId,
+    producerId: event.producerId,
+    highestSeq: -1,
+    contiguousSeq: -1,
+    missingRanges: [],
+    gapsTruncated: false,
+    updatedAt: event.receivedAt,
+  };
+  const seq = event.producerSeq;
+  if (seq > state.highestSeq + 1)
+    state.missingRanges.push([state.highestSeq + 1, seq - 1]);
+  state.missingRanges = state.missingRanges.flatMap(
+    ([start, end]): [number, number][] => {
+      if (seq < start || seq > end) return [[start, end]];
+      const result: [number, number][] = [];
+      if (start < seq) result.push([start, seq - 1]);
+      if (seq < end) result.push([seq + 1, end]);
+      return result;
+    }
+  );
+  state.highestSeq = Math.max(state.highestSeq, seq);
+  if (state.missingRanges.length > 128) {
+    state.missingRanges = state.missingRanges.slice(0, 128);
+    state.gapsTruncated = true;
+  }
+  // A truncated gap ledger cannot claim a contiguous watermark beyond its known prefix.
+  const contiguous = state.missingRanges.length
+    ? state.missingRanges[0][0] - 1
+    : state.highestSeq;
+  state.contiguousSeq = state.gapsTruncated
+    ? Math.min(state.contiguousSeq, contiguous)
+    : contiguous;
+  state.updatedAt = Math.max(state.updatedAt, event.receivedAt);
+  await tx.objectStore("meta").put(state);
+  return logicalBytes(state) - previousBytes;
+}
+
+export function sized<T>(record: T, mergedIds?: string[]): T & ISizedRecord {
+  const payload = mergedIds ? { ...record, __mergedIds: mergedIds } : record;
+  return { ...payload, __bytes: logicalBytes(payload) };
+}
+
+function recordKey(
+  store: ActivityStore,
+  record: IActivityRecords[ActivityStore]
+): string | [string, number] {
+  if (store === "presentations")
+    return [
+      (record as IPresentationRecord).decisionId,
+      (record as IPresentationRecord).displayRevision,
+    ];
+  const fields = {
+    events: "eventId",
+    pages: "pageKey",
+    decisions: "decisionId",
+    predictions: "inferenceId",
+    outcomes: "decisionId",
+    logs: "logId",
+  };
+  return (record as unknown as Record<string, string>)[fields[store]];
+}
+
+function assertFields(value: object, fields: string): void {
+  const allowed = new Set(fields.split(" "));
+  if (Object.keys(value).some((key) => !allowed.has(key)))
+    throw new ActivityStorageError("invalid_record");
+}
+
+function assertSafeTree(value: unknown, depth = 0): void {
+  if (depth > 12) throw new ActivityStorageError("invalid_record");
+  if (typeof value === "number" && !Number.isFinite(value))
+    throw new ActivityStorageError("invalid_record");
+  if (typeof value === "string" && value.length > 2048)
+    throw new ActivityStorageError("invalid_record");
+  if (
+    value === undefined ||
+    typeof value === "function" ||
+    typeof value === "symbol" ||
+    typeof value === "bigint"
+  )
+    throw new ActivityStorageError("invalid_record");
+  if (value && typeof value === "object") {
+    if (
+      Object.getPrototypeOf(value) !== Object.prototype &&
+      !Array.isArray(value)
+    )
+      throw new ActivityStorageError("invalid_record");
+    for (const [key, child] of Object.entries(value)) {
+      if (
+        /^(?:url|pendingUrl|endpoint|headers|authorization|apiKey|key|body|html|message|payload|secret)$/i.test(
+          key
+        )
+      )
+        throw new ActivityStorageError("invalid_record");
+      assertSafeTree(child, depth + 1);
+    }
+  }
+}
+
+function validateRecord<S extends ActivityStore>(
+  store: S,
+  record: IActivityRecords[S],
+  limits: IActivityLimits
+): IActivityRecords[S] {
+  assertFields(record, `${BASE_FIELDS} ${RECORD_FIELDS[store]}`);
+  assertSafeTree(record);
+  if (
+    record.recordVersion !== 1 ||
+    !record.dataEpoch ||
+    !Number.isSafeInteger(record.collectionRevision) ||
+    record.collectionRevision < 0 ||
+    !Number.isFinite(record.createdAt)
+  )
+    throw new ActivityStorageError("invalid_record");
+  if (logicalBytes(record) > limits.maxRecordBytes)
+    throw new ActivityStorageError("invalid_record");
+  // Clone before the first await so a producer cannot mutate an accepted snapshot.
+  const clean = JSON.parse(JSON.stringify(record)) as IActivityRecords[S];
+  if (store === "events") {
+    const event = clean as IBehaviorEvent;
+    if (
+      !event.eventId ||
+      !event.runtimeSessionId ||
+      !event.producerId ||
+      !Number.isSafeInteger(event.producerSeq) ||
+      event.producerSeq < 0
+    )
+      throw new ActivityStorageError("invalid_record");
+  } else if (store === "pages") {
+    validatePage(clean as IPageRecord);
+  } else if (store === "decisions") {
+    const decision = clean as IDecisionRecord;
+    if (
+      !decision.decisionId ||
+      decision.candidates.length > 200 ||
+      decision.inferenceLinks.length > 8 ||
+      decision.candidateCount < decision.candidates.length
+    )
+      throw new ActivityStorageError("invalid_record");
+    validateContext(decision.contextSnapshot);
+    assertFields(decision.scope, "allWindows windowId");
+    validateVersions(decision.versions);
+    decision.candidates.forEach(validateCandidate);
+    decision.inferenceIds = [
+      ...new Set(decision.inferenceLinks.map((link) => link.inferenceId)),
+    ];
+    decision.inferenceLinks.forEach((link) =>
+      assertFields(link, "inferenceId status cacheAgeMs displayRevision reason")
+    );
+  } else if (store === "predictions") {
+    const prediction = clean as IInferenceRecord;
+    if (
+      !prediction.inferenceId ||
+      prediction.stateSnapshot.candidates.length > 20 ||
+      Object.keys(prediction.criteriaSnapshot.choices).length > 20 ||
+      Object.keys(prediction.criteriaSnapshot.tabKeys).length > 20
+    )
+      throw new ActivityStorageError("invalid_record");
+    validateVersions(prediction.versions);
+    const state = prediction.stateSnapshot;
+    assertFields(state, "current localTime recentVisits candidates");
+    validateLocalTime(state.localTime);
+    for (const page of [state.current, ...state.recentVisits]) {
+      assertFields(page, "title domain");
+      validatePage(page);
+    }
+    for (const candidate of state.candidates) {
+      assertFields(candidate, `id title domain recentRank ${FEATURE_FIELDS}`);
+      validatePage(candidate);
+    }
+    assertFields(prediction.criteriaSnapshot, "choices tabKeys");
+    if (
+      Object.values(prediction.criteriaSnapshot.choices).some(
+        (choice) => typeof choice !== "string" || choice.length > 440
+      ) ||
+      Object.values(prediction.criteriaSnapshot.tabKeys).some(
+        (key) => typeof key !== "string" || key.length > 128
+      )
+    )
+      throw new ActivityStorageError("invalid_record");
+    for (const text of [
+      prediction.signature,
+      prediction.contextKey,
+      prediction.provider,
+      prediction.requestedModel,
+      prediction.resolvedModel,
+      prediction.providerRequestId,
+    ]) {
+      if (text?.includes("://"))
+        throw new ActivityStorageError("invalid_record");
+    }
+    validateProbabilities(prediction.rawProbabilities);
+    validateProbabilities(prediction.acceptedProbabilities);
+  } else if (store === "presentations") {
+    const presentation = clean as IPresentationRecord;
+    if (
+      !presentation.decisionId ||
+      presentation.orderedTabKeys.length > 200 ||
+      !Number.isSafeInteger(presentation.displayRevision) ||
+      presentation.displayRevision < 0
+    )
+      throw new ActivityStorageError("invalid_record");
+    validateProbabilities(presentation.displayProbabilities);
+  } else if (store === "logs") {
+    const log = clean as IDiagnosticLog;
+    assertFields(
+      log.safeDetails,
+      "httpStatus cacheAgeMs candidateCount elapsedMs attempt mismatch reason"
+    );
+    for (const [key, value] of Object.entries(log.safeDetails)) {
+      if (
+        [
+          "httpStatus",
+          "cacheAgeMs",
+          "candidateCount",
+          "elapsedMs",
+          "attempt",
+        ].includes(key)
+          ? typeof value !== "number" || value < 0
+          : typeof value !== "string" ||
+            ![
+              "owner",
+              "epoch",
+              "revision",
+              "context",
+              "sequence",
+              "locked",
+              "closed",
+              "superseded",
+              "context_changed",
+              "deadline",
+              "unavailable",
+            ].includes(value)
+      )
+        throw new ActivityStorageError("invalid_record");
+    }
+    if (
+      !/^[a-z][a-z0-9_]{0,63}$/i.test(log.code) ||
+      logicalBytes(log.safeDetails) > limits.maxLogDetailsBytes
+    )
+      throw new ActivityStorageError("invalid_record");
+  }
+  return clean;
+}
+
+function validatePage(page: {
+  title: string | null;
+  domain: string | null;
+}): void {
+  if (
+    page.title !== null &&
+    (typeof page.title !== "string" || page.title.length > 180)
+  )
+    throw new ActivityStorageError("invalid_record");
+  if (
+    page.domain !== null &&
+    (typeof page.domain !== "string" ||
+      page.domain.length > 253 ||
+      /[\s/:?#@]/.test(page.domain))
+  )
+    throw new ActivityStorageError("invalid_record");
+}
+
+function validateCandidate(
+  candidate: IDecisionRecord["candidates"][number]
+): void {
+  assertFields(
+    candidate,
+    "tabKey pageKey title domain mruRank protectedReasons eligibleForPrediction eligibilityReason includedInModel criterionId features"
+  );
+  validatePage(candidate);
+  assertFields(candidate.features, FEATURE_FIELDS);
+}
+
+function validateContext(context: IDecisionRecord["contextSnapshot"]): void {
+  assertFields(context, "current localTime recentVisits mruTabKeys");
+  validateLocalTime(context.localTime);
+  if (context.recentVisits.length > 200)
+    throw new ActivityStorageError("invalid_record");
+  for (const page of [context.current, ...context.recentVisits]) {
+    if (page) {
+      assertFields(page, "pageKey title domain");
+      validatePage(page);
+    }
+  }
+}
+
+function validateLocalTime(value: { hour: number; weekday: number }): void {
+  assertFields(value, "hour weekday");
+  if (
+    !Number.isInteger(value.hour) ||
+    value.hour < 0 ||
+    value.hour > 23 ||
+    !Number.isInteger(value.weekday) ||
+    value.weekday < 0 ||
+    value.weekday > 6
+  )
+    throw new ActivityStorageError("invalid_record");
+}
+
+function validateVersions(value: IDecisionRecord["versions"]): void {
+  assertFields(
+    value,
+    "extensionVersion featureVersion policyVersion questionVersion identityVersion"
+  );
+  if (
+    Object.values(value).some(
+      (version) =>
+        typeof version !== "string" || !/^[a-z0-9._-]{1,64}$/i.test(version)
+    )
+  )
+    throw new ActivityStorageError("invalid_record");
+}
+
+function validateProbabilities(
+  probabilities: Record<string, number> | null
+): void {
+  if (
+    probabilities &&
+    (Object.keys(probabilities).length > 200 ||
+      Object.values(probabilities).some(
+        (value) => typeof value !== "number" || value < 0 || value > 1
+      ))
+  )
+    throw new ActivityStorageError("invalid_record");
+}
+
+function storageError(error: unknown): ActivityStorageError {
+  if (error instanceof ActivityStorageError) return error;
+  if (error instanceof DOMException && error.name === "QuotaExceededError")
+    return new ActivityStorageError("quota");
+  return new ActivityStorageError("unavailable");
+}
+
+async function abortTransaction(tx: {
+  abort(): void;
+  done: Promise<unknown>;
+}): Promise<void> {
+  try {
+    tx.abort();
+  } catch {
+    /* A failed request may already have aborted it. */
+  }
+  await tx.done.catch(() => {});
+}

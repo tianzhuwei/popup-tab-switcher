@@ -26,6 +26,7 @@ import {
   setTabPreviewsEnabled,
 } from "../modules/previews/service";
 import { initSmartRanking } from "../modules/ranking/service";
+import { getActivityService } from "../modules/activity/service";
 
 type IPort = chrome.runtime.Port;
 const CLOSE_TAB_MENU_ID = "close-current-tab";
@@ -34,6 +35,8 @@ initTabPreviews();
 initSmartRanking();
 initPinchGestures();
 initListeners();
+// Storage preparation never delays the existing listeners or popup operations.
+void getActivityService();
 
 function initListeners() {
   /** NOTE:
