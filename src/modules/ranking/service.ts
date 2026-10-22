@@ -1,11 +1,12 @@
-import { ServiceFactory } from "../../app/services-legacy";
+import { applyRanking } from "./ordering";
+import { SettingsService } from "../settings/service";
+import { TabService } from "../tabs/service";
 import type { ITab } from "../tabs/contracts";
 import { defaultSmartRankingConfig, defaultSmartRankingProviders, getRankingPermissionOrigin, isValidRankingProbabilitySum, normalizeSmartRankingConfig, normalizeSmartRankingProviders } from "./config";
 import type { ISmartRankingConfig, ISmartRankingSettings, ISmartRankingStatus } from "./contracts";
 import { TabRelations } from "./tab-relations";
 import { RankingRequestError, requestTabRanking } from "./model-client";
 import {
-  applyRanking,
   createRankingInput,
   createRankingPlan,
   decayCount,
@@ -456,8 +457,8 @@ async function refreshRanking(): Promise<void> {
       return;
     }
     const [settings, registry, activeTabs] = await Promise.all([
-      ServiceFactory.getSettings(),
-      ServiceFactory.getTabRegistry(),
+      SettingsService.getSettings(),
+      TabService.getTabRegistry(),
       chrome.tabs.query({ active: true, lastFocusedWindow: true }),
     ]);
     if (requestedRevision !== revision) return;

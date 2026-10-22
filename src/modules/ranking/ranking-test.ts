@@ -1,9 +1,9 @@
+import { applyRanking } from "./ordering";
 import assert from "assert";
 import type { ITab } from "../tabs/contracts";
 import { parseRankingResponse } from "./model-client";
 import { TabRelations } from "./tab-relations";
 import {
-  applyRanking,
   createRankingInput,
   createRankingPlan,
   decayCount,

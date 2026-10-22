@@ -1,0 +1,385 @@
+import { Command } from "../../platform/chrome/constants";
+import { closePopup, selectTab, showPopupFromGesture } from "./contracts";
+import type { IPopupPoint } from "./contracts";
+import type { IPopupRankingUpdate } from "../ranking/contracts";
+import { sendTabMessageAndGetResponse } from "../../platform/messaging/transport";
+import isCodeExecutionForbidden from "../../platform/chrome/is-code-execution-forbidden";
+import { isBrowserFocused } from "../../platform/chrome/is-browser-focused";
+import { checkTab } from "../tabs/check-tab";
+import type { ITab } from "../tabs/contracts";
+import { log } from "../../platform/logging/logger";
+import { SettingsService } from "../settings/service";
+import { TabService } from "../tabs/service";
+import { activateTab } from "../tabs/lifecycle";
+import { getActiveTab } from "../tabs/get-active-tab";
+import { popupHost, probePopupHost } from "./popup-host";
+import type { IPopupMessageTarget } from "./popup-host";
+import { PINCH_GESTURE_ORIGINS } from "../../platform/chrome/gesture-permissions";
+import {
+  getAvailableTabPreviewIds,
+  notifyPreviewPopupHidden,
+  notifyPreviewPopupShown,
+} from "../previews/service";
+import { requestSmartRankingSnapshot } from "../ranking/service";
+import { createRankingInput } from "../ranking/policy";
+import type { IRankingInput } from "../ranking/policy";
+import type { ISettings } from "../settings/contracts";
+import type TabRegistry from "../tabs/tab-registry";
+
+type ChromeTab = chrome.tabs.Tab;
+
+export interface IPopupSnapshot {
+  popupId?: string;
+  // Legacy fallback only; History API changes do not replace a document.
+  ownerUrl?: string;
+  documentId?: string;
+  tabIds?: number[];
+  rankingInput?: IRankingInput;
+  rankingFingerprint?: string;
+  rankingUpdate?: Promise<IPopupRankingUpdate | undefined>;
+}
+
+const gesturePopupRequests = new Set<number>();
+export const popupDocumentRevisions = new Map<number, number>();
+let popupDocumentEpoch = 0;
+const popupInitializations = new Map<
+  number,
+  { revision: number; promise: Promise<boolean> }
+>();
+export const POPUP_MESSAGE_TIMEOUT = 8000;
+
+export const popupSnapshots = new Map<number, IPopupSnapshot>();
+
+export function invalidatePopupOnUpdate(
+  tabId: number,
+  changeInfo: chrome.tabs.TabChangeInfo
+): void {
+  if (changeInfo.status === "loading") {
+    popupDocumentRevisions.set(tabId, ++popupDocumentEpoch);
+    popupInitializations.delete(tabId);
+    popupSnapshots.delete(tabId);
+    notifyPreviewPopupHidden(tabId);
+  }
+}
+
+export function invalidatePopupOnRemove(tabId: number): void {
+  popupDocumentRevisions.delete(tabId);
+  popupInitializations.delete(tabId);
+  popupSnapshots.delete(tabId);
+}
+
+async function switchToPreviousTab() {
+  const registry = await TabService.getTabRegistry();
+  const previousTab = registry.getPreviouslyActive();
+  if (previousTab) {
+    await activateTab(previousTab as ChromeTab);
+  }
+}
+
+export async function handleCommand(command: string) {
+  const activeTab = await getActiveTab();
+  if (!activeTab) {
+    return;
+  }
+  log(`[handleCommand]`, activeTab.id, activeTab.title);
+  const active = checkTab(activeTab);
+  if (isCodeExecutionForbidden(active)) {
+    // If the content script can't be initialized then switch to the previous tab.
+    // TODO: Create popup window in the center of a screen and show PTS in it.
+    await switchToPreviousTab();
+    return;
+  }
+  notifyPreviewPopupShown(active.id);
+  const delivered = await deliverPopupRequest(
+    active,
+    async (target, isCurrent) => {
+      const [current, isFocused] = await Promise.all([
+        getActiveTab(),
+        isBrowserFocused(),
+      ]);
+      if (!isCurrent() || current?.id !== active.id || !isFocused) return false;
+      // PDF documents need this activation before their focus check.
+      await activateTab(activeTab as ChromeTab);
+      if (!isCurrent()) return false;
+      await sendTabMessageAndGetResponse(
+        active.id,
+        selectTab(command === Command.NEXT ? 1 : -1),
+        target,
+        POPUP_MESSAGE_TIMEOUT
+      );
+      return (await probePopupHost(active.id, target)) === true;
+    }
+  );
+  if (!delivered) {
+    notifyPreviewPopupHidden(active.id);
+    // Tab initialization may fail due to different reasons:
+    // - the page is not loaded,
+    // - the initialization timeout passed.
+    // If this happens we are switching to the previous tab
+    const [current, isFocused] = await Promise.all([
+      getActiveTab(),
+      isBrowserFocused(),
+    ]);
+    if (current?.id === active.id && isFocused) await switchToPreviousTab();
+  }
+}
+
+export async function openGesturePopup(
+  point: IPopupPoint,
+  requestId: string,
+  sender: chrome.runtime.MessageSender
+): Promise<boolean> {
+  const tabId = sender.tab?.id;
+  if (
+    sender.id !== chrome.runtime.id ||
+    sender.frameId !== 0 ||
+    tabId === undefined ||
+    !point ||
+    !Number.isFinite(point.x) ||
+    !Number.isFinite(point.y) ||
+    typeof requestId !== "string" ||
+    requestId.length !== 36 ||
+    gesturePopupRequests.has(tabId)
+  )
+    return false;
+  gesturePopupRequests.add(tabId);
+  try {
+    const settings = await SettingsService.getSettings();
+    if (
+      !settings.isPinchGestureEnabled ||
+      !(await chrome.permissions.contains({ origins: PINCH_GESTURE_ORIGINS }))
+    )
+      return false;
+    const activeTab = await getActiveTab();
+    // SPA history updates can change the URL without changing the target document.
+    if (
+      activeTab?.id !== tabId ||
+      (!sender.documentId && activeTab.url !== sender.url) ||
+      isCodeExecutionForbidden(checkTab(activeTab))
+    )
+      return false;
+    notifyPreviewPopupShown(tabId);
+    // Do not deliver a delayed gesture to a document reached by navigation.
+    const target: IPopupMessageTarget = {
+      frameId: 0,
+    };
+    if (sender.documentId) target.documentId = sender.documentId;
+    const shown = await deliverPopupRequest(
+      checkTab(activeTab),
+      async () => {
+        const current = await getActiveTab();
+        if (
+          current?.id !== tabId ||
+          (!sender.documentId && current.url !== sender.url) ||
+          !settings.isPinchGestureEnabled ||
+          !(await isBrowserFocused())
+        )
+          return false;
+        return (
+          (await sendTabMessageAndGetResponse(
+            tabId,
+            showPopupFromGesture(point, requestId),
+            target,
+            POPUP_MESSAGE_TIMEOUT
+          )) === true
+        );
+      },
+      target
+    );
+    if (shown !== true) {
+      notifyPreviewPopupHidden(tabId);
+      return false;
+    }
+    return true;
+  } catch (error) {
+    notifyPreviewPopupHidden(tabId);
+    log("[Pinch popup unavailable]", error);
+    return false;
+  } finally {
+    gesturePopupRequests.delete(tabId);
+  }
+}
+
+export function getPopupRankingInput(
+  registry: TabRegistry,
+  settings: ISettings,
+  windowId?: number
+): IRankingInput {
+  return createRankingInput(
+    registry,
+    settings.isShowingTabsFromAllWindows,
+    windowId
+  );
+}
+
+export function getRankingFingerprint(input: IRankingInput): string {
+  return JSON.stringify([
+    input.scope,
+    input.activeTabId,
+    input.previousTabId,
+    input.pinnedTabIds,
+    input.visibleTabs.map((tab) => tab.id),
+    // Titles are excluded: counters/timers change them without affecting order.
+    input.recentTabs.map((tab) => [tab.id, tab.url, tab.incognito]),
+  ]);
+}
+
+export function getTabVisitRanks(
+  tabs: chrome.tabs.Tab[],
+  input: IRankingInput
+): Record<string, number> {
+  const ranks = new Map(input.recentTabs.map((tab, index) => [tab.id, index]));
+  // Only visible tabs' ranks enter the content popup, never the full registry.
+  return Object.fromEntries(
+    tabs.map((tab) => [
+      String(tab.id),
+      ranks.get(tab.id!) ?? Number.MAX_SAFE_INTEGER,
+    ])
+  );
+}
+
+export async function preparePopupRankingUpdate(
+  ownerId: number,
+  snapshot: IPopupSnapshot
+): Promise<IPopupRankingUpdate | undefined> {
+  const input = snapshot.rankingInput;
+  if (!input || !snapshot.popupId) return;
+  const ranked = await requestSmartRankingSnapshot(input);
+  if (!ranked || popupSnapshots.get(ownerId) !== snapshot) return;
+  const [owner, settings, registry] = await Promise.all([
+    chrome.tabs.get(ownerId),
+    SettingsService.getSettings(),
+    TabService.getTabRegistry(),
+  ]);
+  if (
+    popupSnapshots.get(ownerId) !== snapshot ||
+    !owner.active ||
+    (snapshot.documentId
+      ? (await probePopupHost(ownerId, {
+          frameId: 0,
+          documentId: snapshot.documentId,
+        })) !== true
+      : owner.url !== snapshot.ownerUrl) ||
+    popupSnapshots.get(ownerId) !== snapshot ||
+    getRankingFingerprint(
+      getPopupRankingInput(registry, settings, owner.windowId)
+    ) !== snapshot.rankingFingerprint
+  )
+    return;
+  const tabPreviewIds =
+    settings.isTabPreviewEnabled && !settings.isTabPreviewAutoEnabled
+      ? await getAvailableTabPreviewIds(ranked.tabs)
+      : [];
+  if (popupSnapshots.get(ownerId) !== snapshot) return;
+  // A locked popup can retain its initial rows; preview sessions may serve either snapshot.
+  snapshot.tabIds = [
+    ...new Set([
+      ...(snapshot.tabIds || []),
+      ...ranked.tabs.map((tab) => tab.id),
+    ]),
+  ];
+  return {
+    popupId: snapshot.popupId,
+    tabs: ranked.tabs,
+    tabVisitRanks: getTabVisitRanks(ranked.tabs, input),
+    tabProbabilities: ranked.tabProbabilities,
+    tabPreviewIds,
+  };
+}
+
+function getPopupDocumentRevision(tabId: number): number {
+  const revision = popupDocumentRevisions.get(tabId);
+  if (revision !== undefined) return revision;
+  const nextRevision = ++popupDocumentEpoch;
+  popupDocumentRevisions.set(tabId, nextRevision);
+  return nextRevision;
+}
+
+function initializeContentScript(
+  tab: ITab,
+  target: IPopupMessageTarget = { frameId: 0 }
+): Promise<boolean> {
+  const revision = getPopupDocumentRevision(tab.id);
+  const pending = popupInitializations.get(tab.id);
+  if (pending?.revision === revision) return pending.promise;
+  const isCurrent = () => revision === popupDocumentRevisions.get(tab.id);
+  const promise = (async () => {
+    await TabService.getTabRegistry();
+    if (!isCurrent()) return false;
+    // The page may have replaced the host, or the worker may have restarted.
+    const existingHost = await probePopupHost(tab.id, target);
+    if (existingHost === true) {
+      if (!isCurrent()) return false;
+      popupHost.addToInitialized(tab);
+      return true;
+    }
+    if (!isCurrent() || existingHost === undefined) return false;
+    const initialization = popupHost.tabInitializations.get(tab.id);
+    if (initialization) {
+      // An injection from the previous document still has its own short deadline.
+      await initialization.promise;
+      if (!isCurrent()) return false;
+      const pendingHost = await probePopupHost(tab.id, target);
+      if (pendingHost === true) {
+        if (!isCurrent()) return false;
+        popupHost.addToInitialized(tab);
+        return true;
+      }
+      if (!isCurrent() || pendingHost === undefined) return false;
+    }
+    await popupHost.startInitialization(tab).promise;
+    // Started can arrive late from an older document. Only the live host counts.
+    const ready = await probePopupHost(tab.id, target);
+    if (!isCurrent()) return false;
+    if (ready === true) popupHost.addToInitialized(tab);
+    return ready === true;
+  })()
+    .catch((error) => {
+      log("[Popup initialization failed]", tab.id, error);
+      return false;
+    })
+    .finally(() => {
+      if (popupInitializations.get(tab.id)?.promise === promise)
+        popupInitializations.delete(tab.id);
+    });
+  popupInitializations.set(tab.id, { revision, promise });
+  return promise;
+}
+
+export async function deliverPopupRequest(
+  tab: ITab,
+  send: (
+    target: IPopupMessageTarget,
+    isCurrent: () => boolean
+  ) => Promise<boolean>,
+  target: IPopupMessageTarget = { frameId: 0 }
+): Promise<boolean> {
+  const revision = getPopupDocumentRevision(tab.id);
+  const isCurrent = () => revision === popupDocumentRevisions.get(tab.id);
+  for (let attempt = 0; attempt < 2 && isCurrent(); attempt += 1) {
+    if (!(await initializeContentScript(tab, target)) || !isCurrent())
+      return false;
+    try {
+      if ((await send(target, isCurrent)) && isCurrent()) return true;
+    } catch (error) {
+      log("[Popup request failed]", tab.id, error);
+    }
+    // Never replay a timed-out operation while its original live host can finish.
+    if (!isCurrent() || (await probePopupHost(tab.id, target)) !== false)
+      return false;
+    if (attempt === 1 || !isCurrent()) return false;
+  }
+  return false;
+}
+
+export async function closeSwitcherInActiveTab() {
+  const currentTab = await getActiveTab();
+  if (currentTab?.id !== undefined) {
+    await sendTabMessageAndGetResponse(
+      currentTab.id,
+      closePopup(),
+      { frameId: 0 },
+      POPUP_MESSAGE_TIMEOUT
+    ).catch((error) => log("[Popup close unavailable]", error));
+  }
+}

@@ -1,3 +1,4 @@
+import { orderPopupTabs } from "../api/ranking";
 import { batch } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
 import { getPopupModel } from "../api/switcher";
@@ -214,47 +215,6 @@ export function createPopupStore() {
     }
     setStore("selectedTabIndex", index);
   }
-}
-
-function orderPopupTabs(
-  tabs: chrome.tabs.Tab[],
-  pinnedTabIds: Set<number>,
-  activeTabId: number | undefined,
-  previousTabId: number | undefined,
-  probabilities: Record<string, number>,
-  visitRanks: Record<string, number>
-): chrome.tabs.Tab[] {
-  const byId = new Map(tabs.map((tab) => [tab.id, tab]));
-  const leading: chrome.tabs.Tab[] = [];
-  const protectedIds = new Set<number>();
-  for (const id of [...pinnedTabIds, activeTabId, previousTabId]) {
-    const tab = id !== undefined ? byId.get(id) : undefined;
-    if (tab && id !== undefined && !protectedIds.has(id)) {
-      leading.push(tab);
-      protectedIds.add(id);
-    }
-  }
-  const ordinary = tabs.filter(
-    (tab) => tab.id === undefined || !protectedIds.has(tab.id)
-  );
-  const hasPrediction = (tab: chrome.tabs.Tab) =>
-    typeof probabilities[String(tab.id)] === "number";
-  const compareVisits = (left: chrome.tabs.Tab, right: chrome.tabs.Tab) =>
-    (visitRanks[String(left.id)] ?? Number.MAX_SAFE_INTEGER) -
-    (visitRanks[String(right.id)] ?? Number.MAX_SAFE_INTEGER);
-  const ranked = ordinary
-    .filter(hasPrediction)
-    .sort(
-      (left, right) =>
-        probabilities[String(right.id)] - probabilities[String(left.id)] ||
-        compareVisits(left, right)
-    );
-  if (!ranked.length) return [...leading, ...ordinary.sort(compareVisits)];
-  let rankIndex = 0;
-  return [
-    ...leading,
-    ...ordinary.map((tab) => (hasPrediction(tab) ? ranked[rankIndex++] : tab)),
-  ];
 }
 
 function rangedIncrement(

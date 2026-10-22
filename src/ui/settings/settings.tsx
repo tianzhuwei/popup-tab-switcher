@@ -10,6 +10,8 @@ import {
 } from "../api/settings";
 import type { ISettingsClient } from "../../modules/settings/contracts";
 import { createThemeMode } from "../theme/use-theme-mode";
+import { applyTheme, getThemeClasses } from "../theme/apply-theme";
+import { observeSettingsPageHeight } from "./page-host";
 
 interface ISettingsProps {
   settingsStore: ISettingsStore;
@@ -27,22 +29,7 @@ function Settings(props: ISettingsProps) {
   let settingsElement: HTMLDivElement;
 
   onMount(() => {
-    let previousHeight = 0;
-    const updateHeight = () => {
-      // Measure natural content, not scrollHeight, which can retain the old viewport height.
-      const height = Math.max(
-        25,
-        Math.min(600, Math.ceil(settingsElement.getBoundingClientRect().height))
-      );
-      if (height === previousHeight) return;
-      previousHeight = height;
-      document.documentElement.style.height = `${height}px`;
-      document.body.style.height = `${height}px`;
-    };
-    const observer = new ResizeObserver(updateHeight);
-    observer.observe(settingsElement);
-    updateHeight();
-    onCleanup(() => observer.disconnect());
+    onCleanup(observeSettingsPageHeight(settingsElement));
   });
 
   // Toggle a class on <html> so the body background (and other root-level
@@ -51,7 +38,7 @@ function Settings(props: ISettingsProps) {
   // both lose to the cascade; direct element.style always wins.
   createEffect(() => {
     const dark = isDark();
-    document.documentElement.classList.toggle("theme-dark", dark);
+    applyTheme(document.documentElement, dark, { dark: "theme-dark" });
     document.body.style.backgroundColor = "var(--settings-background-color)";
   });
 
@@ -59,7 +46,7 @@ function Settings(props: ISettingsProps) {
     <div
       ref={settingsElement!}
       class={`${styles.settings} mdc-typography`}
-      classList={{ [styles.settings_dark]: isDark() }}
+      classList={getThemeClasses(isDark(), { dark: styles.settings_dark })}
     >
       <SettingsForm
         store={store}

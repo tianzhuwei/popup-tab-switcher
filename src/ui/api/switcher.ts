@@ -3,7 +3,7 @@ import type {
   IPopupModel,
   IPopupPoint,
 } from "../../modules/switcher/contracts";
-import { PINCH_GESTURE_ORIGINS } from "../../modules/switcher/pinch-gesture";
+import { PINCH_GESTURE_ORIGINS } from "../../platform/chrome/gesture-permissions";
 import { handleMessage } from "../../platform/messaging/dispatcher";
 import {
   sendMessage,

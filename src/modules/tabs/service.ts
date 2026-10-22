@@ -1,16 +1,12 @@
-import {getSettings, ISettingsService} from '../modules/settings/settings'
-import TabRegistry from '../modules/tabs/tab-registry'
-import {checkTab} from '../modules/tabs/check-tab'
-import type {ITab} from '../modules/tabs/contracts'
-import {TabRegistryFactory} from '../modules/tabs/tab-registry-factory'
-import {IPinRecoveryState, PinRecovery} from '../modules/tabs/pin-recovery'
-import {log} from '../platform/logging/logger'
+import { SettingsService } from '../settings/service'
+import TabRegistry from './tab-registry'
+import { checkTab } from './check-tab'
+import type { ITab } from './contracts'
+import { TabRegistryFactory } from './tab-registry-factory'
+import { IPinRecoveryState, PinRecovery } from './pin-recovery'
+import { log } from '../../platform/logging/logger'
 
-export class ServiceFactory {
-  private static settingsCache: ISettingsService | undefined
-
-  private static settingsInitialization: Promise<ISettingsService> | undefined
-
+export class TabService {
   private static registryCache: TabRegistry | undefined
 
   private static registryInitialization: Promise<TabRegistry> | undefined
@@ -25,35 +21,16 @@ export class ServiceFactory {
 
   private static saving: Promise<void> | undefined
 
-  static async getSettings(): Promise<ISettingsService> {
-    if (ServiceFactory.settingsInitialization) {
-      return ServiceFactory.settingsInitialization
-    }
-    if (ServiceFactory.settingsCache) {
-      return ServiceFactory.settingsCache
-    }
-    ServiceFactory.settingsInitialization = getSettings(chrome.storage.local)
-      .then((settings) => {
-        ServiceFactory.settingsCache = settings
-        log(`[Settings initialized]`, settings)
-        return settings
-      })
-      .finally(() => {
-        ServiceFactory.settingsInitialization = undefined
-      })
-    return ServiceFactory.settingsInitialization
-  }
-
   static async getTabRegistry(): Promise<TabRegistry> {
-    if (ServiceFactory.registryCache) {
-      return ServiceFactory.registryCache
+    if (TabService.registryCache) {
+      return TabService.registryCache
     }
-    if (!ServiceFactory.registryInitialization) {
-      ServiceFactory.registryInitialization = Promise.all([
-        ServiceFactory.getSettings(),
+    if (!TabService.registryInitialization) {
+      TabService.registryInitialization = Promise.all([
+        SettingsService.getSettings(),
         getOpenTabs(),
         chrome.storage.local.get(['tabs', 'pinnedTabIds', 'pinRecovery']),
-        getSessionInfo()
+        getSessionInfo(),
       ])
         .then(([settings, openTabs, saved, session]) => {
           const savedTabs: ITab[] = saved.tabs || []
@@ -75,91 +52,91 @@ export class ServiceFactory {
             openTabs,
             savedTabs,
             pinnedTabIds: pins,
-            onTabsUpdate: () => ServiceFactory.saveRegistry(),
-            onPinnedUpdate: () => ServiceFactory.saveRegistry()
+            onTabsUpdate: () => TabService.saveRegistry(),
+            onPinnedUpdate: () => TabService.saveRegistry(),
           })
-          ServiceFactory.pinRecovery = recovery
-          ServiceFactory.registryCache = registry
+          TabService.pinRecovery = recovery
+          TabService.registryCache = registry
           registry.restorePins(recovery.recover(openTabs, pins), true)
-          ServiceFactory.saveRegistry()
+          TabService.saveRegistry()
           log(`[Registry initialized]`)
           return registry
         })
         .finally(() => {
-          ServiceFactory.registryInitialization = undefined
+          TabService.registryInitialization = undefined
         })
     }
-    return ServiceFactory.registryInitialization
+    return TabService.registryInitialization
   }
 
   /** Layout reads are coalesced; this does not delay commands or initial opening. */
   static scheduleRegistryRefresh(): void {
-    ServiceFactory.refreshRevision += 1
-    if (ServiceFactory.refreshTimeout !== undefined)
-      clearTimeout(ServiceFactory.refreshTimeout)
-    ServiceFactory.refreshTimeout = setTimeout(() => {
-      ServiceFactory.refreshTimeout = undefined
-      ServiceFactory.refreshRegistry().catch((error) =>
+    TabService.refreshRevision += 1
+    if (TabService.refreshTimeout !== undefined)
+      clearTimeout(TabService.refreshTimeout)
+    TabService.refreshTimeout = setTimeout(() => {
+      TabService.refreshTimeout = undefined
+      TabService.refreshRegistry().catch((error) =>
         log('[Registry refresh failed]', error)
       )
     }, 250)
   }
 
   static cancelPinRecovery(tabId: number, closing = false): void {
-    const tab = ServiceFactory.registryCache
+    const tab = TabService.registryCache
       ?.getTabs()
       .find((item) => item.id === tabId)
     if (tab) {
-      ServiceFactory.pinRecovery?.cancel(
+      TabService.pinRecovery?.cancel(
         tab,
-        ServiceFactory.registryCache!.getTabs(),
+        TabService.registryCache!.getTabs(),
         closing
       )
-      ServiceFactory.saveRegistry()
+      TabService.saveRegistry()
     }
-    ServiceFactory.scheduleRegistryRefresh()
+    TabService.scheduleRegistryRefresh()
   }
 
   static async replaceTab(addedId: number, removedId: number): Promise<void> {
-    ServiceFactory.refreshRevision += 1
-    const registry = await ServiceFactory.getTabRegistry()
+    TabService.refreshRevision += 1
+    const registry = await TabService.getTabRegistry()
     const tab = checkTab(await chrome.tabs.get(addedId))
-    ServiceFactory.pinRecovery?.replace(removedId, addedId)
+    TabService.pinRecovery?.replace(removedId, addedId)
     registry.replaceTab(removedId, tab)
-    ServiceFactory.scheduleRegistryRefresh()
+    TabService.scheduleRegistryRefresh()
   }
 
   private static async refreshRegistry(): Promise<void> {
-    const registry = await ServiceFactory.getTabRegistry()
-    const revision = ServiceFactory.refreshRevision
+    const registry = await TabService.getTabRegistry()
+    const revision = TabService.refreshRevision
     const tabs = await getOpenTabs()
-    if (revision !== ServiceFactory.refreshRevision) {
+    if (revision !== TabService.refreshRevision) {
       return
     }
     registry.refreshTabs(tabs)
     const availableIds = new Set(registry.getTabs().map((tab) => tab.id))
     const recovered =
-      ServiceFactory.pinRecovery?.recover(
+      TabService.pinRecovery?.recover(
         tabs,
         registry.getPinnedTabIds(),
         availableIds
       ) || []
     registry.restorePins(recovered, true)
-    ServiceFactory.saveRegistry()
+    TabService.saveRegistry()
   }
 
   /** Every write captures the latest live state and pending cohorts together. */
   private static saveRegistry(): void {
-    ServiceFactory.saveRequested = true
-    if (ServiceFactory.saving) {
+    TabService.saveRequested = true
+    if (TabService.saving) {
       return
     }
-    ServiceFactory.saving = Promise.resolve()
+    TabService.saving = Promise.resolve()
       .then(async () => {
-        while (ServiceFactory.saveRequested) {
-          ServiceFactory.saveRequested = false
-          const registry = ServiceFactory.registryCache
-          const recovery = ServiceFactory.pinRecovery
+        while (TabService.saveRequested) {
+          TabService.saveRequested = false
+          const registry = TabService.registryCache
+          const recovery = TabService.pinRecovery
           if (!registry || !recovery) {
             continue
           }
@@ -170,7 +147,7 @@ export class ServiceFactory {
               pinnedTabIds: registry.getPinnedTabIds(),
               pinRecovery: JSON.parse(
                 JSON.stringify(recovery.state)
-              ) as IPinRecoveryState
+              ) as IPinRecoveryState,
             })
           } catch (error) {
             log('[Registry persistence failed]', error)
@@ -178,9 +155,9 @@ export class ServiceFactory {
         }
       })
       .finally(() => {
-        ServiceFactory.saving = undefined
-        if (ServiceFactory.saveRequested) {
-          ServiceFactory.saveRegistry()
+        TabService.saving = undefined
+        if (TabService.saveRequested) {
+          TabService.saveRegistry()
         }
       })
   }
@@ -194,26 +171,26 @@ async function getSessionInfo(): Promise<{
   try {
     const saved = await chrome.storage.session?.get([
       'tabRegistrySessionId',
-      'tabRegistryInitialized'
+      'tabRegistryInitialized',
     ])
     if (typeof saved?.tabRegistrySessionId === 'string') {
       return {
         id: saved.tabRegistrySessionId,
-        legacySameSession: saved.tabRegistryInitialized === true
+        legacySameSession: saved.tabRegistryInitialized === true,
       }
     }
-    await chrome.storage.session?.set({tabRegistrySessionId: fallback})
+    await chrome.storage.session?.set({ tabRegistrySessionId: fallback })
     return {
       id: fallback,
-      legacySameSession: saved?.tabRegistryInitialized === true
+      legacySameSession: saved?.tabRegistryInitialized === true,
     }
   } catch (error) {
     log('[Registry session storage unavailable]', error)
   }
-  return {id: fallback, legacySameSession: false}
+  return { id: fallback, legacySameSession: false }
 }
 
 async function getOpenTabs(): Promise<ITab[]> {
-  const windows = await chrome.windows.getAll({populate: true})
+  const windows = await chrome.windows.getAll({ populate: true })
   return windows.flatMap((window) => window.tabs || []).map(checkTab)
 }

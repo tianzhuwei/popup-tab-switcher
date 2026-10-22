@@ -1,22 +1,29 @@
 import assert from 'assert'
-import {afterEach, beforeEach, describe, it} from 'mocha'
-import type {ITab} from './contracts'
-import TabRegistry from './tab-registry'
+import { afterEach, beforeEach, describe, it } from 'mocha'
+import type { ITab } from '../tabs/contracts'
+import { PopupHost } from './popup-host'
 
-describe('Tab initialization', () => {
-  const tab = {id: 1, windowId: 1, url: 'https://example.test'} as ITab
+describe('Popup host initialization', () => {
+  const tab = { id: 1, windowId: 1, url: 'https://example.test' } as ITab
   const originalGlobals = new Map<string, PropertyDescriptor | undefined>()
-  let timers: Map<number, {callback: () => void; delay: number}>
+  let timers: Map<number, { callback: () => void; delay: number }>
   let executeScript: () => Promise<unknown>
   let injectionCount: number
 
   function setGlobal(name: string, value: unknown) {
-    Object.defineProperty(globalThis, name, {configurable: true, writable: true, value})
+    Object.defineProperty(globalThis, name, {
+      configurable: true,
+      writable: true,
+      value,
+    })
   }
 
   beforeEach(() => {
     for (const name of ['chrome', 'self', 'PRODUCTION', 'clearTimeout']) {
-      originalGlobals.set(name, Object.getOwnPropertyDescriptor(globalThis, name))
+      originalGlobals.set(
+        name,
+        Object.getOwnPropertyDescriptor(globalThis, name)
+      )
     }
     const originalClearTimeout = clearTimeout
     timers = new Map()
@@ -27,7 +34,7 @@ describe('Tab initialization', () => {
     setGlobal('self', {
       setTimeout(callback: () => void, delay: number) {
         const id = ++nextTimerId
-        timers.set(id, {callback, delay})
+        timers.set(id, { callback, delay })
         return id
       },
     })
@@ -65,28 +72,28 @@ describe('Tab initialization', () => {
   }
 
   it('cleans up a successful initialization and its timeout', async () => {
-    const registry = new TabRegistry()
-    const initialization = registry.startInitialization(tab)
+    const host = new PopupHost()
+    const initialization = host.startInitialization(tab)
 
     assert.strictEqual(timers.get(initialization.timeout)!.delay, 400)
-    registry.addToInitialized(tab)
+    host.addToInitialized(tab)
 
     assert.strictEqual(await initialization.promise, true)
-    assert.strictEqual(registry.tabInitializations.has(tab.id), false)
+    assert.strictEqual(host.tabInitializations.has(tab.id), false)
     assert.strictEqual(timers.size, 0)
     assert.strictEqual(injectionCount, 1)
   })
 
   it('allows a fresh injection after an initialization times out', async () => {
-    const registry = new TabRegistry()
-    const first = registry.startInitialization(tab)
+    const host = new PopupHost()
+    const first = host.startInitialization(tab)
     fireTimeout(first.timeout)
 
     assert.strictEqual(await first.promise, false)
-    assert.strictEqual(registry.tabInitializations.has(tab.id), false)
+    assert.strictEqual(host.tabInitializations.has(tab.id), false)
 
-    const retry = registry.startInitialization(tab)
-    registry.addToInitialized(tab)
+    const retry = host.startInitialization(tab)
+    host.addToInitialized(tab)
 
     assert.strictEqual(await retry.promise, true)
     assert.strictEqual(injectionCount, 2)
@@ -97,16 +104,16 @@ describe('Tab initialization', () => {
     executeScript = async () => {
       throw new Error('injection failed')
     }
-    const registry = new TabRegistry()
-    const first = registry.startInitialization(tab)
+    const host = new PopupHost()
+    const first = host.startInitialization(tab)
 
     assert.strictEqual(await first.promise, false)
-    assert.strictEqual(registry.tabInitializations.has(tab.id), false)
+    assert.strictEqual(host.tabInitializations.has(tab.id), false)
     assert.strictEqual(timers.size, 0)
 
     executeScript = async () => []
-    const retry = registry.startInitialization(tab)
-    registry.addToInitialized(tab)
+    const retry = host.startInitialization(tab)
+    host.addToInitialized(tab)
 
     assert.strictEqual(await retry.promise, true)
     assert.strictEqual(injectionCount, 2)
@@ -116,16 +123,16 @@ describe('Tab initialization', () => {
     executeScript = () => {
       throw new Error('invalid injection target')
     }
-    const registry = new TabRegistry()
-    const first = registry.startInitialization(tab)
+    const host = new PopupHost()
+    const first = host.startInitialization(tab)
 
     assert.strictEqual(await first.promise, false)
-    assert.strictEqual(registry.tabInitializations.has(tab.id), false)
+    assert.strictEqual(host.tabInitializations.has(tab.id), false)
     assert.strictEqual(timers.size, 0)
 
     executeScript = async () => []
-    const retry = registry.startInitialization(tab)
-    registry.addToInitialized(tab)
+    const retry = host.startInitialization(tab)
+    host.addToInitialized(tab)
 
     assert.strictEqual(await retry.promise, true)
     assert.strictEqual(injectionCount, 2)
@@ -133,36 +140,37 @@ describe('Tab initialization', () => {
 
   it('does not let a late rejection clear a newer initialization', async () => {
     let rejectFirst: (error: Error) => void = () => {}
-    executeScript = () => new Promise((_resolve, reject) => {
-      rejectFirst = reject
-    })
-    const registry = new TabRegistry()
-    const first = registry.startInitialization(tab)
+    executeScript = () =>
+      new Promise((_resolve, reject) => {
+        rejectFirst = reject
+      })
+    const host = new PopupHost()
+    const first = host.startInitialization(tab)
     fireTimeout(first.timeout)
     assert.strictEqual(await first.promise, false)
 
     executeScript = async () => []
-    const retry = registry.startInitialization(tab)
+    const retry = host.startInitialization(tab)
     rejectFirst(new Error('old injection failed late'))
     await Promise.resolve()
 
-    assert.strictEqual(registry.tabInitializations.get(tab.id), retry)
-    registry.addToInitialized(tab)
+    assert.strictEqual(host.tabInitializations.get(tab.id), retry)
+    host.addToInitialized(tab)
     assert.strictEqual(await retry.promise, true)
     assert.strictEqual(timers.size, 0)
   })
 
   it('does not let an already completed resolver clear a newer initialization', async () => {
-    const registry = new TabRegistry()
-    const first = registry.startInitialization(tab)
-    registry.addToInitialized(tab)
+    const host = new PopupHost()
+    const first = host.startInitialization(tab)
+    host.addToInitialized(tab)
     assert.strictEqual(await first.promise, true)
 
-    const retry = registry.startInitialization(tab)
+    const retry = host.startInitialization(tab)
     first.resolver(false)
 
-    assert.strictEqual(registry.tabInitializations.get(tab.id), retry)
-    registry.addToInitialized(tab)
+    assert.strictEqual(host.tabInitializations.get(tab.id), retry)
+    host.addToInitialized(tab)
     assert.strictEqual(await retry.promise, true)
     assert.strictEqual(timers.size, 0)
   })

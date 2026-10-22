@@ -1,4 +1,4 @@
 import '@webcomponents/custom-elements' // polyfill for custom elements
-import { initPopupTabSwitcher } from '../ui/switcher/popup'
+import { initPopupTabSwitcher } from '../ui/switcher/host'
 
 initPopupTabSwitcher()

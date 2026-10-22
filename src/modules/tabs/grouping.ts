@@ -1,4 +1,4 @@
-import { ServiceFactory } from "../../app/services-legacy";
+import { TabService } from "./service";
 import type { IWebsiteGroupingResult, IWebsiteGroupingState } from "./contracts";
 
 interface ICreatedGroup {
@@ -360,7 +360,7 @@ function hasPermission(): Promise<boolean> {
 }
 
 async function getCustomPins(): Promise<Set<number>> {
-  return new Set((await ServiceFactory.getTabRegistry()).getPinnedTabIds());
+  return new Set((await TabService.getTabRegistry()).getPinnedTabIds());
 }
 
 function isEligible(tab: chrome.tabs.Tab, pins: Set<number>): boolean {

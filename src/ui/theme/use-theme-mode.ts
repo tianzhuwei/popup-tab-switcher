@@ -1,5 +1,6 @@
 import { createSignal, onCleanup } from "solid-js";
 import type { ThemeMode } from "../../modules/settings/contracts";
+import { resolveThemeMode } from "./apply-theme";
 
 /**
  * Tracks the OS color-scheme and resolves the effective theme.
@@ -16,9 +17,6 @@ export function createThemeMode(themeMode: () => ThemeMode) {
 
   return (): boolean => {
     const mode = themeMode();
-    if (mode === "auto") {
-      return systemDark();
-    }
-    return mode === "dark";
+    return resolveThemeMode(mode, mode === "auto" && systemDark());
   };
 }

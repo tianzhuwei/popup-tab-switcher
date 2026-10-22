@@ -1,4 +1,5 @@
 import type { ISettings } from "./contracts";
+import { log } from "../../platform/logging/logger";
 import { defaultSettings, getMinimumTabHeight } from "./config";
 
 type LocalStorageArea = chrome.storage.LocalStorageArea;
@@ -120,4 +121,29 @@ export async function getSettings(
       };
     },
   };
+}
+
+export class SettingsService {
+  private static settingsCache: ISettingsService | undefined;
+
+  private static settingsInitialization: Promise<ISettingsService> | undefined;
+
+  static async getSettings(): Promise<ISettingsService> {
+    if (SettingsService.settingsInitialization) {
+      return SettingsService.settingsInitialization;
+    }
+    if (SettingsService.settingsCache) {
+      return SettingsService.settingsCache;
+    }
+    SettingsService.settingsInitialization = getSettings(chrome.storage.local)
+      .then((settings) => {
+        SettingsService.settingsCache = settings;
+        log(`[Settings initialized]`, settings);
+        return settings;
+      })
+      .finally(() => {
+        SettingsService.settingsInitialization = undefined;
+      });
+    return SettingsService.settingsInitialization;
+  }
 }

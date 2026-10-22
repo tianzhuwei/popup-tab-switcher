@@ -61,3 +61,6 @@ export function subscribeRankingSettingsChanged(callback: () => void) {
   chrome.storage.onChanged.addListener(listener);
   return () => chrome.storage.onChanged.removeListener(listener);
 }
+
+// Pure local ordering uses the same policy as the backend candidate projection.
+export { orderPopupTabs } from "../../modules/ranking/ordering";

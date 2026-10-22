@@ -1,7 +1,7 @@
-import { ServiceFactory } from "../../app/services-legacy";
+import { SettingsService } from "../settings/service";
 import { log } from "../../platform/logging/logger";
 import { setPinchGestureState } from "./contracts";
-import { PINCH_GESTURE_ORIGINS } from "./pinch-gesture";
+import { PINCH_GESTURE_ORIGINS } from "../../platform/chrome/gesture-permissions";
 
 const SCRIPT_ID = "popup-tab-switcher-pinch";
 const SCRIPT_FILE = "pinch-gesture.js";
@@ -88,7 +88,7 @@ export function initPinchGestures(): void {
   chrome.tabs.onRemoved.addListener(forgetTab);
 
   const startingRevision = revision;
-  void ServiceFactory.getSettings()
+  void SettingsService.getSettings()
     .then(async (settings) => {
       if (startingRevision !== revision) return;
       if (settings.isPinchGestureEnabled) await reconcilePermissions();
@@ -434,7 +434,7 @@ async function reconcilePermissions(): Promise<void> {
   if ((await hasPermission()) || checkingRevision !== revision) return;
   await setPinchGesturesEnabled(false);
   const disabledRevision = revision;
-  const settings = await ServiceFactory.getSettings();
+  const settings = await SettingsService.getSettings();
   if (
     disabledRevision === revision &&
     !requestedEnabled &&
