@@ -1,5 +1,6 @@
 import type { ITab } from "../tabs/contracts";
 import type { IRankingInput } from "./policy";
+import { getProtectedTabIds } from "./policy";
 
 interface IOrderingTab {
   id?: number;
@@ -35,11 +36,7 @@ export function applyRanking(
   input: IRankingInput,
   probabilities: Record<string, number>
 ): ITab[] {
-  const protectedIds = new Set([
-    ...input.pinnedTabIds,
-    input.activeTabId,
-    input.previousTabId,
-  ]);
+  const protectedIds = getProtectedTabIds(input);
   const probability = (tab: ITab) => probabilities[`tab_${tab.id}`];
   return rankSlots(
     input.visibleTabs,

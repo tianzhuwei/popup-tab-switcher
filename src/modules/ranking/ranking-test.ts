@@ -8,6 +8,7 @@ import {
   createRankingPlan,
   decayCount,
   IRankingInput,
+  RANKING_POLICY_VERSION,
 } from "./policy";
 
 function tab(id: number, url: string, title = `Tab ${id}`): ITab {
@@ -124,10 +125,77 @@ describe("smart ranking policy", () => {
   });
 
   describe("createRankingPlan", () => {
+    it("excludes all fixed roles before applying the candidate limit, while keeping context", () => {
+      const tabs = Array.from({ length: 26 }, (_, index) =>
+        tab(index + 1, `https://site${index + 1}.com`)
+      );
+      const value = input(tabs, [1, 2, 3, 4]);
+      const before = JSON.stringify(value);
+      const plan = createRankingPlan(value, new Map(), 0)!;
+      assert.deepStrictEqual(
+        ids(plan.candidates),
+        Array.from({ length: 20 }, (_, index) => index + 5)
+      );
+      assert.deepStrictEqual(
+        Object.keys(plan.criteria),
+        plan.candidates.map((tab) => `tab_${tab.id}`)
+      );
+      const state = plan.state as {
+        current: { domain: string };
+        candidates: { id: string }[];
+        recentVisits: { domain: string }[];
+      };
+      assert.deepStrictEqual(
+        state.candidates.map((candidate) => candidate.id),
+        Object.keys(plan.criteria)
+      );
+      assert.strictEqual(state.current.domain, "site1.com");
+      assert.strictEqual(state.recentVisits[1].domain, "site2.com");
+      assert.strictEqual(JSON.parse(plan.signature)[0], RANKING_POLICY_VERSION);
+      assert.strictEqual(JSON.stringify(value), before);
+    });
+
+    it("does not plan a request when every eligible tab is in the fixed section", () => {
+      const tabs = [
+        tab(1, "https://a.com"),
+        tab(2, "https://b.com"),
+        tab(3, "https://c.com"),
+      ];
+      assert.strictEqual(
+        createRankingPlan(input(tabs, [3]), new Map(), 0),
+        undefined
+      );
+    });
+
+    it("updates the candidate pool when a tab moves into or out of the fixed section", () => {
+      const tabs = [
+        tab(1, "https://a.com"),
+        tab(2, "https://b.com"),
+        tab(3, "https://c.com"),
+        tab(4, "https://d.com"),
+      ];
+      const ordinary = createRankingPlan(input(tabs), new Map(), 0)!;
+      const pinned = createRankingPlan(input(tabs, [3]), new Map(), 0)!;
+      assert.deepStrictEqual(Object.keys(ordinary.criteria), [
+        "tab_3",
+        "tab_4",
+      ]);
+      assert.deepStrictEqual(Object.keys(pinned.criteria), ["tab_4"]);
+      assert.notStrictEqual(ordinary.signature, pinned.signature);
+      assert.strictEqual(
+        createRankingPlan(input(tabs), new Map(), 0)!.signature,
+        ordinary.signature
+      );
+    });
+
     it("keeps the signature stable when only titles change", () => {
-      const tabs = [tab(1, "https://a.com"), tab(2, "https://b.com", "Inbox")];
+      const tabs = [
+        tab(1, "https://a.com"),
+        tab(2, "https://b.com"),
+        tab(3, "https://c.com", "Inbox"),
+      ];
       const before = createRankingPlan(input(tabs), new Map(), 0)!;
-      tabs[1] = tab(2, "https://b.com", "(3) Inbox");
+      tabs[2] = tab(3, "https://c.com", "(3) Inbox");
       const after = createRankingPlan(input(tabs), new Map(), 0)!;
       assert.strictEqual(before.signature, after.signature);
     });
@@ -135,17 +203,19 @@ describe("smart ranking policy", () => {
     it("exposes tab-specific evidence for pages on the same domain without sending URLs", () => {
       const tabs = [
         tab(1, "https://example.com/current?private=one"),
+        tab(4, "https://previous.com"),
         tab(2, "https://example.com/issue?private=two"),
         tab(3, "https://example.com/pull?private=three"),
       ];
       const relations = new TabRelations();
       relations.restore(undefined, [
         tabs[0],
-        { ...tabs[1], openerTabId: 1 },
-        tabs[2],
+        tabs[1],
+        { ...tabs[2], openerTabId: 1 },
+        tabs[3],
       ]);
       relations.recordVisit(tabs[0], 1000);
-      relations.recordVisit(tabs[1], 2000);
+      relations.recordVisit(tabs[2], 2000);
       relations.recordVisit(tabs[0], 3000);
       const plan = createRankingPlan(input(tabs), new Map(), 3000, relations)!;
       const state = plan.state as {
@@ -192,7 +262,11 @@ describe("smart ranking policy", () => {
     });
 
     it("invalidates cached plans when tab evidence changes but ignores title-only updates", () => {
-      const tabs = [tab(1, "https://a.com"), tab(2, "https://b.com")];
+      const tabs = [
+        tab(1, "https://a.com"),
+        tab(2, "https://b.com"),
+        tab(3, "https://c.com"),
+      ];
       const relations = new TabRelations();
       relations.restore(undefined, tabs);
       const before = createRankingPlan(
@@ -213,9 +287,13 @@ describe("smart ranking policy", () => {
     });
 
     it("still plans when the current page is private", () => {
-      const tabs = [tab(1, "http://localhost:3000"), tab(2, "https://b.com")];
+      const tabs = [
+        tab(1, "http://localhost:3000"),
+        tab(2, "https://b.com"),
+        tab(3, "https://c.com"),
+      ];
       const plan = createRankingPlan(input(tabs), new Map(), 0);
-      assert.deepStrictEqual(Object.keys(plan!.criteria), ["tab_2"]);
+      assert.deepStrictEqual(Object.keys(plan!.criteria), ["tab_3"]);
     });
   });
 

@@ -112,7 +112,11 @@ export function Popup({ element }: IProps) {
                         protectedTabCount() > 0 &&
                         index() === protectedTabCount()
                       }
-                      probability={store.tabProbabilities[String(tab.id)]}
+                      probability={
+                        index() < protectedTabCount()
+                          ? undefined
+                          : store.tabProbabilities[String(tab.id)]
+                      }
                       hasPreview={
                         isManualPreviewEnabled() &&
                         tab.id !== undefined &&

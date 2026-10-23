@@ -5,6 +5,7 @@ const MAX_CANDIDATES = 20;
 // Domain statistics lose half their weight every two weeks.
 const USAGE_HALF_LIFE = 14 * 24 * 60 * 60_000;
 const PRIVATE_PAGE = { title: "Private or browser page", domain: "private" };
+export const RANKING_POLICY_VERSION = "probability-mru-v2";
 
 export interface IDomainUsage {
   visits: number;
@@ -19,6 +20,17 @@ export interface IRankingInput {
   activeTabId?: number;
   previousTabId?: number;
   scope: string;
+}
+
+/** The fixed section never consumes prediction choices or ordinary slots. */
+export function getProtectedTabIds(
+  input: Pick<IRankingInput, "pinnedTabIds" | "activeTabId" | "previousTabId">
+): Set<number> {
+  return new Set(
+    [...input.pinnedTabIds, input.activeTabId, input.previousTabId].filter(
+      (id): id is number => id !== undefined
+    )
+  );
 }
 
 export interface IRankingTabFeatures {
@@ -116,6 +128,7 @@ export function createRankingPlan(
 ): IRankingPlan | undefined {
   const current = input.recentTabs.find((tab) => tab.id === input.activeTabId);
   if (!current) return;
+  const protectedIds = getProtectedTabIds(input);
   // Private current pages are summarized so ranking still works from them.
   const currentPage = getPublicTabMetadata(current) || PRIVATE_PAGE;
   const getVisits = (history?: IDomainUsage) =>
@@ -148,7 +161,7 @@ export function createRankingPlan(
     };
   });
   const candidateContexts = tabContexts
-    .filter(({ tab, page }) => page && tab.id !== current.id)
+    .filter(({ tab, page }) => page && !protectedIds.has(tab.id))
     .sort((left, right) => right.score - left.score)
     .slice(0, MAX_CANDIDATES);
   const candidates = candidateContexts.map(({ tab }) => tab);
@@ -179,6 +192,7 @@ export function createRankingPlan(
     // Titles change constantly (unread counters, timers, media). Keying the
     // cache on tab identity and domains avoids re-requesting for each change.
     signature: JSON.stringify([
+      RANKING_POLICY_VERSION,
       current.id,
       currentPage.domain,
       input.pinnedTabIds,

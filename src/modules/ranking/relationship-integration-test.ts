@@ -6,7 +6,10 @@ import {
 } from "./policy";
 import { TabRelations, ITabRelationsState } from "./tab-relations";
 import type { ITab } from "../tabs/contracts";
-import { defaultSmartRankingConfig } from "./config";
+import {
+  defaultSmartRankingConfig,
+  defaultSmartRankingProviders,
+} from "./config";
 import * as inferenceRecorder from "../activity/inference-recorder";
 import * as activityCollection from "../activity/collection";
 
@@ -250,6 +253,8 @@ describe("smart ranking relationship integration", () => {
       openerTabId: 3,
       active: false,
     };
+    // Keep a neutral previous row so parent and ancestor remain ordinary candidates.
+    tabs.unshift({ ...tabs[0], id: 9, active: false, openerTabId: undefined });
     tabs.push(created);
     events.created.emit({ ...created });
     activate(4);
@@ -270,6 +275,7 @@ describe("smart ranking relationship integration", () => {
   });
 
   it("restores session evidence after worker restart without counting a duplicate activation", async () => {
+    tabs.unshift({ ...tabs[0], id: 9, active: false, openerTabId: undefined });
     activate(1);
     activate(2);
     await flush();
@@ -316,11 +322,100 @@ describe("smart ranking relationship integration", () => {
     await flush();
     await ranking.requestSmartRankingSnapshot(input());
     const candidate = requests[0].state.candidates.find(
-      (item) => item.id === "tab_2"
+      (item) => item.id === "tab_3"
     )!;
     assert.strictEqual(candidate.tabVisits, 0);
     assert.strictEqual(candidate.transitionsFromCurrentTab, 0);
     assert.strictEqual(candidate.minutesSinceTabVisit, null);
+  });
+
+  for (const provider of ["jev", "bailian"] as const) {
+    it(`sends only ordinary choices to ${provider} and leaves the fixed section intact`, async () => {
+      local.smartRankingConfig = {
+        ...defaultSmartRankingConfig,
+        ...defaultSmartRankingProviders[provider],
+        provider,
+        enabled: true,
+        apiKey: "test-key",
+      };
+      reloadWorker();
+      await flush();
+      const previous = input();
+      tabs.push(
+        { ...tabs[2], id: 4, openerTabId: 1 },
+        { ...tabs[2], id: 5, openerTabId: 1 }
+      );
+      const value = { ...input(), pinnedTabIds: [1, 2, 3] };
+      const snapshot = await ranking.requestSmartRankingSnapshot(value);
+      assert(snapshot);
+      assert.deepStrictEqual(
+        Object.keys(requests[0].questions.next_tab.criteria),
+        ["tab_4", "tab_5"]
+      );
+      assert.deepStrictEqual(
+        requests[0].state.candidates.map((candidate) => candidate.id),
+        ["tab_4", "tab_5"]
+      );
+      assert.deepStrictEqual(Object.keys(snapshot.tabProbabilities), [
+        "4",
+        "5",
+      ]);
+      assert.strictEqual(
+        Object.values(snapshot.tabProbabilities).reduce((sum, p) => sum + p, 0),
+        1
+      );
+      assert.deepStrictEqual(
+        snapshot.tabs.slice(0, 3).map((tab) => tab.id),
+        [1, 2, 3]
+      );
+      assert.strictEqual(value.activeTabId, previous.activeTabId);
+      assert.strictEqual(value.previousTabId, previous.previousTabId);
+      const cached = await ranking.getSmartRankingSnapshot(value);
+      assert.deepStrictEqual(
+        cached.tabProbabilities,
+        snapshot.tabProbabilities
+      );
+      assert.strictEqual(requests.length, 1);
+    });
+  }
+
+  it("avoids remote requests when only fixed rows are eligible", async () => {
+    await flush();
+    const value = { ...input(), pinnedTabIds: [3] };
+    const snapshot = await ranking.getSmartRankingSnapshot(value);
+    assert.strictEqual(snapshot.pending, false);
+    assert.deepStrictEqual(snapshot.tabs, value.visibleTabs);
+    assert.deepStrictEqual(snapshot.tabProbabilities, {});
+    assert.strictEqual(
+      await ranking.requestSmartRankingSnapshot(value),
+      undefined
+    );
+    assert.strictEqual(requests.length, 0);
+    assert.strictEqual(inferenceStarts.length, 0);
+  });
+
+  it("rejects cached predictions from the previous candidate policy", async () => {
+    await flush();
+    await ranking.requestSmartRankingSnapshot(input());
+    const entries = session.smartRankingCache as [
+      string,
+      { signature: string }
+    ][];
+    const restored = new TabRelations();
+    restored.restore(session.smartRankingTabRelations, tabs);
+    const signature = createRankingPlan(
+      input(),
+      new Map(),
+      Date.now(),
+      restored
+    )!.signature;
+    entries[0][1].signature = JSON.stringify(JSON.parse(signature).slice(1));
+    reloadWorker();
+    await flush();
+    const snapshot = await ranking.getSmartRankingSnapshot(input());
+    assert.strictEqual(snapshot.pending, true);
+    assert.deepStrictEqual(snapshot.tabProbabilities, {});
+    assert.strictEqual(requests.length, 1);
   });
 
   it("records one actual inference and reuses its identity for cached popup results", async () => {

@@ -225,7 +225,7 @@ interface IRankingResult {
 
 - `openingId` 标识一次呼出；`contextRevision` 是不暴露原始敏感字段的上下文版本；`resultRevision` 仅在同一呼出、同一上下文内比较。它们不同于实际渲染的 `displayRevision`。
 - `items` 已按最终政策排列：固定／当前／上一个位置、普通候选按概率降序、同分按访问顺序、未获得预测的候选行为均保持现状。分区用语义标识，颜色和形状归 UI。
-- `probability` 为原始展示用数值，未知用 null；不能补 0 或按可见列表再凑 100%。固定／上一个标签的概率继续显示，位置保持既有政策。
+- `probability` 为原始展示用数值，未知用 null；不能补 0 或按可见列表再凑 100%。固定区（置顶、当前、上一个标签）不参与模型选择，也不显示概率，位置保持既有政策。
 - `pending` 表示当前有可立即显示的基线，预测尚未交付；`fallback` 表示本轮使用基线。错误原因用稳定、受控的状态码传递，不返回原始服务商响应或凭据。
 - `getResult` 读取现有缓存／基线，不等待远程模型才允许首次展示；后续通过单独请求或有限更新通知提供新结果。保持当前一次智能补排、时间窗口、取消和请求合并语义，不增加常驻轮询或为等待模型而保活。
 - 业务操作以明确的成功、失败、已取消等结果结束；传输失败与功能失败可以区分。前端组件不识别 Jev／阿里云内部错误格式。
@@ -637,7 +637,7 @@ C2 沿用旧域名统计和 session 关系作为当前模型特征，并冻结�
 
 所有记录携带 `recordVersion`、`dataEpoch`、`createdAt`；新采集／展示消息另带 `collectionRevision`，需要因果排序的记录另带 producer 身份、序号和双时间。可选值统一用 `null` 表示未知；数值 0 表示观测到 0，缺失概率不能补成 0。
 
-另外保存 `extensionVersion`、`featureVersion`、`policyVersion`、`questionVersion`、`identityVersion`，与记录产生时的版本绑定。当前 `jev-latest` 是别名；返回了实际模型名才保存 `resolvedModel`，拿不到就为 null，不能保证之后仍能请求同一权重。
+另外保存 `extensionVersion`、`featureVersion`、`policyVersion`、`questionVersion`、`identityVersion`，与记录产生时的版本绑定。当前候选范围政策为 `probability-mru-v2`：在 20 个上限之前排除整个固定区，只有普通候选进入 `criteria`／`state.candidates`；当前页和近期访问仍可作为上下文。该政策版本同时参与缓存签名，旧预测失效；历史记录不重写。当前 `jev-latest` 是别名；返回了实际模型名才保存 `resolvedModel`，拿不到就为 null，不能保证之后仍能请求同一权重。
 
 ### 5.2 页面身份与数据范围
 

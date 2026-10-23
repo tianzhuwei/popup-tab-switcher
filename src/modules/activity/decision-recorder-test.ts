@@ -8,6 +8,7 @@ import { ActivityIdentity } from "./identity";
 import type { IActivityContext } from "./collection";
 import type { IActivityControl, IInferenceRecord } from "./contracts";
 import type { ITab } from "../tabs/contracts";
+import { createRankingPlan } from "../ranking/policy";
 import type {
   IDecisionContext,
   IDecisionReceipt,
@@ -542,6 +543,32 @@ describe("Decision recording and action boundaries", () => {
         ?.status,
       "applied"
     );
+  });
+
+  it("records the fixed section as excluded while retaining its real decision candidates", async () => {
+    await recorder.beginDecision(attempt(), sender);
+    const value = snapshot();
+    const ordinary = { ...value.input.recentTabs[1], id: 3, title: "Ordinary" };
+    const pinned = { ...ordinary, id: 4, title: "Pinned" };
+    value.input.recentTabs.push(ordinary, pinned);
+    value.input.visibleTabs.push(ordinary, pinned);
+    value.input.pinnedTabIds = [4];
+    value.plan = createRankingPlan(value.input, new Map(), NOW);
+    recorder.captureDecisionContext("decision", sender, value);
+    await pending;
+    const candidates = (await repository.get("decisions", "decision"))!
+      .candidates;
+    assert.strictEqual(candidates.length, 4);
+    for (const candidate of candidates) {
+      const isOrdinary = candidate.title === "Ordinary";
+      assert.strictEqual(candidate.eligibleForPrediction, isOrdinary);
+      assert.strictEqual(
+        candidate.eligibilityReason,
+        isOrdinary ? "eligible" : "excluded"
+      );
+      assert.strictEqual(candidate.includedInModel, isOrdinary);
+      assert.strictEqual(candidate.criterionId, isOrdinary ? "tab_3" : null);
+    }
   });
 
   it("freezes only needed tab fields before queued work and ignores favicon payloads", async () => {

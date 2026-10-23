@@ -56,8 +56,9 @@ src/
 
 Phases A, B1, B2, C1, C2 and C3 were accepted by the user. C2 connects the activity
 storage foundation to browser events, predictions and actual popup decisions.
-C3 adds diagnostics UI/export. E1 adds explicit-file offline evaluation;
-prediction policy, new model input and online experiments remain later E work.
+C3 adds diagnostics UI/export. E1 adds explicit-file offline evaluation.
+The v2 candidate policy excludes the fixed section from model choices. New history
+features, local training and online experiments remain later E work.
 `app/services-legacy.ts` is removed. Settings and tab services own initialization
 and persistence; `modules/switcher/popup-host.ts` owns content-script readiness.
 UI components use `ui/api` and local controllers. Keep selection, locking,

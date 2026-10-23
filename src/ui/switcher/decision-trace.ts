@@ -199,8 +199,9 @@ export function createDecisionTrace(options: IOptions) {
               .map(([id, roles]) => [id, roles.slice()])
           ),
           displayProbabilities: Object.fromEntries(
-            Object.entries(input.displayProbabilities).filter(([id]) =>
-              retained.has(id)
+            Object.entries(input.displayProbabilities).filter(
+              ([id]) =>
+                retained.has(id) && !input.protectedReasonsByTab[id]?.length
             )
           ),
           rankingTrace: { ...input.rankingTrace },

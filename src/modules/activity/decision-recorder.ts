@@ -801,18 +801,17 @@ export class DecisionRecorder {
       const features = modelFeatures.find(
         (item) => asObject(item)?.id === criterionId
       );
+      const protectedReasons = reasonsFor(tab.id, snapshot);
+      const eligible = !!page && protectedReasons.length === 0;
       candidates.push({
         tabKey,
         pageKey: page?.pageKey || null,
         title: page?.title || null,
         domain: page?.domain || null,
         mruRank: Math.max(0, mruRank),
-        protectedReasons: reasonsFor(tab.id, snapshot),
-        eligibleForPrediction: !!page && tab.id !== snapshot.input.activeTabId,
-        eligibilityReason:
-          page && tab.id !== snapshot.input.activeTabId
-            ? "eligible"
-            : "excluded",
+        protectedReasons,
+        eligibleForPrediction: eligible,
+        eligibilityReason: eligible ? "eligible" : "excluded",
         includedInModel: criterionId !== null,
         criterionId,
         features: featureSnapshot(features),

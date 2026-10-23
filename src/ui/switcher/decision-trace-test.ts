@@ -60,6 +60,28 @@ describe("Local decision facts", () => {
     });
   }
 
+  it("records displayed probabilities only for ordinary rows after pinning", async () => {
+    const local = trace();
+    local.begin("opening", "shortcut");
+    local.presentation({
+      ...presentation([1, 2, 3, 4]),
+      protectedReasonsByTab: {
+        "1": ["current"],
+        "2": ["previous"],
+        "3": ["pinned"],
+        "4": [],
+      },
+      displayProbabilities: { "1": 0.1, "2": 0.1, "3": 0.3, "4": 0.5 },
+    });
+    await flush();
+    const receipt = receipts[0];
+    assert.strictEqual(receipt.kind, "presentation");
+    if (receipt.kind !== "presentation")
+      throw new Error("Expected presentation");
+    assert.deepStrictEqual(receipt.displayProbabilities, { "4": 0.5 });
+    assert.deepStrictEqual(receipt.orderedTabIds, [1, 2, 3, 4]);
+  });
+
   it("starts once immediately and buffers real facts until binding without delaying selection", async () => {
     let release!: (value: ITraceBinding) => void;
     begin = (attempt) => {
