@@ -117,7 +117,13 @@ export class ActivityCollector {
       if (!navigated) return;
       const previous = this.focused?.id === tabId ? this.focused : undefined;
       await this.write(context, observed, "navigated", time, source, previous);
-      if (boundary === this.boundary && previous)
+      if (
+        boundary === this.boundary &&
+        (previous ||
+          (!this.focused &&
+            snapshot.active &&
+            snapshot.windowId === this.focusedWindowId))
+      )
         this.focused = { ...observed, ...time };
     });
   }

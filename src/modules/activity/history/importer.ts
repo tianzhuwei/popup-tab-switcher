@@ -64,7 +64,10 @@ export class HistoryImporter {
   private tail = Promise.resolve();
   private importing: Promise<IHistoryImportState | null> | null = null;
   private importingGeneration = -1;
-  private pendingVisits = new Set<string>();
+  private pendingVisits = new Map<
+    string,
+    { item: chrome.history.HistoryItem; started: boolean; dirty: boolean }
+  >();
 
   constructor(private options: IOptions) {
     this.adapter = options.adapter || createChromeHistoryAdapter();
@@ -371,21 +374,29 @@ export class HistoryImporter {
   }
 
   private onVisited(item: chrome.history.HistoryItem): void {
-    if (
-      !this.enabled ||
-      !item.url ||
-      this.pendingVisits.has(item.id) ||
-      this.pendingVisits.size >= MAX_PENDING_VISITS
-    )
+    if (!this.enabled || !item.url) return;
+    const pending = this.pendingVisits.get(item.id);
+    if (pending) {
+      pending.item = item;
+      // Events before the task starts share its read. Events during that read
+      // need one later refresh because Chrome may already have taken a snapshot.
+      if (pending.started) pending.dirty = true;
       return;
+    }
+    if (this.pendingVisits.size >= MAX_PENDING_VISITS) return;
     const generation = this.generation;
-    this.pendingVisits.add(item.id);
+    const entry = { item, started: false, dirty: false };
+    this.pendingVisits.set(item.id, entry);
     void this.enqueue(async () => {
+      entry.started = true;
       try {
         const context = await this.context(generation);
         if (!context) return;
         const state = this.newState(context.control);
-        await this.importPage(context, item, state.from, state.to, generation);
+        // Live events can have the same millisecond as Date.now(). Keep the
+        // exclusive historical-window contract while including that instant.
+        const to = Math.min(Number.MAX_SAFE_INTEGER, state.to + 1);
+        await this.importPage(context, entry.item, state.from, to, generation);
         if (!this.current(generation)) return;
         const saved = await context.repository.getHistoryState();
         if (
@@ -401,7 +412,12 @@ export class HistoryImporter {
       } catch {
         // An explicit resume can retry; remote ranking and popup paths are independent.
       } finally {
-        this.pendingVisits.delete(item.id);
+        // An invalidated task must not remove a newer generation's pending page.
+        if (this.pendingVisits.get(item.id) === entry) {
+          this.pendingVisits.delete(item.id);
+          if (entry.dirty && this.current(generation))
+            this.onVisited(entry.item);
+        }
       }
     });
   }

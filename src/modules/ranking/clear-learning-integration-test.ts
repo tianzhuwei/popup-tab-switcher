@@ -505,11 +505,19 @@ describe("smart ranking learning-data clear", () => {
       setActivityCollectionEnabled: (enabled: boolean) =>
         collectionStates.push(enabled),
     });
-    const settings = await ranking.getSmartRankingSettings();
-    assert.strictEqual(settings.config.enabled, true);
-    assert.strictEqual(settings.config.apiKey, "fixture-key");
-    assert.strictEqual(settings.providers.jev.apiKey, "fixture-other-key");
-    assert.strictEqual(settings.status.state, "error");
+    await assert.rejects(
+      ranking.getSmartRankingSettings(),
+      /Could not load smart ranking settings/
+    );
+    assert.strictEqual(
+      (local.smartRankingConfig as { apiKey: string }).apiKey,
+      "fixture-key"
+    );
+    assert.strictEqual(
+      (local.smartRankingProviders as typeof defaultSmartRankingProviders).jev
+        .apiKey,
+      "fixture-other-key"
+    );
     assert.deepStrictEqual(collectionStates, [false]);
     assert.strictEqual(suspensionStates[suspensionStates.length - 1], true);
     assert.strictEqual(local.activityLearningClearPending, true);
@@ -523,8 +531,13 @@ describe("smart ranking learning-data clear", () => {
     );
     assert.strictEqual(requests, 0);
     const savedCounter = local.smartRankingDailyUsage;
+    Object.assign(activityService, {
+      getActivityService: async () => ({
+        repository: { clearLearningData: async () => {} },
+      }),
+    });
     await ranking.clearSmartRankingLearningData();
-    assert.deepStrictEqual(collectionStates, [false, true]);
+    assert.strictEqual(collectionStates[collectionStates.length - 1], true);
     assert.strictEqual(suspensionStates[suspensionStates.length - 1], false);
     assert.strictEqual(local.activityLearningClearPending, undefined);
     assert.strictEqual(local.smartRankingDailyUsage, savedCounter);

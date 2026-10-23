@@ -6,6 +6,7 @@ import {
 import { log } from "../platform/logging/logger";
 import { SettingsService } from "../modules/settings/service";
 import { TabService } from "../modules/tabs/service";
+import { clearWebsiteGroupingWindow } from "../modules/tabs/grouping";
 import {
   handleWindowActivation,
   handleTabActivation,
@@ -77,14 +78,19 @@ function initListeners() {
    */
   chrome.tabs.onCreated.addListener(handleTabCreation);
   chrome.windows.onFocusChanged.addListener(handleWindowActivation);
+  chrome.windows.onRemoved.addListener((windowId) => {
+    void clearWebsiteGroupingWindow(windowId).catch((error) =>
+      log("[Closed window grouping cleanup failed]", error)
+    );
+  });
   chrome.tabs.onActivated.addListener(handleTabActivation);
   chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
     invalidatePopupOnUpdate(tabId, changeInfo);
     return handleTabUpdate(tabId, changeInfo, tab);
   });
-  chrome.tabs.onRemoved.addListener(async (tabId) => {
+  chrome.tabs.onRemoved.addListener(async (tabId, removeInfo) => {
     invalidatePopupOnRemove(tabId);
-    return handleTabRemove(tabId);
+    return handleTabRemove(tabId, removeInfo);
   });
   chrome.tabs.onMoved.addListener(() => TabService.scheduleRegistryRefresh());
   chrome.tabs.onAttached.addListener(() =>

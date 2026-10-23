@@ -383,6 +383,75 @@ describe("Optional Chrome history import", () => {
     assert.strictEqual(pages[0].domain, "site2.example");
   });
 
+  it("includes a live visit reported in the current millisecond", async () => {
+    visits = [visit("current", now)];
+    importer.setEnabled(true);
+    visited(item());
+    await importer.whenIdle();
+    assert.strictEqual(pages.length, 1);
+    assert.strictEqual(pages[0].to, now + 1);
+    assert.deepStrictEqual(
+      pages[0].visits.map((v) => v.visitId),
+      ["current"]
+    );
+  });
+
+  it("coalesces visits during a pending page read into one follow-up refresh", async () => {
+    let release!: () => void;
+    let started!: () => void;
+    const starting = new Promise<void>((resolve) => (started = resolve));
+    const waiting = new Promise<void>((resolve) => (release = resolve));
+    let reads = 0;
+    adapter.getVisits = async () => {
+      const snapshot = visits.slice();
+      if (++reads === 1) {
+        started();
+        await waiting;
+      }
+      return snapshot;
+    };
+    importer.setEnabled(true);
+    visited(item());
+    await starting;
+    visits = [visit("1"), visit("2", now)];
+    visited(item());
+    visited(item());
+    release();
+    await importer.whenIdle();
+    assert.strictEqual(reads, 2);
+    assert.strictEqual(pages.length, 2);
+    assert.deepStrictEqual(
+      pages[1].visits.map((v) => v.visitId),
+      ["1", "2"]
+    );
+    assert.strictEqual(searchCalls.length, 0);
+  });
+
+  it("discards a dirty live refresh when its generation is cleared", async () => {
+    let release!: () => void;
+    let started!: () => void;
+    const starting = new Promise<void>((resolve) => (started = resolve));
+    const waiting = new Promise<void>((resolve) => (release = resolve));
+    let reads = 0;
+    adapter.getVisits = async () => {
+      reads++;
+      started();
+      await waiting;
+      return visits;
+    };
+    importer.setEnabled(true);
+    visited(item());
+    await starting;
+    visited(item());
+    const clearing = importer.clear();
+    release();
+    await clearing;
+    await importer.whenIdle();
+    assert.strictEqual(reads, 1);
+    assert.strictEqual(pages.length, 0);
+    assert.strictEqual(clears, 1);
+  });
+
   it("deletes copied pages after invalidating a pending import response", async () => {
     let release!: () => void;
     let started!: () => void;

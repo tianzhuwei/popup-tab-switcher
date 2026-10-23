@@ -78,14 +78,18 @@ export async function handleTabUpdate(
   }
 }
 
-export async function handleTabRemove(tabId: number) {
+export async function handleTabRemove(
+  tabId: number,
+  removeInfo?: chrome.tabs.TabRemoveInfo
+) {
   TabService.scheduleRegistryRefresh();
   const registry = await TabService.getTabRegistry();
   log(`[handleTabRemove start]`, tabId);
   TabService.cancelPinRecovery(tabId, true);
   registry.remove(tabId);
-  if (suppressAutoSwitchTabIds.has(tabId)) {
-    suppressAutoSwitchTabIds.delete(tabId);
+  const suppressed = suppressAutoSwitchTabIds.delete(tabId);
+  // Chrome owns focus while a whole window closes; do not reactivate its tabs.
+  if (suppressed || removeInfo?.isWindowClosing) {
     return;
   }
   const settings = await SettingsService.getSettings();

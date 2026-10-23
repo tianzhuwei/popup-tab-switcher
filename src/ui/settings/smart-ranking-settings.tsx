@@ -43,6 +43,7 @@ export function SmartRankingSettings(props: IProps) {
   );
   const [status, setStatus] = createSignal("Loading settings…");
   const [pending, setPending] = createSignal(true);
+  const [loaded, setLoaded] = createSignal(false);
   const [pendingAction, setPendingAction] = createSignal<
     "load" | "test" | "save"
   >("load");
@@ -84,7 +85,7 @@ export function SmartRankingSettings(props: IProps) {
         <MSwitch
           id="smartRankingEnabled"
           isOn={config().enabled}
-          disabled={pending()}
+          disabled={pending() || !loaded()}
           onToggle={() => updateConfig({ enabled: !config().enabled })}
         />
       </div>
@@ -93,7 +94,7 @@ export function SmartRankingSettings(props: IProps) {
         <select
           id="smartRankingProvider"
           value={config().provider}
-          disabled={pending()}
+          disabled={pending() || !loaded()}
           onChange={(event) => {
             const provider = event.currentTarget.value as RankingProvider;
             updateConfig({
@@ -112,7 +113,7 @@ export function SmartRankingSettings(props: IProps) {
           id="smartRankingEndpoint"
           type="url"
           value={config().endpoint}
-          disabled={pending()}
+          disabled={pending() || !loaded()}
           spellcheck={false}
           autocomplete="off"
           onInput={(event) =>
@@ -126,7 +127,7 @@ export function SmartRankingSettings(props: IProps) {
           id="smartRankingApiKey"
           type="password"
           value={config().apiKey}
-          disabled={pending()}
+          disabled={pending() || !loaded()}
           autocomplete="off"
           spellcheck={false}
           onInput={(event) =>
@@ -163,7 +164,7 @@ export function SmartRankingSettings(props: IProps) {
           <button
             type="button"
             class={rankingStyles.save}
-            disabled={pending()}
+            disabled={pending() || !loaded()}
             on:click={() => startAction("test")}
           >
             Test
@@ -171,7 +172,7 @@ export function SmartRankingSettings(props: IProps) {
           <button
             type="button"
             class={rankingStyles.save}
-            disabled={pending()}
+            disabled={pending() || !loaded()}
             on:click={() => startAction("save")}
           >
             Save
@@ -212,6 +213,7 @@ export function SmartRankingSettings(props: IProps) {
     setProviders(
       normalizeSmartRankingProviders(settings.providers, settings.config)
     );
+    setLoaded(true);
     setTestResult(undefined);
     applyStatus(settings.status);
   }
@@ -235,6 +237,11 @@ export function SmartRankingSettings(props: IProps) {
       disposed
     )
       return;
+    // A status-only response must not unlock an uninitialized default draft.
+    if (!loaded()) {
+      await loadSettings();
+      return;
+    }
     statusPending = true;
     const revision = settingsRevision;
     try {
@@ -282,6 +289,7 @@ export function SmartRankingSettings(props: IProps) {
     setTestResult(undefined);
     setError("");
     setPendingAction("load");
+    setLoaded(false);
     setPending(true);
     await saving;
   }
@@ -296,6 +304,7 @@ export function SmartRankingSettings(props: IProps) {
       if (isCurrentOperation(operation, revision)) applySettings(settings);
     } catch (reason) {
       if (isCurrentOperation(operation, revision)) {
+        setLoaded(false);
         setError(`Could not load smart ranking: ${String(reason)}`);
         setStatus("Settings unavailable");
       }
@@ -305,7 +314,7 @@ export function SmartRankingSettings(props: IProps) {
   }
 
   function startAction(action: "test" | "save") {
-    if (pending()) return;
+    if (pending() || !loaded()) return;
     const next = {
       ...config(),
       endpoint: config().endpoint.trim(),

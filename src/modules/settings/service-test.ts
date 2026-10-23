@@ -6,6 +6,7 @@ describe("Settings service startup", () => {
   let originalGlobals: (PropertyDescriptor | undefined)[];
   let reads: number;
   let readSettings: () => Promise<Record<string, unknown>>;
+  let writeSettings: (values: Record<string, unknown>) => Promise<void>;
 
   function resetCache() {
     Object.assign(SettingsService, {
@@ -20,6 +21,7 @@ describe("Settings service startup", () => {
     );
     resetCache();
     reads = 0;
+    writeSettings = async () => {};
     Object.defineProperties(globalThis, {
       PRODUCTION: { configurable: true, writable: true, value: true },
       chrome: {
@@ -32,7 +34,7 @@ describe("Settings service startup", () => {
                 reads += 1;
                 return readSettings();
               },
-              set: async () => {},
+              set: (values: Record<string, unknown>) => writeSettings(values),
             },
           },
         },
@@ -96,5 +98,49 @@ describe("Settings service startup", () => {
       9
     );
     assert.strictEqual(reads, 2);
+  });
+
+  it("keeps saved values after failed updates and resets, then accepts a retry", async () => {
+    readSettings = async () => ({ settings: { numberOfTabsToShow: 9 } });
+    const settings = await SettingsService.getSettings();
+    const before = settings.getSettingsObject();
+    writeSettings = async () => {
+      throw new Error("storage unavailable");
+    };
+    await assert.rejects(
+      settings.update({ numberOfTabsToShow: 3, isPinchGestureEnabled: true }),
+      /storage unavailable/
+    );
+    assert.deepStrictEqual(settings.getSettingsObject(), before);
+    await assert.rejects(settings.reset(), /storage unavailable/);
+    assert.deepStrictEqual(settings.getSettingsObject(), before);
+    writeSettings = async () => {};
+    await settings.update({ numberOfTabsToShow: 4 });
+    assert.strictEqual(settings.numberOfTabsToShow, 4);
+  });
+
+  it("serializes saves without exposing pending values or dropping later changes", async () => {
+    readSettings = async () => ({ settings: { numberOfTabsToShow: 9 } });
+    const settings = await SettingsService.getSettings();
+    const writes: Record<string, unknown>[] = [];
+    let release!: () => void;
+    writeSettings = async (values) => {
+      writes.push(values);
+      if (writes.length === 1)
+        await new Promise<void>((resolve) => (release = resolve));
+    };
+    const first = settings.update({ numberOfTabsToShow: 4 });
+    const second = settings.update({ isHoverSelectingTab: true });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.strictEqual(writes.length, 1);
+    assert.strictEqual(settings.numberOfTabsToShow, 9);
+    release();
+    await Promise.all([first, second]);
+    assert.strictEqual(writes.length, 2);
+    assert.strictEqual(settings.numberOfTabsToShow, 4);
+    assert.strictEqual(settings.isHoverSelectingTab, true);
+    assert.deepStrictEqual(writes[1], {
+      settings: settings.getSettingsObject(),
+    });
   });
 });

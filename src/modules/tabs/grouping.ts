@@ -1,5 +1,8 @@
 import { TabService } from "./service";
-import type { IWebsiteGroupingResult, IWebsiteGroupingState } from "./contracts";
+import type {
+  IWebsiteGroupingResult,
+  IWebsiteGroupingState,
+} from "./contracts";
 
 interface ICreatedGroup {
   id?: number;
@@ -22,8 +25,9 @@ interface IUndoJournal {
   restoreOrder: boolean;
 }
 
-const busyWindows = new Set<number>();
+const busyWindows = new Map<number, { closed: boolean }>();
 const journals = new Map<number, IUndoJournal>();
+const journalOperations = new Map<number, Promise<unknown>>();
 const GROUP_COLORS: chrome.tabGroups.ColorEnum[] = [
   "blue",
   "cyan",
@@ -31,6 +35,14 @@ const GROUP_COLORS: chrome.tabGroups.ColorEnum[] = [
   "orange",
   "grey",
 ];
+
+/** Forget an unusable undo journal after all already-started storage work. */
+export function clearWebsiteGroupingWindow(windowId: number): Promise<void> {
+  const action = busyWindows.get(windowId);
+  if (action) action.closed = true;
+  journals.delete(windowId);
+  return clearJournal(windowId);
+}
 
 export async function getWebsiteGroupingState(
   windowId: number
@@ -160,6 +172,7 @@ export function undoWebsiteGrouping(
         await saveJournal(windowId, journal);
         continue;
       }
+      assertWindowOpen(windowId);
       await chrome.tabs.ungroup(group.tabIds);
       group.undone = true;
       groupCount += 1;
@@ -206,6 +219,7 @@ async function restoreTabOrder(
         ? tabs.length - 1
         : anchorIndex - (currentIndex < anchorIndex ? 1 : 0);
     if (currentIndex !== targetIndex) {
+      assertWindowOpen(windowId);
       await chrome.tabs.move(id, { windowId, index: targetIndex });
       journal.expectedOrder = getTabIds(await getWindowTabs(windowId));
       await saveJournal(windowId, journal);
@@ -305,12 +319,21 @@ async function runAction(
 ): Promise<IWebsiteGroupingResult> {
   if (busyWindows.has(windowId))
     return { status: "busy", groupCount: 0, canUndo: false };
-  busyWindows.add(windowId);
+  const state = { closed: false };
+  busyWindows.set(windowId, state);
   try {
     if (!(await hasPermission()))
       return { status: "permission-denied", groupCount: 0, canUndo: false };
+    assertWindowOpen(windowId);
     return await action();
   } catch (error) {
+    if (state.closed)
+      return {
+        status: "error",
+        groupCount: 0,
+        canUndo: false,
+        error: "The window was closed.",
+      };
     // Keep the journal, including successful steps of a partial operation.
     const journal = journals.get(windowId);
     if (journal) {
@@ -425,24 +448,33 @@ async function loadJournal(
 ): Promise<IUndoJournal | undefined> {
   const cached = journals.get(windowId);
   if (cached) return cached;
-  const key = getJournalKey(windowId);
-  const stored = await chrome.storage.session.get(key);
-  const journal = stored[key] as IUndoJournal | undefined;
-  if (journal) journals.set(windowId, journal);
-  return journal;
+  return enqueueJournalOperation(windowId, async () => {
+    const key = getJournalKey(windowId);
+    const stored = await chrome.storage.session.get(key);
+    const journal = stored[key] as IUndoJournal | undefined;
+    if (journal && !busyWindows.get(windowId)?.closed)
+      journals.set(windowId, journal);
+    return journal;
+  });
 }
 
 async function saveJournal(
   windowId: number,
   journal: IUndoJournal
 ): Promise<void> {
+  assertWindowOpen(windowId);
   journals.set(windowId, journal);
-  await chrome.storage.session.set({ [getJournalKey(windowId)]: journal });
+  await enqueueJournalOperation(windowId, async () => {
+    assertWindowOpen(windowId);
+    await chrome.storage.session.set({ [getJournalKey(windowId)]: journal });
+  });
 }
 
 async function clearJournal(windowId: number): Promise<void> {
-  await chrome.storage.session.remove(getJournalKey(windowId));
-  journals.delete(windowId);
+  await enqueueJournalOperation(windowId, async () => {
+    journals.delete(windowId);
+    await chrome.storage.session.remove(getJournalKey(windowId));
+  });
 }
 
 async function restorePreviousJournal(
@@ -450,8 +482,26 @@ async function restorePreviousJournal(
   journal: IUndoJournal | undefined
 ): Promise<void> {
   if (journal) await saveJournal(windowId, journal);
-  else {
-    journals.delete(windowId);
-    await chrome.storage.session.remove(getJournalKey(windowId));
-  }
+  else await clearJournal(windowId);
+}
+
+function assertWindowOpen(windowId: number): void {
+  if (busyWindows.get(windowId)?.closed)
+    throw new Error("The window was closed.");
+}
+
+/** Serialize reads, writes and deletion; idle windows leave no queue/tombstone. */
+function enqueueJournalOperation<T>(
+  windowId: number,
+  operation: () => Promise<T>
+): Promise<T> {
+  const previous = journalOperations.get(windowId) || Promise.resolve();
+  const next = previous.catch(() => undefined).then(operation);
+  journalOperations.set(windowId, next);
+  const release = () => {
+    if (journalOperations.get(windowId) === next)
+      journalOperations.delete(windowId);
+  };
+  void next.then(release, release);
+  return next;
 }

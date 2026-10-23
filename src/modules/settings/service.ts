@@ -87,16 +87,23 @@ export async function getSettings(
   ) {
     await storage.set({ settings: merged });
   }
+  let mutation: Promise<void> = Promise.resolve();
   return {
     ...merged,
-    async update(this: ISettingsService, newSettings: Partial<ISettings>) {
-      Object.assign(this, newSettings);
-      normalizeSettings(this);
-      await storage.set({ settings: this.getSettingsObject() });
+    update(this: ISettingsService, newSettings: Partial<ISettings>) {
+      const changes = { ...newSettings };
+      const pending = mutation.then(async () => {
+        const next = { ...this.getSettingsObject(), ...changes };
+        normalizeSettings(next);
+        // Publish only a successful save. Later mutations start from that state.
+        await storage.set({ settings: next });
+        Object.assign(this, next);
+      });
+      mutation = pending.catch(() => undefined);
+      return pending;
     },
-    async reset() {
-      Object.assign(this, defaultSettings);
-      await storage.set({ settings: defaultSettings });
+    async reset(this: ISettingsService) {
+      await this.update(defaultSettings);
     },
     getSettingsObject(this: ISettingsService): ISettings {
       return {

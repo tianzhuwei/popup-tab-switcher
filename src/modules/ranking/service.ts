@@ -198,6 +198,7 @@ let status: ISmartRankingStatus = {
   message: "Smart ranking is off.",
 };
 let initialization: Promise<void> | undefined;
+let settingsReloadRequired = false;
 let timer: ReturnType<typeof setTimeout> | undefined;
 let controller: AbortController | undefined;
 let flight: IRankingFlight | undefined;
@@ -220,7 +221,7 @@ const usage = new Map<string, IDomainUsage>();
 const cache = new Map<string, ICachedRanking>();
 
 export function initSmartRanking(): void {
-  void initialize();
+  void initialize().catch(() => {});
   chrome.tabs.onCreated.addListener((tab) => {
     queueObservation(() => relations.update(tab));
     scheduleSmartRanking();
@@ -432,11 +433,16 @@ function initialize(): Promise<void> {
             }
           : { state: "off", message: "Smart ranking is off." };
     })().catch(() => {
+      initialization = undefined;
+      settingsReloadRequired = true;
       if (learningClearPending) setActivityCollectionEnabled(false);
       status = {
         state: "error",
         message: "Could not load smart ranking settings.",
       };
+      // A failed read must never present defaults as the saved configuration.
+      // Callers can retry once storage is available without restarting the worker.
+      throw new Error(status.message);
     });
   }
   return initialization;
@@ -444,6 +450,7 @@ function initialize(): Promise<void> {
 
 export async function getSmartRankingSettings(): Promise<ISmartRankingSettings> {
   await initialize();
+  settingsReloadRequired = false;
   return {
     config: { ...config },
     providers: normalizeSmartRankingProviders(providers, config),
@@ -456,6 +463,10 @@ export async function saveSmartRankingConfig(
   providerValues?: unknown
 ): Promise<ISmartRankingSettings> {
   await initialize();
+  // A draft created after a failed read may contain empty defaults. Recovering
+  // storage alone does not make that stale draft safe to save over credentials.
+  if (settingsReloadRequired)
+    throw new Error("Reload smart ranking settings before saving.");
   try {
     const next = normalizeSmartRankingConfig(value);
     const nextProviders = normalizeSmartRankingProviders(
@@ -614,13 +625,17 @@ export async function getSmartRankingSnapshot(
   input: IRankingInput
 ): Promise<IRankingSnapshot & { pending: boolean }> {
   const requestedLearningRevision = learningDataRevision;
-  await initialize();
-  await observationQueue;
   const fallback = {
     tabs: input.visibleTabs,
     tabProbabilities: {} as Record<string, number>,
     pending: false,
   };
+  try {
+    await initialize();
+    await observationQueue;
+  } catch {
+    return fallback;
+  }
   if (
     !config.enabled ||
     learningClearPending ||
@@ -643,8 +658,12 @@ export async function requestSmartRankingSnapshot(
   onInference?: InferenceObserver
 ): Promise<IRankingSnapshot | undefined> {
   const requestedLearningRevision = learningDataRevision;
-  await initialize();
-  await observationQueue;
+  try {
+    await initialize();
+    await observationQueue;
+  } catch {
+    return;
+  }
   if (
     !config.enabled ||
     learningClearPending ||
@@ -763,8 +782,13 @@ export function scheduleSmartRanking(): void {
 
 async function refreshRanking(): Promise<void> {
   const requestedLearningRevision = learningDataRevision;
-  await initialize();
-  await observationQueue;
+  try {
+    await initialize();
+    await observationQueue;
+  } catch {
+    countPrefetchSkip("error");
+    return;
+  }
   if (
     !config.enabled ||
     learningClearPending ||

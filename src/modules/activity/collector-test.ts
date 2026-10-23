@@ -154,6 +154,47 @@ describe("Activity browser observations", () => {
     );
   });
 
+  it("starts a fresh focused interval when an active tab returns from an excluded page", async () => {
+    collector.activated({ tabId: 1, windowId: 1 }, time(100));
+    await flush();
+    const excluded = tab(1, { active: true, url: "chrome://settings" });
+    collector.updated(1, { url: excluded.url }, excluded, time(200));
+    await flush();
+    const restored = tab(1, { active: true });
+    collector.updated(1, { url: restored.url }, restored, time(300));
+    await flush();
+    const navigation = events().find((event) => event.kind === "navigated")!;
+    assert.strictEqual(navigation.previousTabKey, null);
+    assert.strictEqual(navigation.focusedDurationMs, null);
+    collector.activated({ tabId: 2, windowId: 1 }, time(600));
+    await flush();
+    assert.strictEqual(events().pop()?.previousTabKey, "tab-1");
+    assert.strictEqual(events().pop()?.focusedDurationMs, 300);
+  });
+
+  it("starts intervals only for active navigation in the focused window", async () => {
+    for (const extra of [
+      { active: false, windowId: 1 },
+      { active: true, windowId: 2 },
+    ]) {
+      collector.reset();
+      const background = tab(1, extra);
+      collector.updated(1, { url: background.url }, background, time(100));
+      await flush();
+      collector.activated({ tabId: 2, windowId: 1 }, time(200));
+      await flush();
+      assert.strictEqual(events().pop()?.previousTabKey, null);
+    }
+    collector.reset();
+    const active = tab(1, { active: true });
+    collector.updated(1, { url: active.url }, active, time(300));
+    await flush();
+    collector.activated({ tabId: 2, windowId: 1 }, time(500));
+    await flush();
+    assert.strictEqual(events().pop()?.previousTabKey, "tab-1");
+    assert.strictEqual(events().pop()?.focusedDurationMs, 200);
+  });
+
   it("does not resurrect an observation after asynchronous identity work crossed a boundary", async () => {
     let release!: () => void;
     const wait = new Promise<void>((resolve) => {

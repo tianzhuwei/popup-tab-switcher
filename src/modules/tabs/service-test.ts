@@ -117,6 +117,42 @@ describe('Tab service registry startup', () => {
     assert.deepStrictEqual(messageRegistry.getPinnedTabIds(), [tab.id])
   })
 
+  it('removes closed-window tabs without activating another tab', async () => {
+    const registry = await TabService.getTabRegistry()
+    registry.pushUnderTop({ ...tab, id: 2, windowId: 2, active: false })
+    registry.togglePin(tab.id)
+    let activations = 0
+    chrome.tabs.update = (async () => {
+      activations++
+      return tab
+    }) as typeof chrome.tabs.update
+    await handleTabRemove(tab.id, {
+      windowId: tab.windowId,
+      isWindowClosing: true,
+    })
+    assert.strictEqual(activations, 0)
+    assert.deepStrictEqual(registry.getTabs().map((item) => item.id), [2])
+    assert.deepStrictEqual(registry.getPinnedTabIds(), [])
+  })
+
+  it('keeps the previous-tab activation when closing an individual tab', async () => {
+    const registry = await TabService.getTabRegistry()
+    registry.pushUnderTop({ ...tab, id: 2, active: false })
+    const activations: number[] = []
+    chrome.tabs.update = (async (id: number) => {
+      activations.push(id)
+      return { ...tab, id }
+    }) as typeof chrome.tabs.update
+    chrome.windows.getLastFocused = (async () => ({
+      focused: false,
+    })) as typeof chrome.windows.getLastFocused
+    await handleTabRemove(tab.id, {
+      windowId: tab.windowId,
+      isWindowClosing: false,
+    })
+    assert.deepStrictEqual(activations, [2])
+  })
+
   it('uses the focused window active tab when multiple windows have active tabs', async () => {
     const other = { ...tab, id: 2, windowId: 2, url: 'https://example.org' }
     getWindows = async () =>
