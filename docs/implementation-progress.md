@@ -5,11 +5,11 @@
 ## 当前状态
 
 - **历史稳定点**：`stable/20261021.1` → `bf002b2a21eee97e96415bcc8a9977956683b344`，版本 `20261021.1`；标签保持不变。
-- **当前阶段**：S1／S2 独立配置页面与工具栏快捷设置已开发交付，等待用户 Chrome 验收。统计数据底座 S3 和浏览概览 S4 尚未开始；排序政策与模型输入继续保持 probability-mru-v2。
+- **当前阶段**：S1／S2 已交付；S2.1 完成配置选项同行与 Preferences 卡片对齐，等待用户 Chrome 验收。统计数据底座 S3 和浏览概览 S4 尚未开始；排序政策与模型输入继续保持 probability-mru-v2。
 - **当前工作区**：主目录使用任务分支 `feat/local-history-learning`，起点为 master 的 `45fc328`。原开发 worktree 与旧构建目录保持删除；历史稳定标签、master 和 `refactor/architecture` 引用未移动，没有推送远程。
-- **最近代码提交**：S1／S2 为 `7fdde8c22276d42a78974547d41661e41172bca8`（浏览器配置标签页、共享主题、快捷控件与同步），版本 **20261023.5**。
-- **源码与当前安装**：源码、已验证 production 产物与原 `/Applications/01-CrhomeExtension/TabPop` 安装均为 **20261023.5**。25 个安装文件哈希与构建一致，新增 options 三文件；原扩展 ID、名称、图标、权限、Key 与配置保留。未操作 Chrome，待用户手动刷新。
-- **本批代码验证（S1／S2）**：源码／测试类型、39 项针对性合成测试、production 编译、七入口语法与 25 文件集合／安装哈希核对通过。Codex 内置浏览器仅加载独立合成 Chrome API 替身，核对浅色／暗色、窄屏、464px 自然弹出高度，以及 Test 期间外部开关变化与 API 草稿保留；未读取真实 Key／浏览数据或发起真实模型请求。切换浮窗、手势、预览与诊断脚本哈希不变。
+- **最近代码提交**：S2.1 为 `2c9844cb2672b27e940eb9378aba29ede52f0fb9`（主题／位置选择器同行、Preferences 配对卡片），版本 **20261023.6**。
+- **源码与当前安装**：源码、已验证 production 产物与原 `/Applications/01-CrhomeExtension/TabPop` 安装均为 **20261023.6**。25 个安装文件哈希与构建一致；本批仅两个设置 JS bundle 与 manifest 变化。原扩展身份、Key 与配置保留，未操作 Chrome，待用户手动刷新。
+- **本批代码验证（S2.1）**：源码／测试类型、production 编译、七入口语法、HTML 引用和安装哈希核对通过；数字与开关控件参数／处理逻辑保持一致。合成 UI 核对浅暗主题、380px 工具栏／360px 完整页，以及预览附加选项出现后的卡片底边对齐。未运行完整测试集、访问真实数据或请求模型。
 
 本节是**当前版本、代码提交与人工验收状态的统一记录**；下方批次是当时的执行证据。其他文档通过链接引用本节，不再分别维护一份“当前交付版本”。[README](../README.md) 负责使用与开发入口，[架构与数据契约](architecture-and-data-contracts.md) 负责现行模块和数据边界，[idea.md](../idea.md) 保留研究假设，[E1 使用说明](ranking-evaluation.md) 负责导出步骤、离线命令与指标限制。历史方案与尚未实施的实验不作为当前功能承诺。
 
@@ -39,6 +39,7 @@
 | R2  | 固定区退出预测候选       | 开发完成待验收 | 置顶／当前／上一个不入模型选择项，普通概率／MRU 保持，缓存与追踪升级 v2           | 3120ef6；20261023.3，81 项针对性测试与编译通过 |
 | R3  | 排序开关与 API 保存分离 | 开发完成待验收 | 独立即时开关、API Save 保留当前启用状态；保留草稿与凭据，失败回退及串行写入         | 2ceee83；20261023.4，54 项针对性测试与编译通过 |
 | S1／S2 | 独立配置页与快捷设置 | 开发完成待验收 | 浏览器 options_ui、共享浅暗主题、原控件迁移、跨视图同步及可信 API 路由 | 7fdde8c；20261023.5，39 项针对性测试与原目录安装完成 |
+| S2.1 | 配置选项同行与卡片对齐 | 开发完成待验收 | 主题／位置同行；配对卡片底边一致，窄屏单列；原控件逻辑不变 | 2c9844c；20261023.6，已编译更新原 TabPop |
 | S3／S4 | 浏览统计底座与概览 | 未开始 | 明确激活／导航／前台估算时长、覆盖与时区后接真实统计 UI | 见配置与浏览统计实施计划 |
 | G2  | 基础设施合入与工作区清理 | 已完成         | master 快进合入 16 个提交；移除开发 worktree；原路径调试产物与稳定标签保留           | 合入 43bc385；类型与文件哈希核对通过，未操作 Chrome   |
 | G3  | 调试产物清理             | 已完成         | 用户确认已移除调试扩展；删除原开发目录和主目录旧 build-dev，共 40 个生成文件       | 稳定安装与其余旧构建哈希不变，未操作 Chrome          |
@@ -90,7 +91,7 @@
 
 - 稳定标签：`stable/20261021.1` → `bf002b2a21eee97e96415bcc8a9977956683b344`。
 - 当前主工作目录：`/Users/didi/Documents/001-Code/002-Open/popup-tab-switcher`，master 已合入前轮基础设施；本批在 `feat/local-history-learning` 开发，不增加 worktree。
-- 当前安装目录：`/Applications/01-CrhomeExtension/TabPop`，G7 按用户持续授权更新为 20261023.4，共 22 个文件；原身份保留，等待用户手动重新加载。
+- 当前安装目录：`/Applications/01-CrhomeExtension/TabPop`，S2.1 按用户持续授权更新为 20261023.6，共 25 个文件；原身份保留，等待用户手动重新加载。
 - 原开发工作区：`/Users/didi/Documents/001-Code/002-Open/popup-tab-switcher-dev` 的 worktree 登记、源码和 node_modules 已先移除；用户卸载调试扩展后，剩余产物与整个目录也已删除。`refactor/architecture` 分支引用保留。
 - 调试输出已清理：原开发目录 21 个文件及主目录旧 `build-dev/` 19 个文件均已删除。调试 ID `bopagidonhpcicfkpamamhbmooplcolk` 仍保留在构建配置中供未来显式构建使用；默认输出仍为主目录下的 `build-dev/`，目前不存在。
 - 调试版独立保存权限、设置、Key 和缓存，不复制稳定版数据；同一 Chrome 配置文件仍可能有快捷键和手势冲突，优先使用独立配置文件。
@@ -539,10 +540,11 @@ Chrome 手动验收：待用户／用户反馈／已通过
 - content.js、pinch-gesture.js、preview/index.js、diagnostics/index.js 与 .4 安装逐字节不变。依赖与 API Key 未修改。Chrome 重载与手动验收由用户执行，完成后再推进 S3／S4。
 
 
-## S2.1：配置选项同行与卡片对齐（2026-10-23，开发完成待安装）
+## S2.1：配置选项同行与卡片对齐（2026-10-23，开发完成待验收）
 
 - 用户要求 Theme 标题和选项同行，并修正 Preferences 两列底部不齐。复用原控件与设置字段，只调整布局。
 - Theme 在快捷页和完整页统一同行；Popup position 同行。Preferences 改为配对卡片行，尺寸参数独立 Layout，Text scrolling 跨列，窄屏自然切回单列。
 - 源码／production 版本 20261023.6。源码与测试类型检查、七入口语法、HTML 引用、25 文件集合和 manifest 身份检查通过；同名数字／开关控件的参数与处理逻辑一致。未新增或运行完整测试集。
 - Codex 内置浏览器仅加载合成 API fixture，检查浅暗主题、380px 工具栏／360px 完整页，选择器同行；桌面两对卡片底边一致，预览开关展开附加行后保持对齐，无桌面水平溢出。未操作 Chrome 或访问真实 Key、浏览数据及模型。
-- 相比 .5 仅 options/index.js、settings/index.js、manifest.json 变化，其余 22 文件逐字节不变；安装和提交待本批完成后登记。
+- 代码提交 `2c9844cb2672b27e940eb9378aba29ede52f0fb9`。production 产物 `/private/tmp/tabpop-layout-20261023.6.s3316dhx/extension` 已自动更新至原 TabPop；25 文件 SHA-256 与构建一致。相比 .5 仅 options/index.js、settings/index.js、manifest.json 变化，其余 22 文件逐字节不变，manifest 除版本外与原安装一致。
+- 已关闭合成预览和临时 localhost 服务；没有新建项目 build 目录、变更 Key／配置／权限、合入 master 或推送。Chrome 重载与验收由用户执行。
