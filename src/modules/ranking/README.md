@@ -1,22 +1,131 @@
-# Smart ranking 模块说明
+# Smart ranking 模块与开发指南
 
 本模块在后台准备可选预测。浮窗打开时优先读取缓存；没有缓存时立即按访问顺序展示，再优先请求预测。在用户继续按键、移动鼠标或滚动前，匹配结果可为本次浮窗补排一次；交互后同时锁定顺序和概率。已关闭或被替换的浮窗忽略迟到结果。选中标签按 ID 保持，行交换使用短时 transform 动画；系统要求减少动态效果时跳过动画。
 
 当前交付版本、提交与人工验收统一见[实施进度](../../../docs/implementation-progress.md)。本说明记录模块职责和当前行为，不重复维护发布状态。
 
-## 文件职责
+## 从哪里开始读
 
-- `policy.ts`：共用固定区 ID 集合、可参与预测的页面规则、最多 20 个普通标签的候选池与上下文特征。
-- `ordering.ts`：共用概率／MRU 位置排序、后台候选提升、前端保护位置投影及乐观取消固定后的恢复。UI 通过客户端调用这份纯政策，不另写排序规则。
-- `handlers.ts`：仅向可信设置页开放现有配置与连接测试操作。
-- `tab-relations.ts`：有界会话内的打开来源链、各标签页面访问、双向切换计数、导航重置与 Chrome 标签替换。
-- `model-client.ts`：System One 请求、服务商鉴权／模型名称及严格响应校验，不依赖 SDK 或生成文本解析。
-- `service.ts`：本地域名统计、调度、配置、有界 session 缓存、请求取消与请求控制恢复。激活时独立记录访问，不依赖模型请求是否发生。
-- `contracts.ts`：纯配置／状态／结果类型与消息契约，不执行 Chrome、存储、网络或 UI 操作。
-- `config.ts`：设置页共用的纯默认值、归一化及允许接口校验。设置 UI 通过 `ui/api/ranking.ts` 发请求，不导入后台服务。
-- `evaluation.ts` 与 `evaluation-contracts.ts`：显式导出文件的离线评估，不由扩展运行入口加载。
+如果准备开发排序算法，建议按以下顺序阅读：
 
-长期事件、决策、推理、展示、结果及诊断存储由 `modules/activity` 管理。ranking 使用其受控记录能力，不在本模块另建一套事件存储。
+1. [policy.ts](policy.ts)：哪些标签可以进入模型、候选如何初筛、模型能看到哪些特征。
+2. [model-client.ts](model-client.ts)：如何把候选和特征组织成 System One 请求、如何解释返回概率。
+3. [ordering.ts](ordering.ts)：如何将概率转成真实列表位置，以及固定区和 MRU 如何保留。
+4. [service.ts](service.ts)：什么时候请求、什么时候复用结果、观察数据和配置如何保存。
+5. [开发任务与修改位置](#开发任务与修改位置)、[一次算法修改怎样完成](#一次算法修改怎样完成)：决定改动范围、诊断证据和必要验证。
+
+**候选初筛、模型预测、列表排序是三个不同步骤。** 调整初筛分数只影响最多 20 个模型候选；调整问题描述会影响模型概率；调整最终展示顺序才属于 `ordering.ts`。不要在 UI 里再实现一套算法。
+
+## 文件之间如何协作
+
+### 目录内的文件
+
+| 文件                                               | 职责与主要入口                                                                                | 上下游关系                                                                                 |
+| -------------------------------------------------- | --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| [contracts.ts](contracts.ts)                       | 配置、状态、消息及 `IPopupRankingUpdate` 类型；消息构造函数                                   | 设置 UI、`ui/api`、后台 handlers 共用；无存储和网络操作                                    |
+| [config.ts](config.ts)                             | 默认服务商配置、`normalizeSmartRankingConfig`、`getRankingPermissionOrigin`、缓存概率总和校验 | 被 UI、service、连接测试、model-client 使用；纯校验，不申请权限                            |
+| [handlers.ts](handlers.ts)                         | 配置读取、API Save、立即开关、Test 的可信发送者校验                                           | `app/message-handlers.ts` 注册；写配置转给 service，Test 转给 connection-check             |
+| [connection-check.ts](connection-check.ts)         | `testSmartRankingConfig`，使用草稿和合成数据测试接口                                          | 直接调用 model-client；不保存设置、不读取真实标签，也不进入正式推理记录                    |
+| [service.ts](service.ts)                           | `initSmartRanking`、两种 snapshot 入口、预取、缓存、观察与配置持久化                          | 后台协调中心；调用 policy、TabRelations、model-client、ordering 和 activity 记录能力       |
+| [policy.ts](policy.ts)                             | `createRankingInput`、`createRankingPlan`、`getProtectedTabIds`、`decayCount`                 | 从注册表建立统一输入，用域名统计与关系特征产生候选、state、criteria 和缓存签名；不发请求   |
+| [tab-relations.ts](tab-relations.ts)               | `TabRelations`：来源链、页面访问、双向切换、恢复及淘汰                                        | service 按浏览器事件更新；policy 通过 `getFeatures` 读取；复用 policy 的页面过滤与衰减规则 |
+| [model-client.ts](model-client.ts)                 | `requestTabRanking`、`parseRankingResponse`、`RankingRequestError`                            | 接收已准备好的 state／criteria，调用服务商并校验响应；不决定候选和 UI 顺序，也不管理缓存   |
+| [ordering.ts](ordering.ts)                         | `applyRanking`、`orderPopupTabs`                                                              | 后台根据概率提升候选，前端根据已冻结概率投影列表；两者共用内部 `rankSlots`                 |
+| [evaluation-contracts.ts](evaluation-contracts.ts) | 离线输入、指标和报告类型                                                                      | 供 evaluation 与 CLI 使用；与在线消息契约分开                                              |
+| [evaluation.ts](evaluation.ts)                     | `parseEvaluationRecord`、`evaluateRanking`                                                    | 消费显式导出的诊断证据；由 `scripts/evaluate-ranking.ts` 调用，不进入扩展运行入口          |
+
+`*-test.ts` 的覆盖范围见[必要检查](#必要检查)。本目录没有统一 barrel 入口；调用者按职责导入具体文件，避免 UI 意外加载后台状态。
+
+### 主要调用关系
+
+下图的箭头表示主要调用或数据传递，不是完整的 import 图；类型依赖与错误回退省略。
+
+```mermaid
+flowchart TD
+  background["app/background.ts：启动与浏览器事件"] --> service["ranking/service.ts：调度、配置、缓存"]
+  switcher["switcher/handlers.ts + service.ts：浮窗快照"] --> service
+  service --> relations["tab-relations.ts：观察与关系"]
+  service --> policy["policy.ts：生成候选与请求计划"]
+  policy -->|读取特征| relations
+  service --> model["model-client.ts：请求与解析"]
+  service --> ordering["ordering.ts：后台排序投影"]
+  service --> activity["activity/inference-recorder.ts：推理证据"]
+  service -->|快照返回| switcher
+  switcher --> ui["ui/switcher：接受结果、锁定与动画"]
+  ui -->|经 ui/api 共用纯函数| ordering
+  settings["ui/settings → ui/api → ranking/handlers.ts"] --> service
+  settings --> probe["connection-check.ts：合成 Test"]
+  probe --> model
+```
+
+目录外还有几处开发时必须一起理解：
+
+| 位置                                                                                                                          | 与 ranking 的边界                                                                                                                              |
+| ----------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| [app/background.ts](../../app/background.ts)、[app/message-handlers.ts](../../app/message-handlers.ts)                        | 启动后台服务、装配消息 handlers；不在这里编写算法                                                                                              |
+| [switcher/handlers.ts](../switcher/handlers.ts)、[switcher/service.ts](../switcher/service.ts)                                | 构建浮窗输入、验证本次弹窗与所属文档、返回初始与补排快照。**`GetSmartRankingUpdate` 在这里处理，不在 ranking/handlers.ts**                     |
+| [ui/api/ranking.ts](../../ui/api/ranking.ts)                                                                                  | UI 的消息与权限入口；转出纯函数 `orderPopupTabs`，不向 UI 暴露后台 service                                                                     |
+| [ui/settings/smart-ranking-settings.tsx](../../ui/settings/smart-ranking-settings.tsx)                                        | 管理 API 草稿、即时开关和原生点击栈内的权限申请                                                                                                |
+| [ui/switcher/controller.ts](../../ui/switcher/controller.ts)、[popup-store.ts](../../ui/switcher/popup-store.ts)              | 请求并接受补排、保持选中 ID、更新行与动画；本地交互锁由 [opening-policy.ts](../switcher/opening-policy.ts) 管理                                |
+| [activity/inference-recorder.ts](../activity/inference-recorder.ts)、[decision-recorder.ts](../activity/decision-recorder.ts) | 前者记录实际请求与响应，后者关联呼出、冻结候选、真实展示和实际结果；UI 的展示回执来自 [decision-trace.ts](../../ui/switcher/decision-trace.ts) |
+| [activity/history/](../activity/history/)、[learning-service.ts](../activity/learning-service.ts)                             | 可选浏览历史导入与本地采集；这些摘要目前没有输入模型。持久化历史、事件和决策归 activity 管理                                                   |
+
+`service.ts` 可以依赖 Chrome 和业务服务；policy、ordering、config 不应引入 DOM、网络、存储或后台单例。生产代码的 modules 不导入 app／ui。当前 ranking 与 activity 存在记录、类型及版本上的协作，不能把整套 ranking service 当成可直接用于桌面端的纯算法包；优先复用纯策略与排序部分。
+
+## 一次预测怎样到达列表
+
+### 后台预取
+
+1. `initSmartRanking` 注册激活、创建、导航、关闭、替换和窗口焦点事件。观察通过 `observationQueue` 串行执行，更新域名统计与 `TabRelations`。
+2. `scheduleSmartRanking` 延后调用 `refreshRanking`；后者读取设置、标签注册表与当前活动标签，再经 `createRankingInput`／`createRankingPlan` 生成计划。
+3. `requestPrediction` 先查缓存与在途请求，再检查暂停、退避和预算。真正调用模型的是 `runPrediction` → `requestTabRanking`。
+4. 合格响应进入缓存，同时异步完成 inference 记录。预取本身不会把新的排序主动推送到已经打开的浮窗。
+
+### 呼出、首屏与一次补排
+
+1. 浮窗请求 `GET_MODEL`。switcher handler 构造与预取相同的 `IRankingInput`，调用 `getSmartRankingSnapshot`；该入口不等待模型网络响应。
+2. 缓存命中：`createSnapshot` → `applyRanking` 产生已排序首屏。缓存未命中且有合格计划：先返回原列表与 `rankingPending: true`。
+3. controller 发现 pending 后，每次呼出只发一次 `getSmartRankingUpdate(popupId)`。switcher 验证所有权后调用 `requestSmartRankingSnapshot`，优先请求本次计划或复用匹配的在途请求；这是单次请求响应，不是轮询。
+4. 返回前，switcher 再核对浮窗快照、活动标签、所属文档和上下文指纹。前端还要检查该次 opening 是否仍存在、未锁定、未应用过结果。
+5. 只有通过两端检查才更新 store，保持选中标签 ID，记录真实展示并执行行交换动画。键盘、鼠标或滚动使本次顺序和概率锁定；关闭、替换或过期结果不得重新打开浮窗。
+
+**模型返回成功不等于用户看到了这次预测。** 请求、送达、渲染、锁定与确认分别留证；分析效果时使用确认展示所引用的 inference，而不是任意一条成功请求。
+
+### 配置与连接测试
+
+设置 UI → `ui/api/ranking.ts` → 消息分发 → `ranking/handlers.ts`，随后分为三条路径：
+
+- 开关 → `setSmartRankingEnabled(boolean)`：立即保存并使用已存 API 配置。
+- Save → `saveSmartRankingConfig`：保存服务商、接口和 Key，保留真实 enabled 状态。
+- Test → `connection-check.ts` → `model-client.ts`：用当前草稿和合成候选请求接口，不保存配置。Test 会联网，但不走正式预测的缓存／预取／学习记录链路，不能证明真实排序已经生效。
+
+## 关键数据怎样传递
+
+| 数据                                                      | 产生位置与用途                            | 开发时要保留的约定                                                                                                                                |
+| --------------------------------------------------------- | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `IRankingInput`                                           | policy 从标签注册表读取；供首屏与预取共用 | `recentTabs` 是当前窗口作用域内的完整 MRU；`visibleTabs` 是原始可见列表，两者不是同一候选集合                                                     |
+| `IRankingPlan`                                            | `createRankingPlan` 返回                  | `candidates` 是最多 20 个普通模型候选；`criteria` 与 `state.candidates` 使用同一批 ID；`key` 是作用域＋当前标签，`signature` 判定上下文是否可复用 |
+| 服务商概率与缓存概率                                      | model-client 校验，service 缓存           | 键为 `tab_<Chrome tab ID>`，值为 0–1；缺失与真实 0 的含义不能混淆                                                                                 |
+| UI `tabProbabilities`                                     | service 的 `createSnapshot` 转换          | 键改为 `String(tab.id)`，只投影返回的列表；`orderPopupTabs` 使用此格式，不接受带 `tab_` 前缀的键                                                  |
+| `tabVisitRanks`                                           | switcher 从本次输入计算                   | UI 处理同概率／零概率以及取消固定时，用这份 MRU 恢复位置，不能按请求候选数组顺序猜测                                                              |
+| `popupId`／`decisionId`、`inferenceId`、`displayRevision` | opening、请求记录与展示回执分别产生       | 一次呼出可复用此前 inference，也可晚到补排；一次 decision 可有多个展示 revision，不能假设一一对应                                                 |
+
+这里至少有三种候选范围：本次注册表里的全部标签、最多 20 个模型选择项、实际展示行。固定区属于展示和真实决策记录，但不属于模型选择项；列表只展示部分普通候选时，可见概率总和自然不一定等于 100%。
+
+### 状态放在哪里
+
+| 数据／键                                        | 存储位置                                 | 生命周期与用途                                                                                                                       |
+| ----------------------------------------------- | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `smartRankingConfig`、`smartRankingProviders`   | `chrome.storage.local`，仅可信扩展上下文 | 即时开关和当前 API 配置、各服务商独立配置；保留于更新／重启，清学习数据不删除凭据                                                    |
+| `smartRankingHistory`                           | `chrome.storage.local`                   | 最多 100 个域名的旧在线使用统计；停用保留，清学习数据时删除。它不是 Chrome History 导入库                                            |
+| `smartRankingDailyUsage`                        | `chrome.storage.local`                   | 正式预测的当日请求计数；开关、API Save、清学习数据不重置当日预算                                                                     |
+| `smartRankingCache`、`smartRankingTabRelations` | `chrome.storage.session`                 | 有界预测与标签关系，跨 worker 休眠恢复；停用时清理，更新／重新加载／浏览器重启后清空                                                 |
+| `smartRankingRequestControl`                    | `chrome.storage.session`                 | 暂停、退避、上次请求时间及配置摘要；API Save 重置控制，即时开关与清学习数据保留                                                      |
+| `activityLearningClearPending`                  | `chrome.storage.local`                   | 跨存储清理的恢复标记；未完成清理时阻止旧证据重新进入预测                                                                             |
+| readiness counters                              | service 的 worker 内存                   | 当前运行期的缓存／预取／请求计数；worker 重启或清学习数据后归零，未包含在现有决策 JSONL 中                                           |
+| 冻结请求、决策、展示、结果、导入历史            | activity 管理的 IndexedDB                | 受统一数据契约、容量和清理策略约束；ranking 不另建长期事件库，详见[架构与数据契约](../../../docs/architecture-and-data-contracts.md) |
+
+新增统计先决定它属于会话关系、在线小型摘要还是长期学习证据，不要直接往 `service.ts` 的 local／session 对象里无限追加。
 
 ## 请求、排序与生命周期
 
@@ -104,3 +213,97 @@ C2 通过 `modules/activity/inference-recorder.ts` 记录实际请求。每次�
 配对 MRU 对照使用确认时真实展示的普通行。模型指标要求确认展示引用的同一次推理已在展示和选择前完成；未展示的关联推理不能替代它。当前 `modelPoolRecall` 只描述这类已采用预测的候选池，不覆盖没有预测、结果迟到或交互过早锁定的全部呼出。未知与排除样本使用独立分母，不当作 0。
 
 覆盖全部已知冻结候选池的召回指标、时间滚动学习评估、概率校准与本地学习仍是后续方案。现有冻结快照可用于第一轮 E1 分析，无需先重建完整事件回放系统。离线工具不训练模型、不发新推理、不读取扩展存储，也不改变在线排序。
+
+## 开发任务与修改位置
+
+先明确要改哪一段，不必每次遍历整个项目。
+
+| 我想做什么                                 | 主要修改位置                                                                            | 必须一起考虑                                                                                                     |
+| ------------------------------------------ | --------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| 调整 20 个候选的初筛权重、数量或页面资格   | `policy.ts` 的 `createRankingPlan`／`getPublicTabMetadata`                              | 固定区排除、候选覆盖、签名失效、请求大小；这不会直接改变最终概率排序规则                                         |
+| 调整普通行按概率排序、同分处理或位置保护   | `ordering.ts` 的 `applyRanking`／`orderPopupTabs`                                       | 后台隐藏候选提升与前端本地重排都要一致；保留缺失概率的槽位语义及 MRU                                             |
+| 修改 System One 问题描述、模型名或响应解释 | `model-client.ts` 的 `requestTabRanking`／`parseRankingResponse`                        | 问题版本、原始／接纳概率诊断、错误分类与缓存兼容性；Test 也共用此客户端                                          |
+| 增加标签会话特征，例如新的关系统计         | `tab-relations.ts`、`policy.ts` 的特征接口与 state                                      | 更新、导航重置、恢复、容量、衰减和 revision；还要补冻结记录与导出                                                |
+| 将已导入的浏览历史摘要用于预测             | activity 的历史存储／查询边界，再接入 `service.ts` 与 `policy.ts`                       | 明确可用时间、缺失值、来源和外发字段；当前仅有本地基础设施，尚未接入模型                                         |
+| 提高首屏命中率、调整预取／缓存／请求频率   | `service.ts` 的调度、snapshot、`requestPrediction`                                      | priority 请求、在途复用、超时、退避、预算、旧结果失效；必要时核对 switcher 的补排期限与本地锁                    |
+| 新增或调整服务商 API 设置                  | `contracts.ts`、`config.ts`、`model-client.ts`、`handlers.ts`、`service.ts`             | UI 草稿与即时 enabled 分离；权限域名还需核对 [manifest](../../app/manifest.json)、`ui/api/ranking.ts` 和设置组件 |
+| 修改补排动画或交互锁                       | `ui/switcher/controller.ts`、`popup-store.ts`、`switcher/opening-policy.ts`             | 保持 ID 选择、最多一次补排、减少动态效果设置；算法不搬进 controller                                              |
+| 调试一次排序、补充证据字段                 | activity 的记录器、契约及 [diagnostics/export.ts](../activity/diagnostics/export.ts)    | 实际请求、真实展示和结果分别冻结；分享导出使用字段白名单，新增字段不会自动全部导出                               |
+| 新增离线指标或比较策略效果                 | `evaluation.ts`、`evaluation-contracts.ts`、[CLI](../../../scripts/evaluate-ranking.ts) | 样本分母、版本、固定目标、缺失／迟到证据与成对 MRU 对照；不要改变线上逻辑来适配报告                              |
+
+### 一次算法修改怎样完成
+
+1. **写清假设和评价对象。** 是候选未进入模型、模型概率不准，还是结果未及时展示？先用已有 Diagnostics／E1 证据区分。一次优先改一个原因，记录主指标和预算，不凭少量成功案例判定提升。
+2. **从纯函数开始。** 候选／特征在 policy，概率解释在 model-client，位置规则在 ordering。使用合成标签、明确的 `now` 和已知统计输入验证预期；不把存储或网络调用放入纯策略。
+3. **新增数据时先确定契约。** 写清来源、单位、时区、时间窗口、缺失值、何时可用、衰减和清理方式。只有真正存在的观测才填值，未知不能为了方便一律填 0；历史导航不能伪装成浮窗选择。
+4. **冻结与导出一起完成。** 新字段如进入模型 state，核对 [activity/contracts.ts](../activity/contracts.ts) 的 `IInferenceRecord.stateSnapshot`；如同时属于候选快照，核对 `IActivityFeatures` 与 `decision-recorder.ts` 的提取。`inference-recorder.ts` 保存实际计划，`diagnostics/export.ts` 明确允许导出的字段；同步对应测试，避免运行时发送了特征而导出时丢失。
+5. **处理版本与旧状态。** 按下表更新相应语义版本，决定旧缓存如何失效、旧记录如何读取。不要用覆盖旧快照的方式修正历史数据。
+6. **只跑受影响的检查。** 选择下节对应测试，加类型检查。修改模型协议时用合成响应验证；真实接口 Test 由用户明确触发，不用其 Key 做自动回归。
+7. **交付和观察。** 更新中文契约／进度；有新编译版本时更新 manifest、编译并按仓库约定更新原 TabPop 目录，保留身份和配置。Chrome 刷新与手工测试由用户完成，再用后续真实决策评估结果。仅文档修改无需编译或递增版本。
+
+例如，未来想加入一个“候选页面近 7 天历史访问量”特征，建议先明确它是本地设备的导航先验、按哪个时区统计、预测时已知到什么时间，再从 activity 提供有界读取，在请求前冻结到 plan。随后补充模型说明、诊断类型／导出字段和缺失／清理测试。这个例子是开发步骤，**当前模型 state 并没有这个新字段**；不能直接把整个历史库上传，也不能用事后汇总回填过去的预测输入。
+
+### 哪些版本需要一起更新
+
+| 版本位置                                        | 何时调整                         | 当前实现中的作用                                                            |
+| ----------------------------------------------- | -------------------------------- | --------------------------------------------------------------------------- |
+| `policy.ts` 的 `RANKING_POLICY_VERSION`         | 候选范围、初筛或排序政策语义改变 | 进入计划签名及 activity 记录，可隔离旧政策缓存；当前为 `probability-mru-v2` |
+| `model-client.ts` 的 `RANKING_QUESTION_VERSION` | 问题描述／目标语义改变           | 记录推理使用的问题版本；当前为 `next-tab-v1`                                |
+| `activity/versions.ts` 的 `featureVersion`      | 特征含义、时间窗或计算方式改变   | 当前为 `legacy-v1`；用于解释与比较证据，不等于数据库结构版本                |
+| activity 的记录／数据库契约                     | 持久化结构发生不兼容变化         | 根据实际结构变化设计兼容读取或迁移；不是每次调权重都升级数据库              |
+| `app/manifest.json`                             | 每次新编译版本交给用户           | 对应扩展版本和诊断记录里的 `extensionVersion`；文档修改不递增               |
+
+注意：当前缓存签名直接包含 policyVersion 和关系 revision，**不包含 questionVersion 或 featureVersion**。只递增后两者不会自动使同一 worker 的旧预测失效；改问题／特征时应同时核对签名或明确缓存失效方案，并用测试证明旧结果不会误用。版本标记不能代替实际失效逻辑。
+
+## 必要检查
+
+以下命令均在仓库根目录运行。测试使用合成数据／替身，不要求 Chrome 或真实 API Key；按改动范围选择，不必每次全跑。
+
+| 测试文件                                                                 | 主要覆盖                                                                        |
+| ------------------------------------------------------------------------ | ------------------------------------------------------------------------------- |
+| [ranking-test.ts](ranking-test.ts)                                       | 候选政策、固定区排除、初筛／输入一致性、缓存签名、衰减与响应概率解析            |
+| [ordering-test.ts](ordering-test.ts)                                     | 固定位置、未知概率槽位、同分 MRU、隐藏候选提升、固定／取消固定                  |
+| [tab-relations-test.ts](tab-relations-test.ts)                           | 来源链、双向切换、导航、替换、恢复、衰减及容量                                  |
+| [relationship-integration-test.ts](relationship-integration-test.ts)     | 浏览器事件到真实请求计划、worker 恢复、服务商候选、配置／即时开关与可信消息入口 |
+| [initialization-test.ts](initialization-test.ts)                         | 存储初始化失败与重试、未加载配置保护、浮窗回退                                  |
+| [clear-learning-integration-test.ts](clear-learning-integration-test.ts) | 清理期间的在途请求／旧写入隔离、失败恢复、预算和暂停／退避状态保留              |
+| [evaluation-test.ts](evaluation-test.ts)                                 | 实际展示绑定、成对 MRU、概率同分、保护目标、缺失值、时序和去重                  |
+
+常用的最小组合：
+
+```sh
+# 源码与测试类型
+npm run test:ts
+
+# 候选、概率解析或最终排序变化
+npx mocha --require ts-node/register --bail src/modules/ranking/ranking-test.ts src/modules/ranking/ordering-test.ts
+
+# 会话统计、配置、调度或存储生命周期变化，按实际涉及范围选取
+npx mocha --require ts-node/register --bail src/modules/ranking/tab-relations-test.ts src/modules/ranking/relationship-integration-test.ts src/modules/ranking/initialization-test.ts src/modules/ranking/clear-learning-integration-test.ts
+
+# 离线指标或 CLI 变化（包含 scripts 下的测试）
+npm run test:evaluation
+```
+
+涉及跨模块行为时再补对应检查：
+
+- 消息／设置开关：[ui/api/client-test.ts](../../ui/api/client-test.ts)、[settings-reset-test.ts](../../ui/settings/settings-reset-test.ts)。
+- 交互锁和展示证据：[opening-policy-test.ts](../switcher/opening-policy-test.ts)、[decision-trace-test.ts](../../ui/switcher/decision-trace-test.ts)。这些代码测试不能替代真实浏览器动效验收。
+- 新特征的记录与导出：[inference-recorder-test.ts](../activity/inference-recorder-test.ts)、[decision-recorder-test.ts](../activity/decision-recorder-test.ts)、[diagnostics/export-test.ts](../activity/diagnostics/export-test.ts)。
+
+测试服务单例时，沿用现有测试对 Chrome 替身、计时器、模块缓存和全局对象的恢复方式，避免一组用例留下的 worker 状态影响下一组。
+
+## 排查某次排序的顺序
+
+优先使用 **Advanced → Diagnostics** 的单次详情或导出文件；具体操作见[诊断与离线评估指南](../../../docs/ranking-evaluation.md)。不要先修改算法或打印整份配置。
+
+| 现象                        | 先检查什么                                                                       | 代码入口                                                                          |
+| --------------------------- | -------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| 有高概率标签但没排到顶部    | 是否在固定区；是否是当前展示引用的 inference；是否存在没有预测的固定槽位         | policy、ordering、展示的 `protectedReasonsByTab`／`displayProbabilities`          |
+| Test 成功，真实浮窗没有预测 | 是否已 Save API 并开启；是否有普通合格候选；正式请求是否暂停／限流／预算耗尽     | service 状态与 readiness counters；connection-check 仅证明草稿连接可用            |
+| 返回成功但列表没变化        | 是否超过 2 秒等待、用户先锁定、页面／弹窗已变更；送达不等于应用                  | switcher/service、opening-policy、controller，结合 inferenceLinks 与展示 revision |
+| 更新特征后仍用旧结果        | plan signature、关系 revision、provider／endpoint、缓存创建时间是否匹配          | policy 的 signature 与 service 的 `getCachedPrediction`                           |
+| 模型拿不到预期特征          | 先看 `stateSnapshot`／`criteriaSnapshot`，再看来源统计；导出缺少字段还要查白名单 | policy、inference-recorder、diagnostics/export                                    |
+| 导出中有多次预测或多次展示  | 用 decisionId → 最终确认展示 revision → inferenceId 关联；缓存可复用之前请求     | decision-recorder、decision-trace、evaluation                                     |
+
+先区分数据、候选覆盖、概率质量和展示时机，再决定优化点。readiness counters 只能解释当前 worker 的总体情况；历史某次行为以持久化决策证据为准，缺失记录保持缺失，不推测成成功或失败。
