@@ -40,6 +40,12 @@ export function testSmartRankingConfig(config: ISmartRankingConfig) {
   );
 }
 
+export function setSmartRankingEnabled(enabled: boolean) {
+  return sendMessageAndGetResponse<ISmartRankingSettings>(
+    messages.setSmartRankingEnabled(enabled)
+  );
+}
+
 export function requestRankingPermission(
   origin: string,
   callback: PermissionCallback

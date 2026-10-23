@@ -126,6 +126,14 @@ describe("Feature API compatibility", () => {
     ]);
   });
 
+  it("sends the immediate ranking switch separately without an API draft", async () => {
+    response = { config: { enabled: false } };
+    assert.strictEqual(await ranking.setSmartRankingEnabled(false), response);
+    assert.deepStrictEqual(sent, [
+      { type: "SetSmartRankingEnabled", enabled: false },
+    ]);
+  });
+
   it("requests all permissions in the native call stack and forwards lastError", () => {
     let inClick = true;
     const permissions: chrome.permissions.Permissions[] = [];

@@ -56,6 +56,7 @@ export function createBackgroundMessageListener(
       Message.GetTabPreview,
       Message.GetSmartRankingSettings,
       Message.SetSmartRankingConfig,
+      Message.SetSmartRankingEnabled,
       Message.TestSmartRankingConfig,
       Message.SWITCH_TAB,
       Message.BeginDecision,

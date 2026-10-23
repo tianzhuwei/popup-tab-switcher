@@ -5,7 +5,11 @@ import {
   defaultSmartRankingConfig,
   normalizeSmartRankingProviders,
 } from "./config";
-import { getSmartRankingSettings, saveSmartRankingConfig } from "./service";
+import {
+  getSmartRankingSettings,
+  saveSmartRankingConfig,
+  setSmartRankingEnabled,
+} from "./service";
 import { testSmartRankingConfig } from "./connection-check";
 
 export const rankingHandlers: Partial<
@@ -18,6 +22,10 @@ export const rankingHandlers: Partial<
   [Message.SetSmartRankingConfig]: async ({ config, providers }, sender) => {
     if (!isRankingSettingsSender(sender)) return deniedRankingSettings();
     return saveSmartRankingConfig(config, providers);
+  },
+  [Message.SetSmartRankingEnabled]: async ({ enabled }, sender) => {
+    if (!isRankingSettingsSender(sender)) return deniedRankingSettings();
+    return setSmartRankingEnabled(enabled);
   },
   [Message.TestSmartRankingConfig]: async ({ config }, sender) => {
     if (!isRankingSettingsSender(sender)) {

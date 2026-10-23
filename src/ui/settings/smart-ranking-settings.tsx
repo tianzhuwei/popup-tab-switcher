@@ -7,6 +7,7 @@ import { MSwitch } from "../components/m-switch";
 import {
   getSmartRankingSettings,
   setSmartRankingConfig,
+  setSmartRankingEnabled,
   testSmartRankingConfig,
   requestRankingPermission,
   subscribeRankingSettingsChanged,
@@ -23,6 +24,8 @@ import type {
   ISmartRankingTestResult,
   RankingProvider,
 } from "../../modules/ranking/contracts";
+
+type SettingsAction = "test" | "save" | "toggle";
 
 interface IProps {
   active: boolean;
@@ -45,10 +48,11 @@ export function SmartRankingSettings(props: IProps) {
   const [pending, setPending] = createSignal(true);
   const [loaded, setLoaded] = createSignal(false);
   const [pendingAction, setPendingAction] = createSignal<
-    "load" | "test" | "save"
+    "load" | SettingsAction
   >("load");
   const [testResult, setTestResult] = createSignal<ISmartRankingTestResult>();
   const [error, setError] = createSignal("");
+  let savedConfig = { ...defaultSmartRankingConfig };
   let dirty = false;
   let statusPending = false;
   let disposed = false;
@@ -86,7 +90,8 @@ export function SmartRankingSettings(props: IProps) {
           id="smartRankingEnabled"
           isOn={config().enabled}
           disabled={pending() || !loaded()}
-          onToggle={() => updateConfig({ enabled: !config().enabled })}
+          toggleOnClick
+          onToggle={() => startAction("toggle")}
         />
       </div>
       <div class={rankingStyles.field}>
@@ -138,9 +143,10 @@ export function SmartRankingSettings(props: IProps) {
       <p class={rankingStyles.note}>
         When enabled, public tab titles, domains, local time and usage
         statistics are sent to the selected provider. Screenshots and full URLs
-        are not sent. The API Key is stored locally. Changes apply after Save.
-        Test sends a small sample request without saving or enabling smart
-        ranking.
+        are not sent. The API Key is stored locally. The switch applies
+        immediately using saved API settings. Save applies only to provider,
+        endpoint and API Key changes. Test sends a small sample request without
+        saving or enabling smart ranking.
       </p>
       <div class={rankingStyles.actions}>
         <span class={rankingStyles.status} role="status" aria-live="polite">
@@ -149,6 +155,8 @@ export function SmartRankingSettings(props: IProps) {
               ? "Testing…"
               : pendingAction() === "save"
               ? "Saving…"
+              : pendingAction() === "toggle"
+              ? "Updating…"
               : "Loading…"
             : testResult()
             ? `${testResult()!.ok ? "Test passed" : "Test failed"}: ${
@@ -209,6 +217,7 @@ export function SmartRankingSettings(props: IProps) {
     }
     dirty = false;
     settingsRevision++;
+    savedConfig = { ...settings.config };
     setConfig(settings.config);
     setProviders(
       normalizeSmartRankingProviders(settings.providers, settings.config)
@@ -313,13 +322,18 @@ export function SmartRankingSettings(props: IProps) {
     }
   }
 
-  function startAction(action: "test" | "save") {
+  function startAction(action: SettingsAction) {
     if (pending() || !loaded()) return;
-    const next = {
-      ...config(),
-      endpoint: config().endpoint.trim(),
-      apiKey: config().apiKey.trim(),
-    };
+    const next =
+      action === "toggle"
+        ? { ...savedConfig, enabled: !config().enabled }
+        : {
+            ...config(),
+            endpoint: config().endpoint.trim(),
+            apiKey: config().apiKey.trim(),
+          };
+    if (action === "toggle")
+      setConfig((draft) => ({ ...draft, enabled: next.enabled }));
     const profiles = normalizeSmartRankingProviders(providers(), next);
     setError("");
     setTestResult(undefined);
@@ -327,7 +341,12 @@ export function SmartRankingSettings(props: IProps) {
     if (action === "test" || next.enabled) {
       try {
         permissionOrigin = getRankingPermissionOrigin(next);
-        if (!next.apiKey) throw new Error("Enter an API Key first.");
+        if (!next.apiKey)
+          throw new Error(
+            action === "toggle"
+              ? "Save an API Key before enabling smart ranking."
+              : "Enter an API Key first."
+          );
       } catch (reason) {
         reportActionError(action, String(reason));
         return;
@@ -337,7 +356,7 @@ export function SmartRankingSettings(props: IProps) {
     const revision = ++settingsRevision;
     setPendingAction(action);
     setPending(true);
-    if (action === "save" && !next.enabled) {
+    if (action !== "test" && !next.enabled) {
       runAction();
       return;
     }
@@ -376,12 +395,12 @@ export function SmartRankingSettings(props: IProps) {
         operation,
         revision
       );
-      if (action === "save") saving = completion;
+      if (action !== "test") saving = completion;
     }
   }
 
   async function performAction(
-    action: "test" | "save",
+    action: SettingsAction,
     next: ISmartRankingConfig,
     profiles: ISmartRankingSettings["providers"],
     operation: number,
@@ -400,14 +419,27 @@ export function SmartRankingSettings(props: IProps) {
         }
         setTestResult(result);
       } else {
-        const settings = await setSmartRankingConfig(next, profiles);
+        const settings =
+          action === "toggle"
+            ? await setSmartRankingEnabled(next.enabled)
+            : await setSmartRankingConfig(next, profiles);
         if (!isCurrentOperation(operation, revision)) return;
         if (!settings?.config || !settings.status) {
           throw new Error(
             "No settings response. Reload the extension and try again."
           );
         }
-        if (settings.status.state === "error") {
+        if (action === "toggle") {
+          // Only the enabled state changes; API drafts and per-provider edits stay intact.
+          savedConfig = { ...settings.config };
+          setConfig((draft) => ({
+            ...draft,
+            enabled: settings.config.enabled,
+          }));
+          applyStatus(settings.status);
+          if (dirty && settings.status.state !== "error")
+            setStatus(`${settings.status.message} Unsaved API changes.`);
+        } else if (settings.status.state === "error") {
           applyStatus(settings.status);
         } else {
           applySettings(settings);
@@ -418,7 +450,11 @@ export function SmartRankingSettings(props: IProps) {
         reportActionError(
           action,
           `Could not ${
-            action === "test" ? "test connection" : "save smart ranking"
+            action === "test"
+              ? "test connection"
+              : action === "toggle"
+              ? "update smart ranking"
+              : "save smart ranking"
           }: ${String(reason)}`
         );
       }
@@ -433,7 +469,9 @@ export function SmartRankingSettings(props: IProps) {
     );
   }
 
-  function reportActionError(action: "test" | "save", message: string) {
+  function reportActionError(action: SettingsAction, message: string) {
+    if (action === "toggle")
+      setConfig((draft) => ({ ...draft, enabled: savedConfig.enabled }));
     if (action === "test") {
       setTestResult({ ok: false, message });
       setError("");

@@ -50,6 +50,7 @@ export enum RankingMessage {
   GetSmartRankingUpdate = "GetSmartRankingUpdate",
   GetSmartRankingSettings = "GetSmartRankingSettings",
   SetSmartRankingConfig = "SetSmartRankingConfig",
+  SetSmartRankingEnabled = "SetSmartRankingEnabled",
   TestSmartRankingConfig = "TestSmartRankingConfig",
 }
 
@@ -76,6 +77,10 @@ export function testSmartRankingConfig(config: ISmartRankingConfig) {
   return { type: RankingMessage.TestSmartRankingConfig, config } as const;
 }
 
+export function setSmartRankingEnabled(enabled: boolean) {
+  return { type: RankingMessage.SetSmartRankingEnabled, enabled } as const;
+}
+
 export interface IRankingMessages {
   [RankingMessage.GetSmartRankingUpdate]: ReturnType<
     typeof getSmartRankingUpdate
@@ -86,6 +91,9 @@ export interface IRankingMessages {
   [RankingMessage.SetSmartRankingConfig]: ReturnType<
     typeof setSmartRankingConfig
   >;
+  [RankingMessage.SetSmartRankingEnabled]: ReturnType<
+    typeof setSmartRankingEnabled
+  >;
   [RankingMessage.TestSmartRankingConfig]: ReturnType<
     typeof testSmartRankingConfig
   >;
@@ -95,5 +103,6 @@ export interface IRankingResponses {
   [RankingMessage.GetSmartRankingUpdate]: IPopupRankingUpdate | undefined;
   [RankingMessage.GetSmartRankingSettings]: ISmartRankingSettings;
   [RankingMessage.SetSmartRankingConfig]: ISmartRankingSettings;
+  [RankingMessage.SetSmartRankingEnabled]: ISmartRankingSettings;
   [RankingMessage.TestSmartRankingConfig]: ISmartRankingTestResult;
 }

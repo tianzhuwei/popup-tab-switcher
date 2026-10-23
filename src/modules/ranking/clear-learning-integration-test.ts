@@ -371,10 +371,7 @@ describe("smart ranking learning-data clear", () => {
 
   it("keeps disabled ranking disabled while clearing its retained history", async () => {
     await flush();
-    await ranking.saveSmartRankingConfig({
-      ...defaultSmartRankingConfig,
-      enabled: false,
-    });
+    await ranking.setSmartRankingEnabled(false);
     const savedConfig = local.smartRankingConfig;
     const savedProviders = local.smartRankingProviders;
     await ranking.clearSmartRankingLearningData();
@@ -588,6 +585,26 @@ describe("smart ranking learning-data clear", () => {
         }
       });
     }
+
+    it("keeps authentication suppression and the daily budget across immediate switches", async () => {
+      await flush();
+      requestFailure = new modelClient.RankingRequestError(
+        "fixture error",
+        "auth"
+      );
+      await ranking.requestSmartRankingSnapshot(input());
+      const counter = local.smartRankingDailyUsage;
+      await ranking.setSmartRankingEnabled(false);
+      const enabled = await ranking.setSmartRankingEnabled(true);
+      assert.strictEqual(enabled.config.enabled, true);
+      assert.strictEqual(enabled.status.state, "error");
+      assert.strictEqual(
+        await ranking.requestSmartRankingSnapshot(input()),
+        undefined
+      );
+      assert.strictEqual(requests, 1);
+      assert.deepStrictEqual(local.smartRankingDailyUsage, counter);
+    });
 
     it("clears a restored authentication pause when new credentials are saved", async () => {
       await flush();

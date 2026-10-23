@@ -12,6 +12,7 @@ import {
 } from "./config";
 import type {
   ISmartRankingConfig,
+  ISmartRankingProviders,
   ISmartRankingSettings,
   ISmartRankingStatus,
 } from "./contracts";
@@ -216,6 +217,7 @@ let dailyUsage = { day: "", count: 0 };
 let lastObserved: { id: number; domain: string } | undefined;
 let saveQueue = Promise.resolve();
 let observationQueue = Promise.resolve();
+let configurationQueue: Promise<unknown> = Promise.resolve();
 const relations = new TabRelations();
 const usage = new Map<string, IDomainUsage>();
 const cache = new Map<string, ICachedRanking>();
@@ -458,84 +460,130 @@ export async function getSmartRankingSettings(): Promise<ISmartRankingSettings> 
   };
 }
 
-export async function saveSmartRankingConfig(
+/** Save API fields only; a draft can never change the live enabled state. */
+export function saveSmartRankingConfig(
   value: unknown,
   providerValues?: unknown
 ): Promise<ISmartRankingSettings> {
-  await initialize();
-  // A draft created after a failed read may contain empty defaults. Recovering
-  // storage alone does not make that stale draft safe to save over credentials.
-  if (settingsReloadRequired)
-    throw new Error("Reload smart ranking settings before saving.");
-  try {
-    const next = normalizeSmartRankingConfig(value);
-    const nextProviders = normalizeSmartRankingProviders(
-      providerValues,
+  const draft = normalizeSmartRankingConfig(value);
+  return updateSmartRankingConfig(() => {
+    const next = { ...draft, enabled: config.enabled };
+    return {
       next,
-      providers
-    );
-    if (next.enabled) {
-      const origin = getRankingPermissionOrigin(next);
-      if (!next.apiKey)
-        throw new Error("Enter an API Key before enabling smart ranking.");
-      if (!(await chrome.permissions.contains({ origins: [origin] })))
-        throw new Error("Grant access to the selected provider before saving.");
-    }
-    const nextRequestControlIdentity = await getRequestControlIdentity(next);
-    await chrome.storage.local.set({
-      [CONFIG_KEY]: next,
-      [PROVIDERS_KEY]: nextProviders,
-    });
-    await observationQueue;
-    config = next;
-    providers = nextProviders;
-    requestControlIdentity = nextRequestControlIdentity;
-    advanceActivityConfigRevision();
-    setActivityCollectionEnabled(next.enabled && !learningClearPending);
-    revision += 1;
-    controller?.abort();
-    if (timer !== undefined) clearTimeout(timer);
-    cache.clear();
-    lastObserved = undefined;
-    retryAfter = 0;
-    rateLimitDelay = RETRY_DELAY;
-    pausedRevision = undefined;
-    lastRequest = 0;
-    await persistRequestControl();
-    persistCache();
-    if (!next.enabled) {
-      relations.clear();
-      persistRelations();
-    } else {
-      queueObservation(async () => {
-        relations.restore(relations.serialize(), await chrome.tabs.query({}));
-        await observeActiveTab();
-      });
-    }
-    status = next.enabled
-      ? {
-          state: "waiting",
-          message: "Saved. Predictions are prepared in the background.",
-        }
-      : { state: "off", message: "Saved. Smart ranking is off." };
-    scheduleSmartRanking();
-  } catch (error) {
-    status = {
-      state: "error",
-      message:
-        error instanceof Error
-          ? error.message
-          : "Could not save smart ranking.",
+      nextProviders: normalizeSmartRankingProviders(
+        providerValues,
+        next,
+        providers
+      ),
+      apiChanged: true,
     };
+  });
+}
+
+/** Toggle using saved API fields, without reading or saving the UI's API draft. */
+export function setSmartRankingEnabled(
+  enabled: boolean
+): Promise<ISmartRankingSettings> {
+  if (typeof enabled !== "boolean")
+    return Promise.reject(new Error("Invalid smart ranking switch state."));
+  return updateSmartRankingConfig(() => ({
+    next: { ...config, enabled },
+    nextProviders: providers,
+    apiChanged: false,
+  }));
+}
+
+function updateSmartRankingConfig(
+  prepare: () => {
+    next: ISmartRankingConfig;
+    nextProviders: ISmartRankingProviders;
+    apiChanged: boolean;
   }
-  return getSmartRankingSettings();
+): Promise<ISmartRankingSettings> {
+  const pending = configurationQueue.then(async () => {
+    await initialize();
+    // A failed read must not permit a stale draft to overwrite credentials.
+    if (settingsReloadRequired)
+      throw new Error("Reload smart ranking settings before saving.");
+    try {
+      const { next, nextProviders, apiChanged } = prepare();
+      if (next.enabled) {
+        const origin = getRankingPermissionOrigin(next);
+        if (!next.apiKey)
+          throw new Error("Enter an API Key before enabling smart ranking.");
+        if (!(await chrome.permissions.contains({ origins: [origin] })))
+          throw new Error("Grant access to the selected provider.");
+      }
+      const nextRequestControlIdentity = await getRequestControlIdentity(next);
+      await chrome.storage.local.set({
+        [CONFIG_KEY]: next,
+        ...(apiChanged ? { [PROVIDERS_KEY]: nextProviders } : {}),
+      });
+      await observationQueue;
+      config = next;
+      providers = nextProviders;
+      requestControlIdentity = nextRequestControlIdentity;
+      advanceActivityConfigRevision();
+      setActivityCollectionEnabled(next.enabled && !learningClearPending);
+      const wasPaused = pausedRevision === revision;
+      revision += 1;
+      controller?.abort();
+      if (timer !== undefined) clearTimeout(timer);
+      cache.clear();
+      lastObserved = undefined;
+      if (apiChanged) {
+        retryAfter = 0;
+        rateLimitDelay = RETRY_DELAY;
+        pausedRevision = undefined;
+        lastRequest = 0;
+      } else if (wasPaused) pausedRevision = revision;
+      await persistRequestControl();
+      persistCache();
+      if (!next.enabled) {
+        relations.clear();
+        persistRelations();
+      } else {
+        queueObservation(async () => {
+          relations.restore(relations.serialize(), await chrome.tabs.query({}));
+          await observeActiveTab();
+        });
+      }
+      status = !next.enabled
+        ? { state: "off", message: "Smart ranking is off." }
+        : pausedRevision === revision
+        ? {
+            state: "error",
+            message: "Requests are paused until API settings change.",
+          }
+        : {
+            state: "waiting",
+            message: "Predictions are prepared in the background.",
+          };
+      scheduleSmartRanking();
+    } catch (error) {
+      status = {
+        state: "error",
+        message:
+          error instanceof Error
+            ? error.message
+            : "Could not update smart ranking.",
+      };
+    }
+    return getSmartRankingSettings();
+  });
+  configurationQueue = pending.catch(() => undefined);
+  return pending;
 }
 
 export async function resetSmartRanking(): Promise<void> {
-  await saveSmartRankingConfig(
-    defaultSmartRankingConfig,
-    defaultSmartRankingProviders
-  );
+  await updateSmartRankingConfig(() => ({
+    next: { ...defaultSmartRankingConfig },
+    nextProviders: normalizeSmartRankingProviders(
+      defaultSmartRankingProviders,
+      defaultSmartRankingConfig
+    ),
+    apiChanged: true,
+  }));
   usage.clear();
   persistHistory();
 }

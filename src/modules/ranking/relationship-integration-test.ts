@@ -305,20 +305,13 @@ describe("smart ranking relationship integration", () => {
     activate(2);
     await flush();
     const history = JSON.parse(JSON.stringify(local.smartRankingHistory));
-    await ranking.saveSmartRankingConfig({
-      ...defaultSmartRankingConfig,
-      enabled: false,
-    });
+    await ranking.setSmartRankingEnabled(false);
     activate(3);
     activate(1);
     await flush();
     assert.strictEqual(session.smartRankingTabRelations, undefined);
     assert.deepStrictEqual(local.smartRankingHistory, history);
-    await ranking.saveSmartRankingConfig({
-      ...defaultSmartRankingConfig,
-      enabled: true,
-      apiKey: "test-key",
-    });
+    await ranking.setSmartRankingEnabled(true);
     await flush();
     await ranking.requestSmartRankingSnapshot(input());
     const candidate = requests[0].state.candidates.find(
@@ -416,6 +409,172 @@ describe("smart ranking relationship integration", () => {
     assert.strictEqual(snapshot.pending, true);
     assert.deepStrictEqual(snapshot.tabProbabilities, {});
     assert.strictEqual(requests.length, 1);
+  });
+
+  it("persists the switch immediately without replacing either saved API profile", async () => {
+    local.smartRankingProviders = {
+      bailian: { ...defaultSmartRankingProviders.bailian, apiKey: "test-key" },
+      jev: { ...defaultSmartRankingProviders.jev, apiKey: "saved-other-key" },
+    };
+    const before = await ranking.getSmartRankingSettings();
+    const profiles = local.smartRankingProviders;
+    const disabled = await ranking.setSmartRankingEnabled(false);
+    assert.deepStrictEqual(disabled.config, {
+      ...before.config,
+      enabled: false,
+    });
+    assert.strictEqual(local.smartRankingProviders, profiles);
+    const enabled = await ranking.setSmartRankingEnabled(true);
+    assert.deepStrictEqual(enabled.config, before.config);
+    assert.strictEqual(enabled.providers.jev.apiKey, "saved-other-key");
+    reloadWorker();
+    const restored = await ranking.getSmartRankingSettings();
+    assert.deepStrictEqual(restored.config, before.config);
+    assert.deepStrictEqual(restored.providers, before.providers);
+  });
+
+  it("saves API drafts without changing the current switch state", async () => {
+    const before = await ranking.getSmartRankingSettings();
+    const first = await ranking.saveSmartRankingConfig({
+      ...before.config,
+      enabled: false,
+      apiKey: "new-saved-key",
+    });
+    assert.strictEqual(first.config.enabled, true);
+    assert.strictEqual(first.config.apiKey, "new-saved-key");
+    await ranking.setSmartRankingEnabled(false);
+    const second = await ranking.saveSmartRankingConfig({
+      ...first.config,
+      enabled: true,
+      apiKey: "next-saved-key",
+    });
+    assert.strictEqual(second.config.enabled, false);
+    assert.strictEqual(second.config.apiKey, "next-saved-key");
+  });
+
+  it("serializes API saves and switches without losing keys or reviving a stale flag", async () => {
+    const before = await ranking.getSmartRankingSettings();
+    await Promise.all([
+      ranking.saveSmartRankingConfig({ ...before.config, apiKey: "first-key" }),
+      ranking.setSmartRankingEnabled(false),
+    ]);
+    assert.deepStrictEqual((await ranking.getSmartRankingSettings()).config, {
+      ...before.config,
+      apiKey: "first-key",
+      enabled: false,
+    });
+    await Promise.all([
+      ranking.setSmartRankingEnabled(true),
+      ranking.saveSmartRankingConfig({
+        ...before.config,
+        apiKey: "second-key",
+        enabled: false,
+      }),
+    ]);
+    assert.deepStrictEqual((await ranking.getSmartRankingSettings()).config, {
+      ...before.config,
+      apiKey: "second-key",
+      enabled: true,
+    });
+  });
+
+  it("keeps the saved flag when permission or persistence fails, and can retry", async () => {
+    const before = await ranking.getSmartRankingSettings();
+    await ranking.setSmartRankingEnabled(false);
+    chrome.permissions.contains = (async () =>
+      false) as typeof chrome.permissions.contains;
+    const denied = await ranking.setSmartRankingEnabled(true);
+    assert.strictEqual(denied.config.enabled, false);
+    assert.strictEqual(denied.config.apiKey, before.config.apiKey);
+    assert.strictEqual(denied.status.state, "error");
+    chrome.permissions.contains = (async () =>
+      true) as typeof chrome.permissions.contains;
+    await ranking.setSmartRankingEnabled(true);
+    const originalSet = chrome.storage.local.set;
+    chrome.storage.local.set = (async (values: Record<string, unknown>) => {
+      if (values.smartRankingConfig)
+        throw new Error("synthetic storage failure");
+      return originalSet(values);
+    }) as typeof chrome.storage.local.set;
+    assert.strictEqual(
+      (await ranking.setSmartRankingEnabled(false)).config.enabled,
+      true
+    );
+    chrome.storage.local.set = originalSet;
+    assert.strictEqual(
+      (await ranking.setSmartRankingEnabled(false)).config.enabled,
+      false
+    );
+  });
+
+  it("does not enable ranking without a saved Key or accept malformed switch values", async () => {
+    local.smartRankingConfig = { ...defaultSmartRankingConfig };
+    const before = await ranking.getSmartRankingSettings();
+    const result = await ranking.setSmartRankingEnabled(true);
+    assert.strictEqual(result.config.enabled, false);
+    assert.deepStrictEqual(result.config, before.config);
+    assert.strictEqual(result.status.state, "error");
+    await assert.rejects(
+      ranking.setSmartRankingEnabled("yes" as unknown as boolean),
+      /Invalid smart ranking switch state/
+    );
+    assert.strictEqual(
+      (await ranking.getSmartRankingSettings()).config.enabled,
+      false
+    );
+  });
+
+  it("still resets the switch and both API profiles explicitly", async () => {
+    await ranking.getSmartRankingSettings();
+    await ranking.resetSmartRanking();
+    const restored = await ranking.getSmartRankingSettings();
+    assert.strictEqual(restored.config.enabled, false);
+    assert.strictEqual(restored.config.apiKey, "");
+    assert.deepStrictEqual(restored.providers, defaultSmartRankingProviders);
+  });
+
+  it("accepts switch changes only from the top-level extension settings page", async () => {
+    await ranking.getSmartRankingSettings();
+    Object.assign(chrome, {
+      runtime: {
+        id: "extension",
+        getURL: (path: string) => `chrome-extension://extension/${path}`,
+      },
+    });
+    const path = require.resolve("./handlers");
+    const saved = require.cache[path];
+    delete require.cache[path];
+    try {
+      const { rankingHandlers } =
+        require("./handlers") as typeof import("./handlers");
+      const { RankingMessage, setSmartRankingEnabled } =
+        require("./contracts") as typeof import("./contracts");
+      const message = setSmartRankingEnabled(false);
+      const handler = rankingHandlers[RankingMessage.SetSmartRankingEnabled]!;
+      const trusted = {
+        id: "extension",
+        url: chrome.runtime.getURL("settings/index.html"),
+        frameId: 0,
+      };
+      for (const sender of [
+        { ...trusted, url: "https://page.example/" },
+        { ...trusted, frameId: 1 },
+        { ...trusted, id: "other" },
+      ])
+        await handler(message, sender);
+      assert.strictEqual(
+        (await ranking.getSmartRankingSettings()).config.enabled,
+        true
+      );
+      await handler(message, trusted);
+      assert.strictEqual(
+        (await ranking.getSmartRankingSettings()).config.enabled,
+        false
+      );
+    } finally {
+      if (saved) require.cache[path] = saved;
+      else delete require.cache[path];
+    }
   });
 
   it("records one actual inference and reuses its identity for cached popup results", async () => {
