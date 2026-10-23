@@ -7,8 +7,8 @@
 - **历史稳定点**：`stable/20261021.1` → `bf002b2a21eee97e96415bcc8a9977956683b344`，版本 `20261021.1`；标签保持不变。
 - **当前阶段**：基础设施和 R2 已开发交付；R3 修复 Smart ranking 开关依赖 Save 的问题。开关立即生效，Save 只保存 API 配置；排序政策继续为 probability-mru-v2，模型输入与训练逻辑不变。
 - **当前工作区**：主目录使用任务分支 `feat/local-history-learning`，起点为 master 的 `45fc328`。原开发 worktree 与旧构建目录保持删除；历史稳定标签、master 和 `refactor/architecture` 引用未移动，没有推送远程。
-- **最近代码提交**：R3 为 `2ceee83e85bb36d1afcf5c0c1ebbf4bd25dc2802`（开关与 API 保存分离），版本 **20261023.4**。R2 的 3120ef6／20261023.3 已在 G6 部署；本批新构建尚未覆盖安装目录。
-- **源码与当前安装**：源码与已验证的临时 production 产物为 **20261023.4**；原 `/Applications/01-CrhomeExtension/TabPop` 仍为 **20261023.3**，22 文件哈希与 G6 产物一致。扩展身份保留，不读取存储中的 Key 或配置，不操作 Chrome；本批安装更新待单独授权。
+- **最近代码提交**：R3 为 `2ceee83e85bb36d1afcf5c0c1ebbf4bd25dc2802`（开关与 API 保存分离），版本 **20261023.4**。G7 已将本批 20261023.4 更新到原安装目录；排序政策继续为 probability-mru-v2。
+- **源码与当前安装**：源码、已验证 production 产物与原 `/Applications/01-CrhomeExtension/TabPop` 安装均为 **20261023.4**。G7 替换四个编译文件，22 文件哈希与构建一致，原扩展 ID 保留；没有访问浏览器存储或操作 Chrome，待用户手动刷新测试。
 - **本批代码验证（R3）**：源码／测试类型检查、54 项针对性合成测试、production 编译、六个入口语法与 22 文件集合核对通过。相对 20261023.3 仅后台、内容／设置脚本和 manifest 改变，其余 18 文件不变；没有完整套件或压力测试。未访问真实 Chrome／Key／模型。
 
 本节是**当前版本、代码提交与人工验收状态的统一记录**；下方批次是当时的执行证据。其他文档通过链接引用本节，不再分别维护一份“当前交付版本”。[README](../README.md) 负责使用与开发入口，[架构与数据契约](architecture-and-data-contracts.md) 负责现行模块和数据边界，[idea.md](../idea.md) 保留研究假设，[E1 使用说明](ranking-evaluation.md) 负责导出步骤、离线命令与指标限制。历史方案与尚未实施的实验不作为当前功能承诺。
@@ -43,6 +43,7 @@
 | G4  | 主版本重新编译交付       | 开发完成待验收 | 20261022.5 production 构建；原稳定身份与路径保留；22 个部署文件哈希匹配             | bfe2817；未单独登记验收，交付已由 G5 替代           |
 | G5  | 审查问题修复             | 开发完成待验收 | 五项运行问题及测试隔离修复；217 项测试、类型与 production 构建通过                 | 440369f；20261022.6，待用户手动重载与验收             |
 | G6  | 更新原 TabPop 安装       | 开发完成待验收 | 用户授权部署已验证 20261023.3，原扩展 ID 保留；22 文件哈希完全匹配                  | 仅复制 5 个编译文件；Chrome 重载和测试交用户 |
+| G7  | 自动交付约定与 .4 安装   | 开发完成待验收 | 用户授权今后编译后直接更新原目录、不再二次确认；.4 的 22 文件哈希匹配               | 更新 4 个编译文件，原身份保留；Chrome 测试交用户 |
 
 ## 批次前置与当前待办
 
@@ -87,7 +88,7 @@
 
 - 稳定标签：`stable/20261021.1` → `bf002b2a21eee97e96415bcc8a9977956683b344`。
 - 当前主工作目录：`/Users/didi/Documents/001-Code/002-Open/popup-tab-switcher`，master 已合入前轮基础设施；本批在 `feat/local-history-learning` 开发，不增加 worktree。
-- 当前安装目录：`/Applications/01-CrhomeExtension/TabPop`，G6 按用户明确授权更新为 20261023.3，共 22 个文件；原身份保留，等待用户手动重新加载。
+- 当前安装目录：`/Applications/01-CrhomeExtension/TabPop`，G7 按用户持续授权更新为 20261023.4，共 22 个文件；原身份保留，等待用户手动重新加载。
 - 原开发工作区：`/Users/didi/Documents/001-Code/002-Open/popup-tab-switcher-dev` 的 worktree 登记、源码和 node_modules 已先移除；用户卸载调试扩展后，剩余产物与整个目录也已删除。`refactor/architecture` 分支引用保留。
 - 调试输出已清理：原开发目录 21 个文件及主目录旧 `build-dev/` 19 个文件均已删除。调试 ID `bopagidonhpcicfkpamamhbmooplcolk` 仍保留在构建配置中供未来显式构建使用；默认输出仍为主目录下的 `build-dev/`，目前不存在。
 - 调试版独立保存权限、设置、Key 和缓存，不复制稳定版数据；同一 Chrome 配置文件仍可能有快捷键和手势冲突，优先使用独立配置文件。
@@ -510,4 +511,15 @@ Chrome 手动验收：待用户／用户反馈／已通过
 - production 编译及六入口语法检查通过，22 文件集合与 manifest 身份核对通过。产物 `/private/tmp/tabpop-switch-20261023.4.etYTGh/extension`；相比 .3 只有 background.js、content.js、settings/index.js、manifest.json 改变，其余 18 文件不变。manifest 仅递增 version，原扩展身份、权限和静态资源保持。
 - 中文 README、模块说明、架构契约与本进度已同步；格式／Git whitespace／Markdown 本地链接检查通过。只有既有 Browserslist 提示，没有依赖升级或额外构建目录。
 - 安装目录仍为 .3 且全部 22 文件哈希不变；前次授权明确针对 .3，本批未覆盖 .4 或操作 Chrome，等待部署授权和用户手动刷新验收。
-- [ ] 用户确认是否更新原 TabPop 安装至 .4，再手动测试立即开关、API 草稿保留与 Save 语义。
+- [x] 用户已授权持续自动交付，G7 已更新原 TabPop 至 .4，不再等待重复安装确认。
+- [ ] 用户刷新原扩展并手动测试 .4 的立即开关、API 草稿保留与 Save 语义。
+
+
+## G7 批：持续自动交付与 20261023.4 安装（2026-10-23，待用户刷新验收）
+
+- 用户要求今后更新后直接编译至目标目录，不再在编译完成后单独请求第二次确认。此持续授权已写入 AGENTS.md，适用于获准代码更新的常规版本交付；不授予自动操作 Chrome、改动身份或重置凭据／配置的权限。
+- 20261023.4 在前批已编译并验证，本次不重复编译或递增版本；核对既有构建哈希、六入口语法、22 文件集合与原稳定 manifest 身份后，立即更新 `/Applications/01-CrhomeExtension/TabPop`。
+- 仅替换 background.js、content.js、settings/index.js、manifest.json 四文件；全部 22 个安装文件 SHA-256 与已验证 .4 产物一致。原身份 key、名称、操作图标及扩展 ID `meonejnmljcnoodabklmloagmnmcmlam` 保留。
+- 未访问 Chrome 配置／已保存 API Key／扩展存储，未重置普通配置／学习数据；没有操作 Chrome 或调用模型。既有 54 项代码检查与构建验证沿用 R3，不为文件复制重复运行测试。
+- 后续约定：代码修复、必要验证、版本递增、编译核对和目标目录更新作为同次交付完成；内部临时编译不再构成等待用户确认的停点，不保留重复归档。Chrome 手动刷新与验收继续交用户。
+- [ ] 用户刷新原扩展并测试 20261023.4；源码功能提交仍为 2ceee83，维护约定与部署记录单独提交。

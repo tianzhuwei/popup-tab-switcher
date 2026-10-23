@@ -131,8 +131,8 @@ Version in `src/app/manifest.json` follows `YYYYMMDD.N` format:
 - `master` in the primary `popup-tab-switcher` checkout contains the accepted infrastructure work. Start future task branches from current `master`; the former `refactor/architecture` worktree is retired.
 - `build-dev/` — checkout-local debug output with a dedicated extension ID; removed during cleanup and recreated only by a future debug build
 - The former `../popup-tab-switcher-dev/` directory is fully removed. Do not recreate its retired output path; the user removed the debug extension and keeps the stable installation below.
-- `/Applications/01-CrhomeExtension/TabPop` — existing stable installation; do not overwrite without explicit authorization
-- Authorized stable updates preserve the installed manifest's identity key, name and action icon. Build production assets in temporary staging, verify them before copying to this path, and leave Chrome reload to the user. Do not apply the separate Debug identity.
+- `/Applications/01-CrhomeExtension/TabPop` — 用户已授予持续授权：今后完成获准的代码更新后，编译并直接更新此原安装目录，作为同一次交付完成，无需再次询问安装确认。2026-10-23 的授权覆盖 20261023.4 及后续常规版本更新。
+- 自动交付保留原 manifest 身份 key、扩展 ID、名称和操作图标，不读取、复制或重置已保存的 API Key／配置。可在临时目录编译核对，但核对通过后应立即更新目标目录，不以临时产物作为最终交付或等待第二次确认；不套用 Debug 身份，不创建重复归档。Chrome 的刷新和实际测试始终由用户操作。
 - `build-prod_<timestamp>/` — production build and ZIP archive (gitignored)
 - Debug builds use the name `Popup Tab Switcher - Debug` and a fixed public manifest key, separate from the stable extension
 - Builds never open Chrome or automatically reload extensions; loading and reloading are manual
