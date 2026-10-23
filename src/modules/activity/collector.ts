@@ -7,6 +7,10 @@ import {
 import { onActivityBoundary, queueActivity } from "./collection";
 import type { IActivityContext } from "./collection";
 import type { IBehaviorEvent, IPageRecord } from "./contracts";
+import {
+  noteActivityFocusObservation,
+  recordActivityFocus,
+} from "./focus/observer";
 
 interface IObservationTime {
   at: number;
@@ -21,6 +25,7 @@ interface IObservedTab {
   windowId: number;
   tabKey: string;
   pageKey: string;
+  domain: string;
 }
 interface IFocusedInterval extends IObservedTab, IObservationTime {}
 type Association = { decisionId: string; actionId: string } | null;
@@ -55,15 +60,20 @@ export class ActivityCollector {
   }
 
   created(tab: chrome.tabs.Tab, time: IObservationTime): void {
+    noteActivityFocusObservation();
     const snapshot = { ...tab };
+    const focused =
+      snapshot.active && this.focusedWindowId === snapshot.windowId;
     this.enqueue(async (context, boundary, source) => {
       const observed = await this.identify(snapshot, context, time);
       if (!observed || boundary !== this.boundary) return;
       await this.write(context, observed, "tab_created", time, source);
+      if (focused) await this.recordFocus(context, observed, time);
     });
   }
 
   activated(info: chrome.tabs.TabActiveInfo, time: IObservationTime): void {
+    noteActivityFocusObservation();
     const association = this.activate(info.tabId, time.at);
     const focused = this.focusedWindowId === info.windowId;
     this.enqueue(async (context, boundary, source) => {
@@ -71,7 +81,10 @@ export class ActivityCollector {
       if (boundary !== this.boundary) return;
       const observed = tab && (await this.identify(tab, context, time));
       if (!observed) {
-        this.focused = undefined;
+        if (focused) {
+          this.focused = undefined;
+          await this.recordFocus(context, null, time);
+        }
         return;
       }
       const previous = focused ? this.focused : undefined;
@@ -89,6 +102,8 @@ export class ActivityCollector {
       );
       if (boundary === this.boundary && focused && changesPage)
         this.focused = { ...observed, ...time };
+      if (boundary === this.boundary && focused)
+        await this.recordFocus(context, observed, time);
     });
   }
 
@@ -105,6 +120,10 @@ export class ActivityCollector {
     )
       return;
     const snapshot = { ...tab };
+    noteActivityFocusObservation();
+    const focused =
+      this.focusedWindowId === snapshot.windowId &&
+      (snapshot.active || this.focused?.id === tabId);
     const navigated = change.url !== undefined || change.status === "loading";
     this.enqueue(async (context, boundary, source) => {
       const observed = await this.identify(snapshot, context, time);
@@ -112,8 +131,10 @@ export class ActivityCollector {
       if (!observed) {
         this.observed.delete(tabId);
         if (this.focused?.id === tabId) this.focused = undefined;
+        if (focused) await this.recordFocus(context, null, time);
         return;
       }
+      if (focused) await this.recordFocus(context, observed, time);
       if (!navigated) return;
       const previous = this.focused?.id === tabId ? this.focused : undefined;
       await this.write(context, observed, "navigated", time, source, previous);
@@ -129,6 +150,7 @@ export class ActivityCollector {
   }
 
   removed(tabId: number, time: IObservationTime): void {
+    noteActivityFocusObservation();
     interruptDecisionOwner(tabId);
     this.enqueue(async (context, _boundary, source) => {
       const observed = this.observed.get(tabId);
@@ -136,12 +158,14 @@ export class ActivityCollector {
       if (observed)
         await this.write(context, observed, "closed", time, source, interval);
       if (interval) this.focused = undefined;
+      await this.recordFocus(context, null, time, tabId);
       this.observed.delete(tabId);
       await context.services.runtime.removeTab(tabId, context.control);
     });
   }
 
   replaced(addedId: number, removedId: number, time: IObservationTime): void {
+    noteActivityFocusObservation();
     this.enqueue(async (context, boundary, source) => {
       const previous = this.observed.get(removedId);
       await context.services.runtime.replaceTab(
@@ -157,16 +181,19 @@ export class ActivityCollector {
         await this.write(context, observed, "replaced", time, source);
       if (previous && this.focused?.id === removedId)
         this.focused = observed ? { ...observed, ...time } : undefined;
+      await this.recordFocus(context, observed || null, time, removedId);
     });
   }
 
   windowFocused(windowId: number, time: IObservationTime): void {
+    noteActivityFocusObservation();
     const isFocused = windowId !== chrome.windows.WINDOW_ID_NONE;
     this.focusedWindowId = isFocused ? windowId : null;
     this.enqueue(async (context, boundary, source) => {
       const previous = this.focused;
       this.focused = undefined;
       if (!isFocused) {
+        await this.recordFocus(context, null, time);
         if (previous)
           await this.write(
             context,
@@ -181,7 +208,9 @@ export class ActivityCollector {
       if (boundary !== this.boundary) return;
       const tab = await this.activeTab(windowId).catch(() => undefined);
       const observed = tab && (await this.identify(tab, context, time));
-      if (!observed || boundary !== this.boundary) return;
+      if (boundary !== this.boundary) return;
+      await this.recordFocus(context, observed || null, time);
+      if (!observed) return;
       await this.write(
         context,
         observed,
@@ -192,6 +221,26 @@ export class ActivityCollector {
       );
       if (boundary === this.boundary) this.focused = { ...observed, ...time };
     });
+  }
+
+  private recordFocus(
+    context: IActivityContext,
+    tab: IObservedTab | null,
+    time: IObservationTime,
+    onlyTabId?: number
+  ): Promise<boolean> {
+    return recordActivityFocus(
+      context,
+      tab && {
+        tabId: tab.id,
+        windowId: tab.windowId,
+        tabKey: tab.tabKey,
+        pageKey: tab.pageKey,
+        domain: tab.domain,
+      },
+      time,
+      onlyTabId
+    );
   }
 
   private enqueue(
@@ -246,6 +295,7 @@ export class ActivityCollector {
       windowId: tab.windowId,
       tabKey,
       pageKey: page.pageKey,
+      domain: page.domain,
     };
     if (this.observed.size < 2_000 || this.observed.has(tab.id))
       this.observed.set(tab.id, observed);

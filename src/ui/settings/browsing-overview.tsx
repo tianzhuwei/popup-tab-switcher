@@ -175,7 +175,7 @@ export function BrowsingOverview() {
                 icon="schedule"
                 label="Estimated focused time"
                 value={formatValue(statistics.totals.focusedMs, "focusedMs")}
-                note="Completed foreground intervals"
+                note="Recorded foreground intervals"
               />
               <MetricCard
                 icon="swap_horiz"
@@ -199,8 +199,7 @@ export function BrowsingOverview() {
               </i>
               <p>
                 Based on retained local records. Coverage may be incomplete;
-                foreground time includes idle time and excludes ongoing
-                intervals.
+                foreground time includes idle time and excludes unverified gaps.
                 <Show when={!statistics.coverage.historyEnabled}>
                   {" "}
                   History import is off, so visit counts are unavailable.
@@ -437,10 +436,10 @@ export function BrowsingOverview() {
                   visit counts.
                 </p>
                 <p>
-                  <strong>Estimated focused time</strong> sums completed
-                  retained intervals while a tab was active in the focused
-                  browser window. It includes idle time, excludes intervals
-                  still in progress and recording gaps, and does not measure
+                  <strong>Estimated focused time</strong> sums recorded
+                  intervals while a tab was active in the focused browser
+                  window, including the current confirmed interval. It includes
+                  idle time, excludes unverified gaps, and does not measure
                   active reading. An em dash means unavailable, not zero.
                 </p>
                 <p>
@@ -528,7 +527,7 @@ export function BrowsingOverview() {
                     </dd>
                   </div>
                   <div>
-                    <dt>Retained completed intervals</dt>
+                    <dt>Recorded intervals</dt>
                     <dd>
                       {countFormatter.format(statistics.totals.knownIntervals)}
                     </dd>
@@ -683,6 +682,10 @@ function coverageReason(reason: string): string {
       "Foreground estimates include idle time",
     open_and_worker_interrupted_intervals_not_counted:
       "Ongoing or interrupted intervals are excluded",
+    current_interval_confirmed:
+      "Confirmed time in the current interval is included",
+    current_interval_live_tail: "The current foreground interval is included",
+    unconfirmed_gaps_not_counted: "Unverified interruption gaps are excluded",
     collection_gaps_not_reconstructed:
       "Missing collection periods are not reconstructed",
     collection_disabled: "Local collection is paused",

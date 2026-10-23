@@ -328,3 +328,215 @@ describe("Read-only browsing statistics aggregation", () => {
     assert.strictEqual(result.coverage.truncated.sites, true);
   });
 });
+
+function focusedSnapshot(): IStatisticsSnapshot {
+  const s = snapshot();
+  s.focusContext = {
+    dataEpoch: "epoch",
+    collectionRevision: 1,
+    runtimeSessionId: "session",
+  };
+  s.focusLedger = {
+    key: "focusLedger",
+    recordVersion: 1,
+    dataEpoch: "epoch",
+    collectionRevision: 1,
+    runtimeSessionId: "session",
+    workerRunId: "worker",
+    trackingSinceAt: NOW - 60_000,
+    version: 1,
+    observedAt: NOW - 1_000,
+    monotonic: 59_000,
+    retiredWorkerRunIds: [],
+    current: {
+      tabId: 1,
+      windowId: 1,
+      tabKey: "tab",
+      pageKey: "current",
+      domain: "current.example.com",
+      intervalId: "interval",
+      startedAt: NOW - 60_000,
+      confirmedThrough: NOW - 1_000,
+    },
+  };
+  return s;
+}
+
+describe("Durable foreground statistics", () => {
+  it("adds a current interval with domain fallback and no synthetic activations", () => {
+    const s = focusedSnapshot();
+    const result = read(s);
+    assert.strictEqual(result.totals.focusedMs, 60_000);
+    assert.strictEqual(result.totals.activations, 0);
+    assert.strictEqual(result.totals.historyVisits, 0);
+    assert.strictEqual(result.sites[0].domain, "current.example.com");
+    assert.strictEqual(result.sites[0].focusedMs, 60_000);
+    assert.strictEqual(result.totals.knownIntervals, 1);
+    assert(result.coverage.reasons.includes("current_interval_live_tail"));
+    assert(!result.coverage.reasons.includes("no_observations"));
+    assert.deepStrictEqual(
+      read(s),
+      result,
+      "repeated reads must never mutate or double-accrue"
+    );
+  });
+
+  it("preserves confirmed evidence while suppressing failed, stale, off or foreign-session tails", () => {
+    for (const modify of [
+      (s: IStatisticsSnapshot) => {
+        s.focusContext = null;
+      },
+      (s: IStatisticsSnapshot) => {
+        s.focusContext!.runtimeSessionId = "restarted-browser";
+      },
+      (s: IStatisticsSnapshot) => {
+        s.focusContext!.collectionRevision = 2;
+      },
+      (s: IStatisticsSnapshot) => {
+        s.control.collectionEnabled = false;
+      },
+      (s: IStatisticsSnapshot) => {
+        s.control.collectionRevision = 2;
+      },
+      (s: IStatisticsSnapshot) => {
+        s.focusContext!.dataEpoch = "cleared";
+      },
+    ]) {
+      const s = focusedSnapshot();
+      modify(s);
+      assert.strictEqual(read(s).totals.focusedMs, 59_000);
+      assert(!read(s).coverage.reasons.includes("current_interval_live_tail"));
+    }
+    const s = focusedSnapshot();
+    s.focusLedger!.observedAt = NOW - 180_000;
+    s.focusLedger!.trackingSinceAt = NOW - 300_000;
+    s.focusLedger!.current!.startedAt = NOW - 300_000;
+    s.focusLedger!.current!.confirmedThrough = NOW - 180_000;
+    assert.strictEqual(read(s).totals.focusedMs, 120_000);
+  });
+
+  it("rejects future cutoffs, invalid intervals and foreign-epoch ledgers", () => {
+    for (const modify of [
+      (s: IStatisticsSnapshot) => {
+        s.focusLedger!.dataEpoch = "previous";
+      },
+      (s: IStatisticsSnapshot) => {
+        s.focusLedger!.trackingSinceAt = NOW + 1;
+      },
+      (s: IStatisticsSnapshot) => {
+        s.focusLedger!.current!.confirmedThrough = NOW + 1;
+      },
+    ]) {
+      const s = focusedSnapshot();
+      modify(s);
+      assert.strictEqual(read(s).totals.focusedMs, null);
+    }
+  });
+
+  it("keeps the legacy cutoff when a newer checkpoint races the query clock", () => {
+    const s = focusedSnapshot();
+    s.focusLedger!.trackingSinceAt = 1000;
+    s.focusLedger!.observedAt = 3100;
+    s.focusLedger!.current = null;
+    s.events = [
+      event({
+        occurredAt: 2000,
+        createdAt: 2000,
+        focusedDurationMs: 1000,
+        durationQuality: "estimated",
+        previousPageKey: "old",
+      }),
+      event({
+        kind: "focus_interval",
+        eventId: "focus:old",
+        occurredAt: 2000,
+        createdAt: 2000,
+        focusedDurationMs: 1000,
+        durationQuality: "estimated",
+        previousPageKey: "old",
+      }),
+    ];
+    assert.strictEqual(read(s, 3000).totals.focusedMs, 1000);
+    assert.strictEqual(read(s, 3000).totals.knownIntervals, 1);
+    s.events = s.events.slice(0, 1);
+    for (const ledger of [
+      { ...s.focusLedger!, trackingSinceAt: 3100 },
+      { ...s.focusLedger!, dataEpoch: "foreign" },
+    ]) {
+      s.focusLedger = ledger;
+      assert.strictEqual(
+        read(s, 3000).totals.focusedMs,
+        1000,
+        "invalid cutoff must not remove legacy time"
+      );
+    }
+  });
+
+  it("clips a newer confirmed interval prefix to asOf without extrapolating", () => {
+    const s = focusedSnapshot();
+    s.focusLedger!.observedAt = NOW + 1000;
+    s.focusLedger!.current!.confirmedThrough = NOW + 1000;
+    const result = read(s);
+    assert.strictEqual(result.totals.focusedMs, 60_000);
+    assert(!result.coverage.reasons.includes("current_interval_live_tail"));
+    s.focusLedger!.current!.startedAt = NOW + 1;
+    assert.strictEqual(read(s).totals.focusedMs, null);
+  });
+
+  it("clips overlapping legacy durations and counts closed endpoint exactly at asOf", () => {
+    const s = focusedSnapshot();
+    s.pages = [page("legacy", "legacy.example.com")];
+    s.events = [
+      event({
+        previousPageKey: "legacy",
+        occurredAt: NOW - 30_000,
+        focusedDurationMs: 60_000,
+        durationQuality: "estimated",
+      }),
+    ];
+    const before = read(s);
+    assert.strictEqual(before.totals.focusedMs, 90_000);
+    s.events.push(
+      event({
+        kind: "focus_interval",
+        eventId: "focus:interval",
+        previousPageKey: "current",
+        occurredAt: NOW,
+        focusedDurationMs: 60_000,
+        durationQuality: "estimated",
+      })
+    );
+    s.pages.push(page("current", "current.example.com"));
+    s.focusLedger!.observedAt = NOW;
+    s.focusLedger!.current = null;
+    const after = read(s);
+    assert.strictEqual(after.totals.focusedMs, before.totals.focusedMs);
+    assert.strictEqual(after.totals.activations, before.totals.activations);
+    assert.strictEqual(
+      after.totals.knownIntervals,
+      before.totals.knownIntervals
+    );
+    assert.strictEqual(
+      after.sites.find((row) => row.domain === "legacy.example.com")!.focusedMs,
+      30_000
+    );
+  });
+
+  it("splits a confirmed current interval over local dates and clips rolling range", () => {
+    const s = focusedSnapshot();
+    s.focusLedger!.trackingSinceAt = NOW - 2 * DAY;
+    s.focusLedger!.current!.startedAt = NOW - 2 * DAY;
+    const result = aggregateBrowsingStatistics(
+      s,
+      { days: 1, timeZone: "America/New_York" },
+      NOW,
+      history
+    );
+    assert.strictEqual(result.totals.focusedMs, DAY);
+    assert.strictEqual(
+      result.daily.reduce((sum, d) => sum + (d.focusedMs || 0), 0),
+      DAY
+    );
+    assert(result.daily.length > 1);
+  });
+});

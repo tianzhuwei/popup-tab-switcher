@@ -8,6 +8,7 @@ import {
   ActivityDatabase,
   IActivityDatabase,
 } from "../database";
+import type { IFocusLedger } from "../focus/contracts";
 import { readBrowsingStatistics } from "./storage";
 import { event, page, visit, NOW } from "./aggregation-test";
 
@@ -73,6 +74,87 @@ describe("Browsing statistics snapshot storage", () => {
     await tx.done;
     db.close();
   }
+  it("reads the durable interval in the same snapshot and retains prefixes without live context", async () => {
+    const control = await repository.getControl();
+    const db = await openDB<IActivityDatabase>(name, ACTIVITY_DATABASE_VERSION);
+    const ledger: IFocusLedger = {
+      key: "focusLedger",
+      recordVersion: 1,
+      dataEpoch: control.dataEpoch,
+      collectionRevision: control.collectionRevision,
+      runtimeSessionId: "current-session",
+      workerRunId: "worker",
+      trackingSinceAt: NOW - 60_000,
+      version: 1,
+      observedAt: NOW - 1_000,
+      monotonic: 59_000,
+      retiredWorkerRunIds: [],
+      current: {
+        tabId: 1,
+        windowId: 1,
+        tabKey: "tab",
+        pageKey: "unresolved",
+        domain: "active.example.com",
+        intervalId: "current",
+        startedAt: NOW - 60_000,
+        confirmedThrough: NOW - 1_000,
+      },
+    };
+    await db.put("meta", ledger);
+    const access = { enabled: false, permission: false };
+    const query = { days: 1 as const, timeZone: "UTC" };
+    const context = {
+      dataEpoch: control.dataEpoch,
+      collectionRevision: control.collectionRevision,
+      runtimeSessionId: "current-session",
+    };
+    const live = await repository.getBrowsingStatistics(query, access, context);
+    assert.strictEqual(live.totals.focusedMs, 60_000);
+    assert.strictEqual(live.sites[0].domain, "active.example.com");
+    assert.strictEqual(live.totals.activations, 0);
+    assert.strictEqual(live.totals.historyVisits, null);
+    assert.strictEqual(
+      (await repository.getBrowsingStatistics(query, access)).totals.focusedMs,
+      59_000
+    );
+    assert.deepStrictEqual(await db.get("meta", "focusLedger"), ledger);
+    assert.strictEqual(await db.count("events"), 0);
+    // Atomically sealing the interval removes its ledger prefix and adds one event.
+    const tx = db.transaction(["meta", "events", "pages"], "readwrite");
+    await tx
+      .objectStore("meta")
+      .put({ ...ledger, current: null, observedAt: NOW });
+    await tx.objectStore("events").put({
+      ...event({
+        kind: "focus_interval",
+        eventId: "focus:current",
+        producerId: "focus:current",
+        previousPageKey: "unresolved",
+        occurredAt: NOW,
+        focusedDurationMs: 60_000,
+        durationQuality: "estimated",
+        createdAt: NOW,
+      }),
+      dataEpoch: control.dataEpoch,
+      __bytes: 1,
+    });
+    await tx.objectStore("pages").put({
+      ...page("unresolved", "active.example.com"),
+      dataEpoch: control.dataEpoch,
+      __bytes: 1,
+    });
+    await tx.done;
+    const sealed = await repository.getBrowsingStatistics(
+      query,
+      access,
+      context
+    );
+    assert.strictEqual(sealed.totals.focusedMs, live.totals.focusedMs);
+    assert.strictEqual(sealed.totals.knownIntervals, 1);
+    assert.strictEqual(sealed.coverage.scanned.events, 1);
+    db.close();
+  });
+
   it("queries exact indexed ranges, filters foreign epochs and preserves all stored records", async () => {
     await seed();
     const before = await repository.getDiagnosticStatus();

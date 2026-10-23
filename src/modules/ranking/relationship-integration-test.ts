@@ -12,6 +12,9 @@ import {
 } from "./config";
 import * as inferenceRecorder from "../activity/inference-recorder";
 import * as activityCollection from "../activity/collection";
+import { SettingsService, getSettings } from "../settings/service";
+import { TabService } from "../tabs/service";
+import { TabRegistryFactory } from "../tabs/tab-registry-factory";
 
 interface IEvent {
   addListener(listener: (...args: unknown[]) => void): void;
@@ -70,7 +73,7 @@ describe("smart ranking relationship integration", () => {
   let inferenceFinishes: Parameters<typeof originalFinish>[];
   const inferenceId = "11111111-1111-4111-8111-111111111111";
 
-  function reloadWorker() {
+  function reloadWorker(allowStartupPrefetch?: () => boolean) {
     timers.forEach(clearTimeout);
     timers = [];
     events = Object.fromEntries(
@@ -100,7 +103,7 @@ describe("smart ranking relationship integration", () => {
       events.permissions as unknown as typeof chrome.permissions.onRemoved;
     delete require.cache[require.resolve("./service")];
     ranking = require("./service");
-    ranking.initSmartRanking();
+    ranking.initSmartRanking(allowStartupPrefetch);
   }
 
   function activate(id: number) {
@@ -224,6 +227,64 @@ describe("smart ranking relationship integration", () => {
       advanceActivityConfigRevision: originalRevision,
     });
     delete require.cache[require.resolve("./service")];
+  });
+
+  it("suppresses checkpoint-only startup requests while retaining normal activation prefetch", async () => {
+    await flush();
+    const originalSettings = SettingsService.getSettings;
+    const originalRegistry = TabService.getTabRegistry;
+    const callbacks: (() => void)[] = [];
+    let permissions = 0;
+    const contains = chrome.permissions.contains;
+    chrome.permissions.contains = (async () => {
+      permissions++;
+      return true;
+    }) as typeof contains;
+    globalThis.setTimeout = ((handler: () => void, delay?: number) => {
+      const timer = originalSetTimeout(() => {}, 60_000);
+      timers.push(timer);
+      if (delay === 1500) callbacks.push(handler);
+      return timer;
+    }) as typeof setTimeout;
+    SettingsService.getSettings = () => getSettings(chrome.storage.local);
+    TabService.getTabRegistry = async () =>
+      TabRegistryFactory.create({
+        openTabs: tabs,
+        savedTabs: [],
+        activeTabId: tabs.find((tab) => tab.active)?.id,
+        numberOfTabsToShow: 7,
+      });
+    try {
+      let allow = true;
+      reloadWorker(() => allow);
+      // Startup permission must be evaluated after awaited initialization, not scheduling.
+      callbacks.pop()!();
+      allow = false;
+      await flush();
+      assert.strictEqual(requests.length, 0);
+      assert.strictEqual(permissions, 0);
+      activate(3);
+      callbacks.pop()!();
+      await flush();
+      assert.strictEqual(requests.length, 1);
+      assert(permissions > 0);
+      requests.length = 0;
+      for (const key of Object.keys(session)) delete session[key];
+      local.smartRankingDailyUsage = undefined;
+      local.smartRankingRequestControl = undefined;
+      reloadWorker();
+      callbacks.pop()!();
+      await flush();
+      assert.strictEqual(
+        requests.length,
+        1,
+        "default startup prefetch remains enabled"
+      );
+    } finally {
+      SettingsService.getSettings = originalSettings;
+      TabService.getTabRegistry = originalRegistry;
+      chrome.permissions.contains = contains;
+    }
   });
 
   it("preserves rapid activation order and sends lineage plus bidirectional switches to the model", async () => {

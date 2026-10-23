@@ -3,6 +3,7 @@ import { webcrypto } from "crypto";
 import { ActivityCollector } from "./collector";
 import type { IActivityContext } from "./collection";
 import type { IActivityBatch, IBehaviorEvent } from "./contracts";
+import type { IFocusTarget, IFocusTime } from "./focus/contracts";
 
 describe("Activity browser observations", () => {
   let originals: (PropertyDescriptor | undefined)[];
@@ -13,6 +14,9 @@ describe("Activity browser observations", () => {
   let tasks: ((context: IActivityContext) => Promise<void>)[];
   let written: IActivityBatch[];
   let associations: number[];
+  let focusedTarget: IFocusTarget | null;
+  const currentFocus = () => focusedTarget;
+  let focusChanges: { target: IFocusTarget | null; time: IFocusTime }[];
   const time = (at: number) => ({ at, monotonic: at });
   const tab = (
     id: number,
@@ -59,6 +63,8 @@ describe("Activity browser observations", () => {
     tasks = [];
     written = [];
     associations = [];
+    focusedTarget = null;
+    focusChanges = [];
     context = {
       control: { dataEpoch: "epoch", collectionRevision: 1 },
       session: { runtimeSessionId: "session", workerRunId: "worker" },
@@ -87,6 +93,18 @@ describe("Activity browser observations", () => {
           },
         },
         repository: {
+          getFocusState: async () =>
+            focusedTarget && { current: focusedTarget },
+          observeFocus: async (
+            _token: unknown,
+            _session: unknown,
+            target: IFocusTarget | null,
+            time: IFocusTime
+          ) => {
+            focusedTarget = target;
+            focusChanges.push({ target, time });
+            return { current: target };
+          },
           write: async (_token: unknown, batch: IActivityBatch) => {
             written.push(batch);
             return { status: "written" };
@@ -106,6 +124,41 @@ describe("Activity browser observations", () => {
       async () => tabs.get(1)!
     );
     collector.setFocusedWindow(1);
+  });
+
+  it("preserves durable focus through a background excluded activation and closes it after memory recovery", async () => {
+    collector.activated({ tabId: 1, windowId: 1 }, time(100));
+    await flush();
+    assert.strictEqual(currentFocus()?.tabId, 1);
+    tabs.set(3, tab(3, { incognito: true, windowId: 2 }));
+    collector.activated({ tabId: 3, windowId: 2 }, time(200));
+    await flush();
+    assert.strictEqual(currentFocus()?.tabId, 1);
+    collector.reset();
+    collector.removed(2, time(250));
+    await flush();
+    assert.strictEqual(currentFocus()?.tabId, 1);
+    collector.removed(1, time(300));
+    await flush();
+    assert.strictEqual(focusedTarget, null);
+    assert.strictEqual(focusChanges[focusChanges.length - 1].time.at, 300);
+  });
+
+  it("records excluded-page and replacement boundaries in the durable tracker", async () => {
+    collector.activated({ tabId: 1, windowId: 1 }, time(100));
+    await flush();
+    const excluded = tab(1, { active: true, url: "chrome://settings" });
+    collector.updated(1, { url: excluded.url }, excluded, time(200));
+    await flush();
+    assert.strictEqual(focusedTarget, null);
+    collector.activated({ tabId: 2, windowId: 1 }, time(300));
+    await flush();
+    collector.reset();
+    tabs.set(5, tab(5, { url: tabs.get(2)!.url }));
+    collector.replaced(5, 2, time(400));
+    await flush();
+    assert.strictEqual(currentFocus()?.tabId, 5);
+    assert.strictEqual(currentFocus()?.tabKey, "tab-2");
   });
 
   it("records real activation IDs, bounded page metadata and unknown SPA navigation kind", async () => {

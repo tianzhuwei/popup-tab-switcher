@@ -1,9 +1,18 @@
 import * as historyStorage from "./history/storage";
+import { advanceFocus, pauseFocus } from "./focus/policy";
+import { persistFocusUpdate } from "./focus/storage";
+import type {
+  IFocusLedger,
+  IFocusSession,
+  IFocusTarget,
+  IFocusTime,
+} from "./focus/contracts";
 import { readBrowsingStatistics } from "./statistics/storage";
 import type {
   IBrowsingStatistics,
   IBrowsingStatisticsRequest,
   IStatisticsHistoryAccess,
+  IStatisticsFocusContext,
 } from "./statistics/contracts";
 import type {
   IHistoryImportState,
@@ -99,14 +108,90 @@ export class ActivityRepository {
 
   async getBrowsingStatistics(
     request: IBrowsingStatisticsRequest,
-    history: IStatisticsHistoryAccess
+    history: IStatisticsHistoryAccess,
+    focus?: IStatisticsFocusContext | null
   ): Promise<IBrowsingStatistics> {
     return readBrowsingStatistics(
       await this.connection(),
       request,
       this.now(),
-      history
+      history,
+      focus
     );
+  }
+
+  async getFocusState(): Promise<IFocusLedger | null> {
+    return (
+      ((await (await this.connection()).get("meta", "focusLedger")) as
+        | IFocusLedger
+        | undefined) || null
+    );
+  }
+
+  async observeFocus(
+    token: ICollectionToken,
+    session: IFocusSession,
+    target: IFocusTarget | null,
+    time: IFocusTime
+  ): Promise<IFocusLedger | null> {
+    // Detach observations from callers before the first asynchronous boundary.
+    token = {
+      dataEpoch: token.dataEpoch,
+      collectionRevision: token.collectionRevision,
+    };
+    session = {
+      runtimeSessionId: session.runtimeSessionId,
+      workerRunId: session.workerRunId,
+    };
+    target = target && { ...target };
+    time = { ...time };
+    const db = await this.connection();
+    const tx = db.transaction(ALL_ACTIVITY_STORES, "readwrite");
+    void tx.done.catch(() => {});
+    try {
+      const control = (await tx
+        .objectStore("meta")
+        .get("control")) as IActivityControl;
+      if (tokenStatus(control, token)) {
+        await tx.done;
+        return null;
+      }
+      const previous =
+        ((await tx.objectStore("meta").get("focusLedger")) as
+          | IFocusLedger
+          | undefined) || null;
+      const update = advanceFocus(
+        previous,
+        token,
+        session,
+        target,
+        time,
+        uuid(),
+        this.now()
+      );
+      if (!update) {
+        await tx.done;
+        return null;
+      }
+      const inserted = await persistFocusUpdate(
+        tx,
+        control,
+        previous,
+        update,
+        this.limits,
+        this.now(),
+        updateProducer
+      );
+      await tx.done;
+      if (inserted)
+        await this.runMaintenance().catch((error) => {
+          this.maintenanceFailure = storageError(error);
+        });
+      return update.ledger;
+    } catch (error) {
+      await abortTransaction(tx);
+      throw storageError(error);
+    }
   }
 
   private async connection(): Promise<ActivityDatabase> {
@@ -256,21 +341,77 @@ export class ActivityRepository {
 
   async setCollectionEnabled(enabled: boolean): Promise<IActivityControl> {
     const db = await this.connection();
-    const tx = db.transaction("meta", "readwrite");
+    const tx = db.transaction(ALL_ACTIVITY_STORES, "readwrite");
     void tx.done.catch(() => {});
+    let expected: ICollectionToken | undefined;
     try {
-      const control = (await tx.store.get("control")) as IActivityControl;
+      const control = (await tx
+        .objectStore("meta")
+        .get("control")) as IActivityControl;
+      expected = {
+        dataEpoch: control.dataEpoch,
+        collectionRevision: control.collectionRevision,
+      };
+      let inserted = false;
       if (control.collectionEnabled !== enabled) {
+        const focus = (await tx.objectStore("meta").get("focusLedger")) as
+          | IFocusLedger
+          | undefined;
+        if (
+          !enabled &&
+          focus?.dataEpoch === control.dataEpoch &&
+          focus.current
+        ) {
+          inserted = await persistFocusUpdate(
+            tx,
+            control,
+            focus,
+            pauseFocus(focus, this.now()),
+            this.limits,
+            this.now(),
+            updateProducer
+          );
+        }
         control.collectionEnabled = enabled;
         control.collectionRevision++;
         control.updatedAt = this.now();
-        await tx.store.put(control);
+        await tx.objectStore("meta").put(control);
       }
       await tx.done;
+      if (inserted)
+        await this.runMaintenance().catch((error) => {
+          this.maintenanceFailure = storageError(error);
+        });
       return control;
     } catch (error) {
       await abortTransaction(tx);
-      throw storageError(error);
+      const failure = storageError(error);
+      if (enabled || failure.code !== "capacity" || !expected) throw failure;
+      // A full logical budget must not prevent stopping collection. The failed
+      // transaction left the confirmed prefix in its original ledger. Preserve
+      // that evidence, revoke its live lease via the revision, and seal it on
+      // a later successful observation after collection resumes.
+      const stopping = db.transaction("meta", "readwrite");
+      void stopping.done.catch(() => {});
+      try {
+        const control = (await stopping.store.get(
+          "control"
+        )) as IActivityControl;
+        if (
+          control.dataEpoch !== expected.dataEpoch ||
+          control.collectionRevision !== expected.collectionRevision
+        )
+          throw new ActivityStorageError("conflict");
+        control.collectionEnabled = false;
+        control.collectionRevision++;
+        control.updatedAt = this.now();
+        await stopping.store.put(control);
+        await stopping.done;
+        return control;
+      } catch (stopError) {
+        await abortTransaction(stopping);
+        throw storageError(stopError);
+      }
     }
   }
 

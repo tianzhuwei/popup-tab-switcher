@@ -3,6 +3,7 @@ import type {
   IHistoryPageSummary,
   IHistoryVisit,
 } from "./history/contracts";
+import type { IFocusLedger } from "./focus/contracts";
 
 /** Local learning records. None of these contracts contain credentials or URLs. */
 export interface ICollectionToken {
@@ -34,7 +35,8 @@ export interface IBehaviorEvent extends IActivityRecord {
     | "closed"
     | "replaced"
     | "window_focus"
-    | "window_blur";
+    | "window_blur"
+    | "focus_interval";
   runtimeSessionId: string;
   workerRunId: string;
   producerId: string;
@@ -366,6 +368,7 @@ export interface IIdentityRecord {
 }
 
 export type ActivityMeta =
+  | IFocusLedger
   | IActivityControl
   | IIdentityRecord
   | IProducerState

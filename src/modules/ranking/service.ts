@@ -222,7 +222,7 @@ const relations = new TabRelations();
 const usage = new Map<string, IDomainUsage>();
 const cache = new Map<string, ICachedRanking>();
 
-export function initSmartRanking(): void {
+export function initSmartRanking(allowStartupPrefetch?: () => boolean): void {
   void initialize().catch(() => {});
   chrome.tabs.onCreated.addListener((tab) => {
     queueObservation(() => relations.update(tab));
@@ -265,7 +265,7 @@ export function initSmartRanking(): void {
     persistCache();
     scheduleSmartRanking();
   });
-  scheduleSmartRanking();
+  scheduleSmartRanking(allowStartupPrefetch);
 }
 
 function initialize(): Promise<void> {
@@ -816,7 +816,7 @@ function getCachedPrediction(
   if (!reason) return prediction;
 }
 
-export function scheduleSmartRanking(): void {
+export function scheduleSmartRanking(allow?: () => boolean): void {
   readiness.prefetchScheduled++;
   if (timer !== undefined) {
     readiness.prefetchDebounced++;
@@ -824,17 +824,23 @@ export function scheduleSmartRanking(): void {
   }
   timer = setTimeout(() => {
     timer = undefined;
-    void refreshRanking();
+    void refreshRanking(allow);
   }, PREFETCH_DWELL);
 }
 
-async function refreshRanking(): Promise<void> {
+async function refreshRanking(allow?: () => boolean): Promise<void> {
   const requestedLearningRevision = learningDataRevision;
   try {
     await initialize();
     await observationQueue;
   } catch {
     countPrefetchSkip("error");
+    return;
+  }
+  // An alarm may wake this worker only to checkpoint local browsing time.
+  // Evaluate after initialization so the wake event can establish ownership.
+  if (allow && !allow()) {
+    countPrefetchSkip("context_changed");
     return;
   }
   if (

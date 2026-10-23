@@ -8,6 +8,7 @@ import {
   IBrowsingStatisticsRequest,
   IBrowsingStatistics,
   IStatisticsHistoryAccess,
+  IStatisticsFocusContext,
   IStatisticsMessages,
   IStatisticsResponses,
 } from "./contracts";
@@ -15,11 +16,13 @@ import {
 interface IStatisticsRepository {
   getBrowsingStatistics(
     request: IBrowsingStatisticsRequest,
-    history: IStatisticsHistoryAccess
+    history: IStatisticsHistoryAccess,
+    focus?: IStatisticsFocusContext | null
   ): Promise<IBrowsingStatistics>;
   getControl(): Promise<{ dataEpoch: string }>;
 }
 interface IOptions {
+  prepareFocus?: () => Promise<IStatisticsFocusContext | null>;
   load?: () => Promise<{ repository: IStatisticsRepository } | null>;
   learningStatus?: () => Promise<
     Pick<ILearningStatus, "dataEpoch" | "options" | "historyPermission">
@@ -53,6 +56,11 @@ export function createStatisticsHandlers(
       try {
         const normalized = validateRequest(request);
         const status = await learningStatus();
+        // Reconcile actual foreground ownership before the readonly snapshot.
+        // Missing context suppresses live tails, but completed evidence remains readable.
+        const focus = await Promise.resolve()
+          .then(() => options.prepareFocus?.() ?? null)
+          .catch(() => null);
         const services = await load();
         if (!services) throw new ActivityStorageError("unavailable");
         const value = await services.repository.getBrowsingStatistics(
@@ -60,7 +68,8 @@ export function createStatisticsHandlers(
           {
             enabled: status.options.historyImport,
             permission: status.historyPermission,
-          }
+          },
+          focus
         );
         const after = await learningStatus();
         const control = await services.repository.getControl();

@@ -33,6 +33,11 @@ import {
 import { getLearningCoordinator } from "../modules/activity/learning-service";
 import { initActivityCollection } from "../modules/activity/collection";
 import { initActivityCollector } from "../modules/activity/collector";
+import {
+  initActivityFocus,
+  isActivityFocusCheckpointWake,
+  prepareStatisticsFocus,
+} from "../modules/activity/focus/observer";
 import { interruptPendingInferences } from "../modules/activity/inference-recorder";
 import {
   recoverDecisionRecords,
@@ -59,14 +64,16 @@ initActivityCollection({
 // Wake listeners must be registered before any asynchronous settings work.
 getLearningCoordinator().initializeListeners();
 initTabPreviews();
-initSmartRanking();
+initSmartRanking(() => !isActivityFocusCheckpointWake());
 initPinchGestures();
 initListeners();
 // Learning writes never delay existing listeners or popup operations.
 initActivityCollector();
+initActivityFocus();
 // Local collection/import begins only after ranking's pending-clear recovery.
 void getSmartRankingSettings()
   .then(() => getLearningCoordinator().initialize())
+  .then(() => prepareStatisticsFocus())
   .catch(() => log("[Local learning initialization unavailable]"));
 
 function initListeners() {

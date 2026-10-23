@@ -28,7 +28,8 @@ describe("Browsing statistics capability", () => {
   let repository: {
     getBrowsingStatistics: (
       request: IBrowsingStatisticsRequest,
-      history: { enabled: boolean; permission: boolean }
+      history: { enabled: boolean; permission: boolean },
+      focus?: import("./contracts").IStatisticsFocusContext | null
     ) => Promise<IBrowsingStatistics>;
     getControl: () => Promise<{ dataEpoch: string }>;
   };
@@ -88,6 +89,53 @@ describe("Browsing statistics capability", () => {
         };
       },
     });
+  });
+
+  it("prepares actual foreground ownership before querying and passes only backend context", async () => {
+    const context = {
+      dataEpoch: "epoch",
+      collectionRevision: 1,
+      runtimeSessionId: "session",
+    };
+    const calls: string[] = [];
+    repository.getBrowsingStatistics = async (_request, _history, focus) => {
+      calls.push("read");
+      assert.deepStrictEqual(focus, context);
+      return value;
+    };
+    handlers = createStatisticsHandlers({
+      load: async () => ({ repository }),
+      learningStatus: async () => ({
+        dataEpoch: "epoch",
+        options: { localCollection: false, historyImport: false },
+        historyPermission: false,
+      }),
+      prepareFocus: async () => {
+        calls.push("prepare");
+        return context;
+      },
+    });
+    assert.deepStrictEqual(await request(), { ok: true, value });
+    assert.deepStrictEqual(calls, ["prepare", "read"]);
+  });
+
+  it("reads completed evidence when foreground reconciliation is unavailable", async () => {
+    repository.getBrowsingStatistics = async (_request, _history, focus) => {
+      assert.strictEqual(focus, null);
+      return value;
+    };
+    handlers = createStatisticsHandlers({
+      load: async () => ({ repository }),
+      learningStatus: async () => ({
+        dataEpoch: "epoch",
+        options: { localCollection: false, historyImport: false },
+        historyPermission: false,
+      }),
+      prepareFocus: async () => {
+        throw new Error("foreground unavailable");
+      },
+    });
+    assert.deepStrictEqual(await request(), { ok: true, value });
   });
 
   it("allows only exact own top-level options routes", async () => {

@@ -1,5 +1,6 @@
 import type { ActivityDatabase, IActivityDatabase } from "../database";
 import type { IActivityControl, IActivityUsage } from "../contracts";
+import type { IFocusLedger } from "../focus/contracts";
 import type { IHistoryImportState } from "../history/contracts";
 import {
   aggregateBrowsingStatistics,
@@ -11,6 +12,7 @@ import type {
   IBrowsingStatistics,
   IBrowsingStatisticsRequest,
   IStatisticsHistoryAccess,
+  IStatisticsFocusContext,
 } from "./contracts";
 
 /** A single bounded readonly snapshot; no maintenance or collection side effects. */
@@ -18,7 +20,8 @@ export async function readBrowsingStatistics(
   db: ActivityDatabase,
   request: IBrowsingStatisticsRequest,
   asOf: number,
-  history: IStatisticsHistoryAccess
+  history: IStatisticsHistoryAccess,
+  focusContext?: IStatisticsFocusContext | null
 ): Promise<IBrowsingStatistics> {
   const { from, to } = statisticsWindow(request, asOf);
   const tx = db.transaction([
@@ -37,6 +40,11 @@ export async function readBrowsingStatistics(
     const state = (await tx.objectStore("meta").get("historyImport")) as
       | IHistoryImportState
       | undefined;
+    const focusLedger = (await tx.objectStore("meta").get("focusLedger")) as
+      | IFocusLedger
+      | undefined;
+    // Durations ending exactly at asOf contain evidence before the endpoint.
+    const eventRange = to > from ? IDBKeyRange.bound(from, to) : null;
     const range = to > from ? IDBKeyRange.bound(from, to, false, true) : null;
     const events: IActivityDatabase["events"]["value"][] = [];
     const visits: IActivityDatabase["historyVisits"]["value"][] = [];
@@ -45,7 +53,7 @@ export async function readBrowsingStatistics(
       let cursor = await tx
         .objectStore("events")
         .index("occurredAt")
-        .openCursor(range, "prev");
+        .openCursor(eventRange!, "prev");
       while (cursor && events.length < STATISTICS_SCAN_LIMIT) {
         events.push(cursor.value);
         cursor = await cursor.continue();
@@ -90,6 +98,8 @@ export async function readBrowsingStatistics(
     return aggregateBrowsingStatistics(
       {
         control,
+        focusLedger,
+        focusContext,
         events,
         visits,
         pages: pages.slice(0, STATISTICS_METADATA_LIMIT),

@@ -9,6 +9,13 @@ export interface IStatisticsHistoryAccess {
   permission: boolean;
 }
 
+/** Backend observation context; never supplied by a UI request. */
+export interface IStatisticsFocusContext {
+  dataEpoch: string;
+  collectionRevision: number;
+  runtimeSessionId: string;
+}
+
 export interface IBrowsingMetrics {
   activations: number;
   historyVisits: number | null;

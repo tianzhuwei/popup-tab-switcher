@@ -8,6 +8,7 @@ import * as diagnostics from "../modules/activity/diagnostics/contracts";
 import * as learning from "../modules/activity/learning-contracts";
 import * as statistics from "../modules/activity/statistics/contracts";
 import { createStatisticsHandlers } from "../modules/activity/statistics/handlers";
+import { prepareStatisticsFocus } from "../modules/activity/focus/observer";
 import { createLearningHandlers } from "../modules/activity/learning-handlers";
 import { getSmartRankingReadinessStatus } from "../modules/ranking/service";
 import { handleMessage } from "../platform/messaging/dispatcher";
@@ -84,6 +85,6 @@ export function createBackgroundMessageHandlers(): Partial<IBackgroundHandlers> 
     ...activityHandlers,
     ...diagnosticsHandlers,
     ...createLearningHandlers(undefined, getSmartRankingReadinessStatus),
-    ...createStatisticsHandlers(),
+    ...createStatisticsHandlers({ prepareFocus: prepareStatisticsFocus }),
   };
 }
