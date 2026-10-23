@@ -14,12 +14,6 @@ export function QuickSettings(props: ISettingsControlProps) {
   const [error, setError] = createSignal("");
   return (
     <div class={styles.form}>
-      <div class={styles.quickTheme}>
-        <i class={styles.iconInLabel} aria-hidden="true">
-          brightness_6
-        </i>
-        Theme
-      </div>
       <ThemeControl {...props} />
       <TabPreviewControl {...props} />
       <SettingsToggle

@@ -537,3 +537,12 @@ Chrome 手动验收：待用户／用户反馈／已通过
 - 产物为 `/private/tmp/tabpop-options-20261023.5.fDNyZl/extension`。七个 JS 入口语法与 HTML 资源引用核对通过；manifest 相比 .4 仅递增 version 并新增 options_ui，保留原身份与权限。
 - 已自动更新原 TabPop：新增 options/index.html、options/index.js、options/index.js.LICENSE.txt，替换 background.js、settings/index.html、settings/index.js、manifest.json；共 25 文件逐一 SHA-256 匹配。未删除既有安装文件，没有触碰浏览器存储，原 ID `meonejnmljcnoodabklmloagmnmcmlam` 保留。
 - content.js、pinch-gesture.js、preview/index.js、diagnostics/index.js 与 .4 安装逐字节不变。依赖与 API Key 未修改。Chrome 重载与手动验收由用户执行，完成后再推进 S3／S4。
+
+
+## S2.1：配置选项同行与卡片对齐（2026-10-23，开发完成待安装）
+
+- 用户要求 Theme 标题和选项同行，并修正 Preferences 两列底部不齐。复用原控件与设置字段，只调整布局。
+- Theme 在快捷页和完整页统一同行；Popup position 同行。Preferences 改为配对卡片行，尺寸参数独立 Layout，Text scrolling 跨列，窄屏自然切回单列。
+- 源码／production 版本 20261023.6。源码与测试类型检查、七入口语法、HTML 引用、25 文件集合和 manifest 身份检查通过；同名数字／开关控件的参数与处理逻辑一致。未新增或运行完整测试集。
+- Codex 内置浏览器仅加载合成 API fixture，检查浅暗主题、380px 工具栏／360px 完整页，选择器同行；桌面两对卡片底边一致，预览开关展开附加行后保持对齐，无桌面水平溢出。未操作 Chrome 或访问真实 Key、浏览数据及模型。
+- 相比 .5 仅 options/index.js、settings/index.js、manifest.json 变化，其余 22 文件逐字节不变；安装和提交待本批完成后登记。

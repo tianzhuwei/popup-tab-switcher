@@ -40,9 +40,13 @@ function Section(props: {
   icon: string;
   title: string;
   children: JSX.Element;
+  wide?: boolean;
 }) {
   return (
-    <section class={styles.section}>
+    <section
+      class={styles.section}
+      classList={{ [styles.section_wide]: props.wide }}
+    >
       <div class={styles.section__header}>
         <i class={styles.iconInLabel} aria-hidden="true">
           {props.icon}
@@ -54,8 +58,15 @@ function Section(props: {
   );
 }
 
-function Row(props: { children: JSX.Element }) {
-  return <div class={styles.settings__row}>{props.children}</div>;
+function Row(props: { children: JSX.Element; choice?: boolean }) {
+  return (
+    <div
+      class={styles.settings__row}
+      classList={{ [styles.choiceRow]: props.choice }}
+    >
+      {props.children}
+    </div>
+  );
 }
 
 export function SettingsForm(props: IProps) {
@@ -88,26 +99,30 @@ export function SettingsForm(props: IProps) {
           />
         </Show>
         <div class={styles.preferencesGrid}>
-          <div class={styles.preferencesColumn}>
-            <Section icon="brightness_6" title="Theme">
+          <section
+            class={styles.section}
+            classList={{ [styles.section_wide]: true }}
+            aria-label="Theme"
+          >
+            <div class={styles.section__body}>
               <ThemeControl {...props} />
-            </Section>
-            <Section icon="straighten" title="Appearance">
-              <SettingsToggle
-                {...props}
-                setting="isVisualEffectsEnabled"
-                icon="blur_on"
-                label="Visual effects"
-                title="Frosted glass and short animations. Uses more graphics resources while open."
-              />
-              <Row>
-                <span class={styles.settings__label}>
-                  <i class={styles.iconInLabel} aria-hidden="true">
-                    open_with
-                  </i>
-                  Popup position
-                </span>
-              </Row>
+            </div>
+          </section>
+          <Section icon="straighten" title="Appearance">
+            <SettingsToggle
+              {...props}
+              setting="isVisualEffectsEnabled"
+              icon="blur_on"
+              label="Visual effects"
+              title="Frosted glass and short animations. Uses more graphics resources while open."
+            />
+            <Row choice>
+              <span class={styles.settings__label}>
+                <i class={styles.iconInLabel} aria-hidden="true">
+                  open_with
+                </i>
+                Popup position
+              </span>
               <div
                 class={styles.segmented}
                 role="group"
@@ -141,98 +156,100 @@ export function SettingsForm(props: IProps) {
                   )}
                 </For>
               </div>
-              <NumberSetting
-                {...props}
-                setting="popupWidth"
-                label="Popup width"
-                icon="border_horizontal"
-                suffix="px"
-                min={200}
-              />
-              <NumberSetting
-                {...props}
-                setting="tabHeight"
-                label="Tab height"
-                icon="format_line_spacing"
-                suffix="px"
-                min={getMinimumTabHeight(props.store.settings)}
-                max={Math.max(10000, getMinimumTabHeight(props.store.settings))}
-              />
-              <NumberSetting
-                {...props}
-                setting="numberOfTabsToShow"
-                label="Max number of tabs"
-                icon="format_list_numbered"
-                integer={true}
-              />
-              <NumberSetting
-                {...props}
-                setting="fontSize"
-                label="Font size"
-                icon="format_size"
-                suffix="px"
-                min={8}
-              />
-              <NumberSetting
-                {...props}
-                setting="iconSize"
-                label="Icon size"
-                icon="crop_original"
-                suffix="px"
-                min={8}
-              />
-              <NumberSetting
-                {...props}
-                setting="opacity"
-                label="Opacity"
-                icon="opacity"
-                suffix="%"
-                min={0}
-                max={100}
-              />
-            </Section>
-          </div>
-          <div class={styles.preferencesColumn}>
-            <Section icon="tune" title="Behavior">
+            </Row>
+            <NumberSetting
+              {...props}
+              setting="fontSize"
+              label="Font size"
+              icon="format_size"
+              suffix="px"
+              min={8}
+            />
+            <NumberSetting
+              {...props}
+              setting="iconSize"
+              label="Icon size"
+              icon="crop_original"
+              suffix="px"
+              min={8}
+            />
+            <NumberSetting
+              {...props}
+              setting="opacity"
+              label="Opacity"
+              icon="opacity"
+              suffix="%"
+              min={0}
+              max={100}
+            />
+          </Section>
+          <Section icon="tune" title="Behavior">
+            <SettingsToggle
+              {...props}
+              setting="isSwitchingToPreviouslyUsedTab"
+              icon="low_priority"
+              label="Switch to a previously used tab"
+            />
+            <SettingsToggle
+              {...props}
+              setting="isStayingOpen"
+              icon="flip_to_front"
+              label="Stay open"
+            />
+            <PinchGestureControl {...props} />
+            <SettingsToggle
+              {...props}
+              setting="isHoverSelectingTab"
+              icon="mouse"
+              label="Hover selects tab"
+            />
+            <SettingsToggle
+              {...props}
+              setting="isShowingTabsFromAllWindows"
+              icon="select_all"
+              label="Show tabs from all windows"
+            />
+          </Section>
+          <Section icon="view_quilt" title="Layout">
+            <NumberSetting
+              {...props}
+              setting="popupWidth"
+              label="Popup width"
+              icon="border_horizontal"
+              suffix="px"
+              min={200}
+            />
+            <NumberSetting
+              {...props}
+              setting="tabHeight"
+              label="Tab height"
+              icon="format_line_spacing"
+              suffix="px"
+              min={getMinimumTabHeight(props.store.settings)}
+              max={Math.max(10000, getMinimumTabHeight(props.store.settings))}
+            />
+            <NumberSetting
+              {...props}
+              setting="numberOfTabsToShow"
+              label="Max number of tabs"
+              icon="format_list_numbered"
+              integer={true}
+            />
+          </Section>
+          <Section icon="image" title="Previews">
+            <TabPreviewControl {...props} />
+            <Show when={props.store.settings.isTabPreviewEnabled}>
               <SettingsToggle
                 {...props}
-                setting="isSwitchingToPreviouslyUsedTab"
-                icon="low_priority"
-                label="Switch to a previously used tab"
+                setting="isTabPreviewAutoEnabled"
+                icon="image"
+                label="Auto previews"
+                title="Automatically preview the selected tab. Turn off to preview only when hovering the website icon; screenshots remain cached."
               />
-              <SettingsToggle
-                {...props}
-                setting="isStayingOpen"
-                icon="flip_to_front"
-                label="Stay open"
-              />
-              <PinchGestureControl {...props} />
-              <SettingsToggle
-                {...props}
-                setting="isHoverSelectingTab"
-                icon="mouse"
-                label="Hover selects tab"
-              />
-              <SettingsToggle
-                {...props}
-                setting="isShowingTabsFromAllWindows"
-                icon="select_all"
-                label="Show tabs from all windows"
-              />
-            </Section>
-            <Section icon="image" title="Previews">
-              <TabPreviewControl {...props} />
-              <Show when={props.store.settings.isTabPreviewEnabled}>
-                <SettingsToggle
-                  {...props}
-                  setting="isTabPreviewAutoEnabled"
-                  icon="image"
-                  label="Auto previews"
-                  title="Automatically preview the selected tab. Turn off to preview only when hovering the website icon; screenshots remain cached."
-                />
-              </Show>
-            </Section>
-            <Section icon="timer" title="Text scrolling">
+            </Show>
+          </Section>
+          <Section icon="timer" title="Text scrolling" wide>
+            <div class={styles.pairedControls}>
               <NumberSetting
                 {...props}
                 setting="textScrollDelay"
@@ -248,8 +265,8 @@ export function SettingsForm(props: IProps) {
                 suffix="%"
                 scale={100}
               />
-            </Section>
-          </div>
+            </div>
+          </Section>
         </div>
       </div>
       <div hidden={props.section !== "smart-ranking"}>

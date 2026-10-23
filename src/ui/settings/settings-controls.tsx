@@ -26,33 +26,44 @@ export function ThemeControl(props: ISettingsControlProps) {
   const [error, setError] = createSignal("");
   return (
     <>
-      <div class={styles.segmented} role="group" aria-label="Theme">
-        <For each={themeOptions}>
-          {(option) => (
-            <button
-              type="button"
-              class={styles.segmented__option}
-              classList={{
-                [styles.segmented__option_active]:
-                  props.store.settings.themeMode === option.value,
-              }}
-              aria-pressed={props.store.settings.themeMode === option.value}
-              onClick={() => {
-                setError("");
-                void props
-                  .setSettingsOptions({ themeMode: option.value })
-                  .catch((error) => {
-                    setError(`Could not save theme: ${String(error)}`);
-                  });
-              }}
-            >
-              <i class={styles.segmented__icon} aria-hidden="true">
-                {option.icon}
-              </i>
-              {option.label}
-            </button>
-          )}
-        </For>
+      <div
+        class={styles.settings__row}
+        classList={{ [styles.choiceRow]: true }}
+      >
+        <span class={styles.settings__label}>
+          <i class={styles.iconInLabel} aria-hidden="true">
+            brightness_6
+          </i>
+          Theme
+        </span>
+        <div class={styles.segmented} role="group" aria-label="Theme">
+          <For each={themeOptions}>
+            {(option) => (
+              <button
+                type="button"
+                class={styles.segmented__option}
+                classList={{
+                  [styles.segmented__option_active]:
+                    props.store.settings.themeMode === option.value,
+                }}
+                aria-pressed={props.store.settings.themeMode === option.value}
+                onClick={() => {
+                  setError("");
+                  void props
+                    .setSettingsOptions({ themeMode: option.value })
+                    .catch((error) => {
+                      setError(`Could not save theme: ${String(error)}`);
+                    });
+                }}
+              >
+                <i class={styles.segmented__icon} aria-hidden="true">
+                  {option.icon}
+                </i>
+                {option.label}
+              </button>
+            )}
+          </For>
+        </div>
       </div>
       <ControlError message={error()} />
     </>

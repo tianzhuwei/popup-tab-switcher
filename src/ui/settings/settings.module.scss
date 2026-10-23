@@ -273,7 +273,7 @@
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 20px;
-  align-items: start;
+  align-items: stretch;
 }
 .form {
   min-width: 0;
@@ -292,6 +292,17 @@
 }
 .preferencesGrid .section {
   margin: 0;
+}
+.section_wide {
+  grid-column: 1 / -1;
+}
+.pairedControls {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 24px;
+}
+.pairedControls > .settings__row {
+  border-bottom: 0;
 }
 .section__header {
   display: flex;
@@ -348,7 +359,7 @@
   display: flex;
   gap: 3px;
   padding: 3px;
-  margin: 12px 0;
+  margin: 0;
   border: 1px solid var(--settings-border-color);
   border-radius: 10px;
   background: var(--settings-background-color);
@@ -379,6 +390,22 @@
 .segmented__icon {
   composes: materialIcon from global;
   font-size: 16px;
+}
+.choiceRow {
+  gap: 12px;
+}
+.choiceRow .settings__label {
+  flex: 1 0 auto;
+  white-space: nowrap;
+}
+.choiceRow .segmented {
+  flex: 0 1 258px;
+  min-width: 0;
+}
+.choiceRow .segmented__option {
+  padding: 7px 4px;
+  gap: 4px;
+  white-space: nowrap;
 }
 .resetRow {
   display: flex;
@@ -468,6 +495,19 @@
   .preferencesGrid {
     grid-template-columns: 1fr;
   }
+  .pairedControls {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+  .pairedControls > .settings__row:not(:last-child) {
+    border-bottom: 1px solid var(--settings-border-color);
+  }
+}
+@media (max-width: 480px) {
+  .page .choiceRow .iconInLabel,
+  .page .choiceRow .segmented__icon {
+    display: none;
+  }
 }
 @media (max-width: 760px) {
   .page {
@@ -506,18 +546,4 @@
   .settings *::after {
     transition: none !important;
   }
-}
-
-.quickTheme {
-  display: flex;
-  align-items: center;
-  margin-top: 4px;
-  font-size: 13px;
-}
-
-.preferencesColumn {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
 }
