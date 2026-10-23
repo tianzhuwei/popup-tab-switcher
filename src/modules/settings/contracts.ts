@@ -32,6 +32,7 @@ export interface ISettingsClient {
   reset(): Promise<void>;
   getSettingsObject(): Promise<ISettings>;
   preview?: () => void;
+  subscribe?: (listener: () => void) => () => void;
 }
 
 export enum SettingsMessage {

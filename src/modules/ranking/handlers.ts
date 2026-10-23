@@ -41,10 +41,18 @@ export const rankingHandlers: Partial<
 function isRankingSettingsSender(
   sender: chrome.runtime.MessageSender
 ): boolean {
+  if (
+    sender.id !== chrome.runtime.id ||
+    (sender.frameId !== undefined && sender.frameId !== 0)
+  )
+    return false;
+  const popup = chrome.runtime.getURL("settings/index.html");
+  const options = chrome.runtime.getURL("options/index.html");
   return (
-    sender.id === chrome.runtime.id &&
-    sender.url === chrome.runtime.getURL("settings/index.html") &&
-    (sender.frameId === undefined || sender.frameId === 0)
+    sender.url === popup ||
+    ["", "#preferences", "#smart-ranking", "#data"].some(
+      (hash) => sender.url === `${options}${hash}`
+    )
   );
 }
 

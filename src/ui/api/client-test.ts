@@ -3,6 +3,7 @@ import * as switcher from "./switcher";
 import * as tabs from "./tabs";
 import * as ranking from "./ranking";
 import * as previews from "./previews";
+import * as settings from "./settings";
 import { defaultSmartRankingConfig } from "../../modules/ranking/config";
 
 type MessageListener = (
@@ -83,6 +84,46 @@ describe("Feature API compatibility", () => {
       if (descriptor) Object.defineProperty(globalThis, name, descriptor);
       else Reflect.deleteProperty(globalThis, name);
     });
+  });
+
+  it("opens only supported options routes in an extension tab", async () => {
+    const opened: unknown[] = [];
+    Object.assign(chrome.runtime, {
+      getURL: (path: string) => `chrome-extension://test/${path}`,
+    });
+    Object.assign(chrome, {
+      tabs: {
+        create: (options: unknown) => {
+          opened.push(options);
+          return Promise.resolve({});
+        },
+      },
+    });
+    await settings.openOptionsPage();
+    await settings.openOptionsPage("smart-ranking");
+    await settings.openOptionsPage("data");
+    await settings.openOptionsPage("../other" as settings.OptionsSection);
+    assert.deepStrictEqual(
+      opened,
+      ["preferences", "smart-ranking", "data", "preferences"].map(
+        (section) => ({
+          active: true,
+          url: `chrome-extension://test/options/index.html#${section}`,
+        })
+      )
+    );
+  });
+
+  it("subscribes only to local settings and removes its listener", () => {
+    let calls = 0;
+    const dispose = settings.settingsClient.subscribe!(() => calls++);
+    const changed = [...storageListeners][0];
+    changed({ settings: {} }, "session");
+    changed({ smartRankingConfig: {} }, "local");
+    changed({ settings: {} }, "local");
+    assert.strictEqual(calls, 1);
+    dispose();
+    assert.strictEqual(storageListeners.size, 0);
   });
 
   it("preserves popup, prediction-update and preview request identities", async () => {

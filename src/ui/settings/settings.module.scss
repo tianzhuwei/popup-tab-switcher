@@ -1,291 +1,523 @@
-@use '../theme/variables' as *;
-@use '../theme/color-theme-builder' as *;
+@use "../theme/variables" as *;
+@use "../theme/color-theme-builder" as *;
 
-$settings-dark-background: #354157;
-$settings-dark-surface: #3c4961;
-$settings-dark-primary: #a4caff;
-$settings-dark-secondary: #d3c1f5;
-
+@mixin light-settings {
+  --settings-background-color: #f6fafd;
+  --settings-card-background: #fff;
+  --settings-sidebar-background: rgba(230, 241, 251, 0.76);
+  --settings-border-color: #dfe8ef;
+  --settings-text-primary: #233a4e;
+  --settings-text-secondary: #526b80;
+  --settings-accent-color: #287cb9;
+  --settings-row-hover: #edf4fa;
+  --settings-selected: #deedfb;
+  --settings-switch-off: #9cabb9;
+  --settings-error: #a43333;
+  color-scheme: light;
+}
+@mixin dark-settings {
+  --settings-background-color: #283848;
+  --settings-card-background: #304354;
+  --settings-sidebar-background: rgba(42, 61, 78, 0.9);
+  --settings-border-color: #4b6174;
+  --settings-text-primary: #eef7ff;
+  --settings-text-secondary: #bfd1e0;
+  --settings-accent-color: #add7fa;
+  --settings-row-hover: #3a5065;
+  --settings-selected: #405f7b;
+  --settings-switch-off: #637c93;
+  --settings-error: #ffb4ab;
+  color-scheme: dark;
+}
 :global {
-  // Theme variables live on :root so the body and container share them.
   :root {
-    --settings-background-color: #{$color-gray-50};
-    --settings-card-background: white;
-    --settings-border-color: #{$color-gray-200};
-    --settings-text-primary: #{$color-gray-800};
-    --settings-text-secondary: #{$color-gray-500};
-    --settings-accent-color: #{$color-blue-primary};
-    --settings-row-hover: #{$color-gray-100};
+    @include light-settings;
   }
-
-  // Dark overrides are applied by toggling this class on the root element.
   :root.theme-dark {
-    --settings-background-color: #{$settings-dark-background};
-    --settings-card-background: #{$settings-dark-surface};
-    --settings-border-color: rgba(176, 195, 240, 0.22);
-    --settings-text-primary: #e7ecfa;
-    --settings-text-secondary: #c0cbe2;
-    --settings-accent-color: #{$settings-dark-primary};
-    --settings-row-hover: #44516b;
+    @include dark-settings;
   }
-
-  html {
-    // Let the body's rounded corners show through.
-    background: transparent;
+  @media (prefers-color-scheme: dark) {
+    :root:not(.theme-light) {
+      @include dark-settings;
+    }
   }
-
   body {
     margin: 0;
-    user-select: none;
+    background: var(--settings-background-color);
+    color: var(--settings-text-primary);
+    font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  }
+  html[data-settings-layout="popup"] {
     width: 380px;
-    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell,
-      'Open Sans', 'Helvetica Neue', sans-serif;
-    // The body IS the visible panel — rounded corners here clip the entire
-    // popup surface including the four outer corners.
-    background-color: var(--settings-background-color);
-    border-radius: 12px;
+    overflow: hidden;
+    background: transparent;
+  }
+  html[data-settings-layout="popup"] body {
+    width: 380px;
     max-height: 600px;
-    overflow-y: auto;
+    border-radius: 14px;
     overflow-x: hidden;
+    overflow-y: auto;
+  }
+  html[data-settings-layout="page"] {
+    min-width: 360px;
   }
 }
-
-// The visible rounded layer that sits behind the four cards. Its corners
-// are rounded so the whole panel reads as one rounded surface.
 .settings {
-  // Let the body's border-radius handle clipping; no extra radius needed here.
-  color: var(--settings-text-primary);
-  padding-bottom: 8px;
-
-  $theme-light: (
-    'primary': $color-blue-primary,
-    'secondary': $color-blue-light,
-    'background': $color-gray-50,
-    'surface': white,
+  $light: (
+    "primary": #287cb9,
+    "secondary": #287cb9,
+    "background": #f6fafd,
+    "surface": #fff,
   );
-
-  $colors: get-theme-colors($theme-light);
-  @include theme-colors-as-custom-properties($colors);
-
+  @include theme-colors-as-custom-properties(get-theme-colors($light));
+  box-sizing: border-box;
+  color: var(--settings-text-primary);
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
+  [hidden] {
+    display: none !important;
+  }
+  button,
+  input,
+  select {
+    font: inherit;
+  }
+  button {
+    cursor: pointer;
+  }
+  button:disabled {
+    opacity: 0.55;
+    cursor: default;
+  }
+  button:focus-visible,
+  a:focus-visible {
+    outline: 2px solid var(--settings-accent-color);
+    outline-offset: 3px;
+  }
   &_dark {
-    $theme-dark: (
-      'primary': $settings-dark-primary,
-      'secondary': $settings-dark-secondary,
-      'background': $settings-dark-background,
-      'surface': $settings-dark-surface,
+    $dark: (
+      "primary": #add7fa,
+      "secondary": #add7fa,
+      "background": #283848,
+      "surface": #304354,
     );
-
-    $colors: get-theme-colors($theme-dark);
-    @include theme-colors-as-custom-properties($colors);
-
-    :global(.mdc-switch:not(.mdc-switch--checked)) {
-      :global(.mdc-switch__track) {
-        background-color: #91a3c3;
-        border-color: #91a3c3;
-        opacity: 0.6;
-      }
-
-      :global(.mdc-switch__thumb) {
-        background-color: #d9e3f6;
-        border-color: #d9e3f6;
-      }
-    }
-
-    .segmented__option_active {
-      background: linear-gradient(105deg, #a4caff, #b9c8fa 62%, #d3c1f5);
-      color: #233b60;
-    }
+    @include theme-colors-as-custom-properties(get-theme-colors($dark));
+  }
+  :global(.mdc-switch) {
+    width: 36px;
+    height: 20px;
+    flex: 0 0 36px;
+    margin: 0 2px;
+  }
+  :global(.mdc-switch__track) {
+    width: 36px;
+    height: 20px;
+    border: 0;
+    border-radius: 20px;
+    opacity: 1;
+  }
+  :global(.mdc-switch:not(.mdc-switch--checked) .mdc-switch__track) {
+    background: var(--settings-switch-off);
+  }
+  :global(.mdc-switch.mdc-switch--checked .mdc-switch__track) {
+    background: #287cb9;
+  }
+  :global(.mdc-switch__thumb-underlay) {
+    left: 3px;
+    top: 3px;
+    width: 14px;
+    height: 14px;
+  }
+  :global(.mdc-switch__thumb-underlay)::before,
+  :global(.mdc-switch__thumb-underlay)::after {
+    display: none;
+  }
+  :global(.mdc-switch__thumb) {
+    width: 14px;
+    height: 14px;
+    border: 0 !important;
+    background: #fff !important;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18);
+  }
+  :global(.mdc-switch--checked .mdc-switch__thumb-underlay) {
+    transform: translateX(16px);
+  }
+  :global(.mdc-switch__native-control) {
+    top: -10px;
+    left: -3px;
+    width: 36px;
+    height: 34px;
+  }
+  :global(.mdc-switch--checked .mdc-switch__native-control) {
+    transform: translateX(-16px);
+  }
+  :global(.mdc-switch):focus-within {
+    outline: 2px solid var(--settings-accent-color);
+    outline-offset: 4px;
+    border-radius: 20px;
+  }
+  :global(.mdc-switch):has(input:disabled) {
+    opacity: 0.55;
+  }
+  :global(.mdc-text-field) {
+    width: 126px;
+    flex: 0 0 126px;
+    height: 34px;
+    border-radius: 8px;
+    background: var(--settings-card-background);
+  }
+  :global(.mdc-text-field__input) {
+    font: inherit;
+    color: var(--settings-text-primary);
+    padding-left: 10px;
+    min-width: 0;
+  }
+  :global(.mdc-notched-outline__leading),
+  :global(.mdc-notched-outline__trailing) {
+    border-color: var(--settings-border-color);
   }
 }
-
-.settings__row {
-  composes: mdc-form-field from global;
-
+.page {
+  display: grid;
+  grid-template-columns: 232px minmax(0, 1fr);
+  min-height: 100vh;
+}
+.sidebar {
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  gap: 42px;
+  padding: 38px 18px 24px;
+  border-right: 1px solid var(--settings-border-color);
+  background: var(--settings-sidebar-background);
+}
+.brand {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 0 14px;
+  font-size: 24px;
+  letter-spacing: -0.6px;
+}
+.brandIcon {
+  composes: materialIcon from global;
+  font-size: 32px;
+  color: var(--settings-accent-color);
+}
+.sidebar nav {
+  display: grid;
+  gap: 8px;
+}
+.sidebar nav a {
+  display: flex;
+  align-items: center;
+  padding: 12px 14px;
+  border-radius: 10px;
+  color: var(--settings-text-secondary);
+  text-decoration: none;
+  font-weight: 500;
+}
+.sidebar nav a:hover {
+  background: var(--settings-row-hover);
+}
+.sidebar nav .navActive {
+  background: var(--settings-selected);
+  color: var(--settings-accent-color);
+}
+.localNote {
+  margin-top: auto;
+  padding: 0 14px;
+  display: flex;
+  align-items: center;
+  color: var(--settings-text-secondary);
+  font-size: 12px;
+}
+.content {
+  width: 100%;
+  max-width: 1260px;
+  padding: 46px clamp(24px, 4vw, 60px);
+  margin: 0 auto;
+  min-width: 0;
+}
+.pageHeader {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 12px 16px;
-  height: auto;
-  min-height: 48px;
-  background: var(--settings-card-background);
-  border-radius: 12px;
-  margin-bottom: 8px;
-  transition: background-color 0.15s ease, transform 0.1s ease;
-  border: 1px solid var(--settings-border-color);
-
-  &:hover {
-    background-color: var(--settings-row-hover);
-  }
-
-  // A row that only hosts the segmented theme control: no inner split.
-  &_segmented {
-    padding: 8px 16px;
-    justify-content: stretch;
-  }
+  flex-wrap: wrap;
+  gap: 16px;
+  margin-bottom: 32px;
 }
-
-// A subtle full-width row used for destructive/reset actions inside a section.
-.resetRow {
-  all: unset;
-  box-sizing: border-box;
+.pageHeader h1 {
+  font-size: 34px;
+  line-height: 1.2;
+  letter-spacing: -0.8px;
+  font-weight: 650;
+  margin: 0 0 10px;
+}
+.pageHeader p {
+  color: var(--settings-text-secondary);
+  margin: 0;
+  font-size: 15px;
+}
+.saveStatus {
+  color: var(--settings-text-secondary);
+  font-size: 12px;
+}
+.preferencesGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+  align-items: start;
+}
+.form {
+  min-width: 0;
+}
+.form p {
+  color: var(--settings-text-secondary);
+  line-height: 1.6;
+}
+.section {
+  border: 1px solid var(--settings-border-color);
+  border-radius: 14px;
+  overflow: hidden;
+  background: var(--settings-card-background);
+  min-width: 0;
+  margin-bottom: 20px;
+}
+.preferencesGrid .section {
+  margin: 0;
+}
+.section__header {
   display: flex;
   align-items: center;
-  width: 100%;
-  padding: 12px 16px;
-  margin-top: 4px;
-  min-height: 44px;
-  cursor: pointer;
-  border-radius: 8px;
-  border-top: 1px dashed var(--settings-border-color);
-  color: var(--settings-text-secondary);
+  padding: 18px 20px;
+  border-bottom: 1px solid var(--settings-border-color);
+}
+.section__title {
+  font-size: 16px;
+  line-height: 1.4;
+  font-weight: 650;
+  margin: 0;
+}
+.section__body {
+  padding: 6px 18px 14px;
+}
+.section__body > p {
   font-size: 13px;
-  font-weight: 500;
-  transition: background-color 0.15s ease, color 0.15s ease;
-
-  .iconInLabel {
-    color: var(--settings-text-secondary);
-    font-size: 18px;
-  }
-
-  &:hover {
-    background-color: var(--settings-row-hover);
-    color: var(--settings-text-primary);
-
-    .iconInLabel {
-      color: var(--settings-accent-color);
-    }
-  }
-
-  &__text {
-    flex: 1;
-  }
 }
-
-.iconInLabel {
-  composes: materialIcon from global;
-
-  margin-right: 12px;
-  color: var(--settings-accent-color);
-  font-size: 20px;
-  opacity: 0.9;
+.settings__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  min-height: 56px;
+  padding: 12px 2px;
+  border-bottom: 1px solid var(--settings-border-color);
 }
-
+.settings__row:last-child {
+  border-bottom: 0;
+}
+.settings__row[role="alert"] {
+  color: var(--settings-error);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
 .settings__label {
   cursor: pointer;
-  width: 100%;
   display: flex;
   align-items: center;
+  flex: 1;
+  min-width: 0;
   font-size: 14px;
-  font-weight: 500;
-  color: var(--settings-text-primary);
-  letter-spacing: -0.01em;
+  font-weight: 400;
 }
-
-// Collapsible section (second-level menu)
-.section {
-  margin-bottom: 8px;
-  background: var(--settings-card-background);
-  border: 1px solid var(--settings-border-color);
-  border-radius: 12px;
-  overflow: hidden;
-
-  &__header {
-    all: unset;
-    display: flex;
-    align-items: center;
-    width: 100%;
-    box-sizing: border-box;
-    padding: 12px 16px;
-    min-height: 48px;
-    cursor: pointer;
-    transition: background-color 0.15s ease;
-
-    &:hover {
-      background-color: var(--settings-row-hover);
-    }
-  }
-
-  &__title {
-    flex: 1;
-    min-width: 0;
-    font-size: 14px;
-    font-weight: 600;
-    color: var(--settings-text-primary);
-    letter-spacing: -0.01em;
-    white-space: nowrap;
-  }
-
-  &__chevron {
-    margin-right: 0;
-    transition: transform 0.2s ease;
-    color: var(--settings-text-secondary);
-  }
-
-  &_open &__chevron {
-    transform: rotate(180deg);
-  }
-
-  &__body {
-    padding: 4px 8px 8px;
-    border-top: 1px solid var(--settings-border-color);
-    // Bound section scrolling; the outer panel also scrolls when needed.
-    max-height: 320px;
-    overflow-y: auto;
-    overflow-x: hidden;
-
-    // Nested rows are flatter inside a group
-    .settings__row {
-      border: none;
-      background: transparent;
-      margin-bottom: 0;
-      border-radius: 8px;
-
-      &:hover {
-        background-color: var(--settings-row-hover);
-      }
-    }
-  }
+.iconInLabel {
+  composes: materialIcon from global;
+  color: var(--settings-text-secondary);
+  margin-right: 12px;
+  font-size: 20px;
+  flex: 0 0 20px;
 }
-
-// Segmented control for the theme mode (auto / light / dark)
 .segmented {
   display: flex;
-  gap: 2px;
-  padding: 2px;
-  width: 100%;
-  background: var(--settings-row-hover);
-  border-radius: 10px;
+  gap: 3px;
+  padding: 3px;
+  margin: 12px 0;
   border: 1px solid var(--settings-border-color);
-
-  &__option {
-    all: unset;
-    flex: 1;
+  border-radius: 10px;
+  background: var(--settings-background-color);
+}
+.segmented__option {
+  all: unset;
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 6px;
+  min-width: 0;
+  border-radius: 7px;
+  color: var(--settings-text-secondary);
+  font-size: 13px;
+  text-align: center;
+  cursor: pointer;
+}
+.segmented__option:hover {
+  background: var(--settings-row-hover);
+}
+.segmented__option_active {
+  background: var(--settings-selected);
+  color: var(--settings-accent-color);
+  box-shadow: 0 1px 3px rgba(23, 53, 78, 0.08);
+}
+.segmented__icon {
+  composes: materialIcon from global;
+  font-size: 16px;
+}
+.resetRow {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  padding: 14px 2px;
+  gap: 0;
+  min-height: 48px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--settings-text-primary);
+  text-align: left;
+  font: inherit;
+}
+.resetRow:hover {
+  background: var(--settings-row-hover);
+}
+.resetRow__text {
+  flex: 1;
+}
+.resetRow > .iconInLabel:last-child {
+  margin: 0;
+  font-size: 17px;
+}
+.popup {
+  padding: 20px 20px 10px;
+  user-select: none;
+  background: var(--settings-background-color);
+}
+.quickHeader {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 18px;
+}
+.quickHeader strong {
+  font-size: 22px;
+  font-weight: 650;
+  letter-spacing: -0.5px;
+}
+.quickHeader p {
+  color: var(--settings-text-secondary);
+  margin: 2px 0 0;
+  font-size: 12px;
+}
+.popup .settings__row {
+  min-height: 54px;
+}
+.popup .form > .resetRow {
+  border-top: 1px solid var(--settings-border-color);
+  margin-top: 8px;
+  border-radius: 0;
+}
+.error {
+  color: var(--settings-error);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.skipLink {
+  position: absolute;
+  top: -100px;
+  left: 16px;
+  background: var(--settings-card-background);
+  color: var(--settings-accent-color);
+  padding: 10px 18px;
+  z-index: 2;
+}
+.skipLink:focus {
+  top: 12px;
+}
+.loadError {
+  padding: 24px;
+}
+.loadError h1 {
+  font-size: 20px;
+}
+.loadError button {
+  border: 1px solid var(--settings-border-color);
+  background: var(--settings-card-background);
+  color: var(--settings-text-primary);
+  padding: 8px 16px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+@media (max-width: 1120px) {
+  .preferencesGrid {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 760px) {
+  .page {
+    display: block;
+  }
+  .sidebar {
+    position: static;
+    height: auto;
+    padding: 18px;
+    gap: 18px;
+    border-right: 0;
+    border-bottom: 1px solid var(--settings-border-color);
+  }
+  .sidebar nav {
     display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 4px;
-    padding: 6px 10px;
-    border-radius: 8px;
-    cursor: pointer;
-    font-size: 12px;
-    font-weight: 500;
-    color: var(--settings-text-secondary);
-    transition: background-color 0.15s ease, color 0.15s ease;
-    white-space: nowrap;
-
-    &:hover {
-      color: var(--settings-text-primary);
-    }
-
-    &_active {
-      background: var(--settings-card-background);
-      color: var(--settings-accent-color);
-      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
-    }
+    flex-wrap: wrap;
+    gap: 5px;
   }
-
-  &__icon {
-    composes: materialIcon from global;
-    font-size: 16px;
+  .sidebar nav a {
+    padding: 9px;
+    font-size: 13px;
   }
+  .localNote {
+    display: none;
+  }
+  .content {
+    padding: 28px 18px;
+  }
+  .pageHeader h1 {
+    font-size: 28px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .settings *,
+  .settings *::before,
+  .settings *::after {
+    transition: none !important;
+  }
+}
+
+.quickTheme {
+  display: flex;
+  align-items: center;
+  margin-top: 4px;
+  font-size: 13px;
+}
+
+.preferencesColumn {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
 }

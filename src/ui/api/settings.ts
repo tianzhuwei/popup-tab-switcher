@@ -39,6 +39,20 @@ export const settingsClient: ISettingsClient = {
     return getSettings();
   },
   preview: refreshSettingsPreview,
+  subscribe(listener) {
+    const onChanged = (
+      changes: { [key: string]: chrome.storage.StorageChange },
+      areaName: string
+    ) => {
+      if (
+        areaName === "local" &&
+        Object.prototype.hasOwnProperty.call(changes, "settings")
+      )
+        listener();
+    };
+    chrome.storage.onChanged.addListener(onChanged);
+    return () => chrome.storage.onChanged.removeListener(onChanged);
+  },
 };
 
 export async function getShortcutsBannerSeen(): Promise<boolean> {
@@ -63,5 +77,17 @@ export function openDiagnostics() {
   return chrome.tabs.create({
     active: true,
     url: chrome.runtime.getURL("diagnostics/index.html"),
+  });
+}
+
+export type OptionsSection = "preferences" | "smart-ranking" | "data";
+
+export function openOptionsPage(section: OptionsSection = "preferences") {
+  const route = ["preferences", "smart-ranking", "data"].includes(section)
+    ? section
+    : "preferences";
+  return chrome.tabs.create({
+    active: true,
+    url: `${chrome.runtime.getURL("options/index.html")}#${route}`,
   });
 }

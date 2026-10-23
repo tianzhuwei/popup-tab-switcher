@@ -29,6 +29,7 @@ type SettingsAction = "test" | "save" | "toggle";
 
 interface IProps {
   active: boolean;
+  compact?: boolean;
   onResetReady?: (target: ISettingsResetTarget) => void;
 }
 
@@ -55,6 +56,7 @@ export function SmartRankingSettings(props: IProps) {
   let savedConfig = { ...defaultSmartRankingConfig };
   let dirty = false;
   let statusPending = false;
+  let storageRefreshPending = false;
   let disposed = false;
   let settingsRevision = 0;
   let operationId = 0;
@@ -94,99 +96,106 @@ export function SmartRankingSettings(props: IProps) {
           onToggle={() => startAction("toggle")}
         />
       </div>
-      <div class={rankingStyles.field}>
-        <label for="smartRankingProvider">Provider</label>
-        <select
-          id="smartRankingProvider"
-          value={config().provider}
-          disabled={pending() || !loaded()}
-          onChange={(event) => {
-            const provider = event.currentTarget.value as RankingProvider;
-            updateConfig({
-              provider,
-              ...providers()[provider],
-            });
-          }}
-        >
-          <option value="bailian">Alibaba Cloud Bailian</option>
-          <option value="jev">Jev (Typesafe)</option>
-        </select>
-      </div>
-      <div class={rankingStyles.field}>
-        <label for="smartRankingEndpoint">System One endpoint</label>
-        <input
-          id="smartRankingEndpoint"
-          type="url"
-          value={config().endpoint}
-          disabled={pending() || !loaded()}
-          spellcheck={false}
-          autocomplete="off"
-          onInput={(event) =>
-            updateConfig({ endpoint: event.currentTarget.value })
-          }
-        />
-      </div>
-      <div class={rankingStyles.field}>
-        <label for="smartRankingApiKey">API Key</label>
-        <input
-          id="smartRankingApiKey"
-          type="password"
-          value={config().apiKey}
-          disabled={pending() || !loaded()}
-          autocomplete="off"
-          spellcheck={false}
-          onInput={(event) =>
-            updateConfig({ apiKey: event.currentTarget.value })
-          }
-        />
-      </div>
-      <p class={rankingStyles.note}>
-        When enabled, public tab titles, domains, local time and usage
-        statistics are sent to the selected provider. Screenshots and full URLs
-        are not sent. The API Key is stored locally. The switch applies
-        immediately using saved API settings. Save applies only to provider,
-        endpoint and API Key changes. Test sends a small sample request without
-        saving or enabling smart ranking.
-      </p>
-      <div class={rankingStyles.actions}>
-        <span class={rankingStyles.status} role="status" aria-live="polite">
-          {pending()
-            ? pendingAction() === "test"
-              ? "Testing…"
-              : pendingAction() === "save"
-              ? "Saving…"
-              : pendingAction() === "toggle"
-              ? "Updating…"
-              : "Loading…"
-            : testResult()
-            ? `${testResult()!.ok ? "Test passed" : "Test failed"}: ${
-                testResult()!.message
-              }${
-                testResult()!.elapsedMs !== undefined
-                  ? ` (${testResult()!.elapsedMs} ms)`
-                  : ""
-              }`
-            : status()}
-        </span>
-        <span class={rankingStyles.buttons}>
-          <button
-            type="button"
-            class={rankingStyles.save}
+      <Show when={!props.compact}>
+        <div class={rankingStyles.field}>
+          <label for="smartRankingProvider">Provider</label>
+          <select
+            id="smartRankingProvider"
+            value={config().provider}
             disabled={pending() || !loaded()}
-            on:click={() => startAction("test")}
+            onChange={(event) => {
+              const provider = event.currentTarget.value as RankingProvider;
+              updateConfig({
+                provider,
+                ...providers()[provider],
+              });
+            }}
           >
-            Test
-          </button>
-          <button
-            type="button"
-            class={rankingStyles.save}
+            <option value="bailian">Alibaba Cloud Bailian</option>
+            <option value="jev">Jev (Typesafe)</option>
+          </select>
+        </div>
+        <div class={rankingStyles.field}>
+          <label for="smartRankingEndpoint">System One endpoint</label>
+          <input
+            id="smartRankingEndpoint"
+            type="url"
+            value={config().endpoint}
             disabled={pending() || !loaded()}
-            on:click={() => startAction("save")}
-          >
-            Save
-          </button>
-        </span>
-      </div>
+            spellcheck={false}
+            autocomplete="off"
+            onInput={(event) =>
+              updateConfig({ endpoint: event.currentTarget.value })
+            }
+          />
+        </div>
+        <div class={rankingStyles.field}>
+          <label for="smartRankingApiKey">API Key</label>
+          <input
+            id="smartRankingApiKey"
+            type="password"
+            value={config().apiKey}
+            disabled={pending() || !loaded()}
+            autocomplete="off"
+            spellcheck={false}
+            onInput={(event) =>
+              updateConfig({ apiKey: event.currentTarget.value })
+            }
+          />
+        </div>
+        <p class={rankingStyles.note}>
+          When enabled, public tab titles, domains, local time and usage
+          statistics are sent to the selected provider. Screenshots and full
+          URLs are not sent. The API Key is stored locally. The switch applies
+          immediately using saved API settings. Save applies only to provider,
+          endpoint and API Key changes. Test sends a small sample request
+          without saving or enabling smart ranking.
+        </p>
+        <div class={rankingStyles.actions}>
+          <span class={rankingStyles.status} role="status" aria-live="polite">
+            {pending()
+              ? pendingAction() === "test"
+                ? "Testing…"
+                : pendingAction() === "save"
+                ? "Saving…"
+                : pendingAction() === "toggle"
+                ? "Updating…"
+                : "Loading…"
+              : testResult()
+              ? `${testResult()!.ok ? "Test passed" : "Test failed"}: ${
+                  testResult()!.message
+                }${
+                  testResult()!.elapsedMs !== undefined
+                    ? ` (${testResult()!.elapsedMs} ms)`
+                    : ""
+                }`
+              : status()}
+          </span>
+          <span class={rankingStyles.buttons}>
+            <button
+              type="button"
+              class={rankingStyles.save}
+              disabled={pending() || !loaded()}
+              on:click={() => startAction("test")}
+            >
+              Test
+            </button>
+            <button
+              type="button"
+              class={rankingStyles.save}
+              disabled={pending() || !loaded()}
+              on:click={() => startAction("save")}
+            >
+              Save
+            </button>
+          </span>
+        </div>
+      </Show>
+      <Show when={props.compact && !loaded() && !pending()}>
+        <p class={rankingStyles.error} role="alert">
+          Settings unavailable. Reopen this popup to retry.
+        </p>
+      </Show>
       <Show when={error()}>
         <p class={rankingStyles.error} role="alert">
           {error()}
@@ -237,6 +246,10 @@ export function SmartRankingSettings(props: IProps) {
   }
 
   async function refreshStatus() {
+    if (storageRefreshPending && !pending() && !disposed) {
+      onStorageChanged();
+      return;
+    }
     if (
       !props.active ||
       pending() ||
@@ -286,8 +299,40 @@ export function SmartRankingSettings(props: IProps) {
   }
 
   function onStorageChanged() {
-    if (pending() || dirty) return;
-    void loadSettings();
+    if (disposed) return;
+    if (pending()) {
+      storageRefreshPending = true;
+      return;
+    }
+    storageRefreshPending = false;
+    if (!dirty) {
+      void loadSettings();
+      return;
+    }
+    const operation = operationId;
+    const revision = settingsRevision;
+    void getSmartRankingSettings()
+      .then((settings) => {
+        if (!isCurrentOperation(operation, revision) || pending()) {
+          storageRefreshPending = true;
+          return;
+        }
+        if (!settings?.config) return;
+        savedConfig = { ...settings.config };
+        setConfig((draft) => ({ ...draft, enabled: settings.config.enabled }));
+        applyStatus(settings.status);
+        if (settings.status.state !== "error")
+          setStatus(`${settings.status.message} Unsaved API changes.`);
+      })
+      .catch(() => {
+        if (!disposed) storageRefreshPending = true;
+      });
+  }
+
+  function settleOperation(operation: number) {
+    if (disposed || operation !== operationId) return;
+    setPending(false);
+    if (storageRefreshPending) onStorageChanged();
   }
 
   async function prepareReset() {
@@ -318,7 +363,7 @@ export function SmartRankingSettings(props: IProps) {
         setStatus("Settings unavailable");
       }
     } finally {
-      if (!disposed && operation === operationId) setPending(false);
+      settleOperation(operation);
     }
   }
 
@@ -371,7 +416,7 @@ export function SmartRankingSettings(props: IProps) {
               action,
               permissionError?.message || "Provider access was not granted."
             );
-            setPending(false);
+            settleOperation(operation);
             return;
           }
           runAction();
@@ -383,7 +428,7 @@ export function SmartRankingSettings(props: IProps) {
           action,
           `Could not request provider access: ${String(reason)}`
         );
-        setPending(false);
+        settleOperation(operation);
       }
     }
 
@@ -459,7 +504,7 @@ export function SmartRankingSettings(props: IProps) {
         );
       }
     } finally {
-      if (!disposed && operation === operationId) setPending(false);
+      settleOperation(operation);
     }
   }
 

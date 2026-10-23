@@ -533,7 +533,7 @@ describe("smart ranking relationship integration", () => {
     assert.deepStrictEqual(restored.providers, defaultSmartRankingProviders);
   });
 
-  it("accepts switch changes only from the top-level extension settings page", async () => {
+  it("trusts only top-level popup and exact options routes for ranking settings", async () => {
     await ranking.getSmartRankingSettings();
     Object.assign(chrome, {
       runtime: {
@@ -560,17 +560,79 @@ describe("smart ranking relationship integration", () => {
         { ...trusted, url: "https://page.example/" },
         { ...trusted, frameId: 1 },
         { ...trusted, id: "other" },
-      ])
-        await handler(message, sender);
+        {
+          ...trusted,
+          url: chrome.runtime.getURL("options/index.html#preferences"),
+          frameId: 1,
+        },
+        {
+          ...trusted,
+          url: chrome.runtime.getURL("options/index.html#data"),
+          id: "other",
+        },
+        ...[
+          "options/index.html?section=preferences",
+          "options/index.html?x=1#preferences",
+          "options/index.html#unknown",
+          "options/index.html#smart-ranking/other",
+          "options/index.html.evil#preferences",
+          "settings/index.html#preferences",
+          "diagnostics/index.html",
+        ].map((page) => ({ ...trusted, url: chrome.runtime.getURL(page) })),
+      ]) {
+        const denied = await handler(message, sender);
+        assert.strictEqual(denied.config.apiKey, "");
+        const read = await rankingHandlers[
+          RankingMessage.GetSmartRankingSettings
+        ]!({ type: RankingMessage.GetSmartRankingSettings }, sender);
+        assert.strictEqual(read.config.apiKey, "");
+        const saved = await rankingHandlers[
+          RankingMessage.SetSmartRankingConfig
+        ]!(
+          {
+            type: RankingMessage.SetSmartRankingConfig,
+            config: { ...defaultSmartRankingConfig, apiKey: "should-not-save" },
+            providers: undefined,
+          },
+          sender
+        );
+        assert.strictEqual(saved.config.apiKey, "");
+        const tested = await rankingHandlers[
+          RankingMessage.TestSmartRankingConfig
+        ]!(
+          {
+            type: RankingMessage.TestSmartRankingConfig,
+            config: defaultSmartRankingConfig,
+          },
+          sender
+        );
+        assert.strictEqual(tested.ok, false);
+        assert.match(tested.message, /Open the extension settings/);
+      }
       assert.strictEqual(
         (await ranking.getSmartRankingSettings()).config.enabled,
         true
       );
-      await handler(message, trusted);
-      assert.strictEqual(
-        (await ranking.getSmartRankingSettings()).config.enabled,
-        false
-      );
+      const key = (await ranking.getSmartRankingSettings()).config.apiKey;
+      for (const page of [
+        "settings/index.html",
+        "options/index.html",
+        "options/index.html#preferences",
+        "options/index.html#smart-ranking",
+        "options/index.html#data",
+      ]) {
+        const sender = { ...trusted, url: chrome.runtime.getURL(page) };
+        const read = await rankingHandlers[
+          RankingMessage.GetSmartRankingSettings
+        ]!({ type: RankingMessage.GetSmartRankingSettings }, sender);
+        assert.strictEqual(read.config.apiKey, key);
+        await handler(message, sender);
+        assert.strictEqual(
+          (await ranking.getSmartRankingSettings()).config.enabled,
+          false
+        );
+        await ranking.setSmartRankingEnabled(true);
+      }
     } finally {
       if (saved) require.cache[path] = saved;
       else delete require.cache[path];

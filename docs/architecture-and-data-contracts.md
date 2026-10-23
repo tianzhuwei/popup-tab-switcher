@@ -47,7 +47,8 @@
 | `src/app/background.ts`     | `background.js`     | MV3 worker，命令／消息、标签操作、后台协调 |
 | `src/app/content.ts`        | `content.js`        | 注入网页，在 Shadow DOM 中显示浮窗         |
 | `src/app/pinch.ts`          | `pinch-gesture.js`  | 独立注册／注入的轻量手势监听               |
-| `src/app/settings/index.ts` | `settings/index.js` | 工具栏图标打开的设置面板及演示             |
+| `src/app/settings/index.ts` | `settings/index.js` | 工具栏快捷设置及演示 |
+| `src/app/options/index.ts` | `options/index.js` | 浏览器标签页中的完整配置，不启动浮窗演示 |
 | `src/app/preview/index.ts`  | `preview/index.js`  | 扩展来源的截图 iframe，不是主浮窗入口      |
 | `src/app/diagnostics/index.ts` | `diagnostics/index.js` | 独立扩展标签页，诊断查询、导出和明确清学习数据 |
 
@@ -442,7 +443,7 @@ interface IRankingResult {
 
 ### 4.5 构建、资源与现有兼容行为
 
-本节保留目录迁移时的兼容约束。现行发布产物包括：`background.js`、`content.js`、`pinch-gesture.js`、`settings/index.html`、`settings/index.js`、`settings/global-styles/*`、`preview/index.html`、`preview/index.js`、`diagnostics/index.html`、`diagnostics/index.js`、`images/icon*.png`，以及根目录 `manifest.json`。Diagnostics 是 C3 后续新增入口，不计入 A 批历史文件数。
+本节保留目录迁移时的兼容约束。现行发布产物包括：`background.js`、`content.js`、`pinch-gesture.js`、`settings/index.html`、`settings/index.js`、`settings/global-styles/*`、`options/index.html`、`options/index.js`、`preview/index.html`、`preview/index.js`、`diagnostics/index.html`、`diagnostics/index.js`、`images/icon*.png`，以及根目录 `manifest.json`。Diagnostics 是 C3 后续新增入口，不计入 A 批历史文件数。
 
 1. 更新 Webpack entry、manifest 源路径、CopyWebpackPlugin 输入和 Sass 查找路径，但保留注入脚本名、HTML script／font URL、iframe URL、web-accessible resources 和可信 sender 判断。不能只改入口就认为迁移完成。
 2. 当前 settings 范围的 SCSS 使用 CSS modules／style 注入，popup 和 preview 使用原始 SCSS 字符串。控件移动到 `ui/components` 后也必须继续匹配原处理方式；不能因目录变化把样式整批转成另一种 loader。优先按明确文件模式与实际使用方式配置，保留现有选择器和值。
@@ -1167,3 +1168,14 @@ git worktree add --detach ../popup-tab-switcher-recovery stable/20261021.1
 ### 12.4 G0／G1 开发隔离验证范围（历史记录）
 
 G0／G1 检查了标签目标、两套 worktree／分支、归档删除、调试构建路径与公开密钥、无自动打开／重载钩子、编译 manifest 及稳定目录逐文件哈希。该批未运行项目功能测试，也未操作 Chrome。后续 A、B1 的代码测试及人工验收状态分别记录在 [实施进度](implementation-progress.md)，不把编译通过写成人工验收通过。
+
+
+## 独立配置页面（设置批次 S1／S2）
+
+完整配置通过 manifest.options_ui 声明 options/index.html，open_in_tab 为 true；工具栏入口仍为 settings/index.html，仅保留常用控制。新 app/options 与原 app/settings 复用 ui/settings 的控件、存储客户端和主题；没有新增配置副本或改变已有 storage key。
+
+普通设置客户端订阅 local.settings，串行写入与异步读回使用修订号隔离，释放页面时移除自身订阅。外部变更不触发演示；完整页面关闭 preview 客户端，不持有 POPUP_SCRIPT 端口。API 草稿在三个分区之间保持挂载，Save 仍仅处理 API 设置；另一个视图改变 ranking 开关时，只同步启用状态与保存配置，保留草稿。操作期间的存储通知延后协调，避免 Test／Save 期间丢失外部变更。
+
+ranking 配置读取、写入和 Test 只向可信顶层 settings/index.html 及 options/index.html 的已知 preferences／smart-ranking／data 路由开放，拒绝其他页面、查询参数和子框架。Diagnostics 查询／导出／清空仍只接受独立诊断页，不因新增配置页而放宽。手势、截图与服务商权限申请继续在原生点击栈内执行。
+
+本批未实现浏览统计，也不将现有事件直接累计为完整访问次数或阅读时长。后续工作见 [配置与浏览统计实施计划](settings-dashboard-plan.md)。

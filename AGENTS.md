@@ -36,6 +36,7 @@ src/
 │   ├── background.ts
 │   ├── content.ts
 │   ├── pinch.ts
+│   ├── options/                # Full settings tab; no popup preview lifecycle
 │   ├── settings/
 │   ├── preview/
 │   ├── diagnostics/            # Dedicated extension tab, separate from popup lifecycle
@@ -148,5 +149,12 @@ Version in `src/app/manifest.json` follows `YYYYMMDD.N` format:
 - **Opening**: `modules/switcher/opening-policy.ts` is pure local ownership/locking; backend document snapshots live in `modules/switcher/service.ts`
 - **Ordering**: `modules/ranking/ordering.ts` shares slot ranking between backend candidate promotion and local protected-row projection
 - **Activity storage**: backend-only `modules/activity`, separate IndexedDB and session identity; never wait for it in popup/gesture paths. 当前采集由 Smart ranking、本地采集或可选历史导入共同启用；清空恢复期间全部暂停。历史导航记录与真实切换分离，v3 两张历史表共享原存储预算；关闭历史导入清除该来源，明确清学习数据禁止自动回导。Preserve explicit event ownership, actual presentation receipts and evidence-based activation outcomes. Keep identity keys private and learning-data clearing separate from settings, provider keys and previews.
-- **Diagnostics**: `Advanced → Diagnostics` opens an extension-owned tab. Queries/details/exports/clear accept only its top-level sender; UI never reads IndexedDB. Query pages scan at most 200 decisions, detail responses at most 2 MiB. Exports default to consistent pseudonyms; full local export requires explicit selection. Explicit learning clear records a durable pending marker and preserves credentials/settings/request budgets.
+- **Diagnostics**: `All settings → Data & diagnostics → Open diagnostics` opens an extension-owned tab. Queries/details/exports/clear accept only its top-level sender; UI never reads IndexedDB. Query pages scan at most 200 decisions, detail responses at most 2 MiB. Exports default to consistent pseudonyms; full local export requires explicit selection. Explicit learning clear records a durable pending marker and preserves credentials/settings/request budgets.
 - **SCSS variables**: Theme colors defined in `src/ui/theme/_variables.scss` via mixins
+
+## Settings surfaces
+
+- `settings/index.html` is the compact toolbar popup; `options/index.html` is the full browser-tab options page. Reuse controls and settings keys, preserve API Save / immediate-toggle separation, and keep API drafts mounted across section navigation.
+- Full options pages never open a switcher demo or hold the toolbar popup port. Ordinary settings subscriptions synchronize views; external readback never triggers preview. Dispose subscriptions on teardown.
+- Use the shared settings theme and controls for light, dark and Auto. Routing must stay within preferences / smart-ranking / data; update trusted sender checks and tests together when adding routes. Diagnostics access remains separately restricted.
+- Browsing statistics are later S3/S4 work. Do not render sample metrics as real data or equate navigation counts, activations and estimated focused time.

@@ -20,6 +20,10 @@ const conf = {
       import: "./src/app/settings/index.ts",
       filename: "settings/index.js",
     },
+    options: {
+      import: "./src/app/options/index.ts",
+      filename: "options/index.js",
+    },
     preview: {
       import: "./src/app/preview/index.ts",
       filename: "preview/index.js",
@@ -141,6 +145,10 @@ module.exports = (env) => {
       {
         from: "src/app/settings/index.html",
         to: "settings",
+      },
+      {
+        from: "src/app/options/index.html",
+        to: "options",
       },
       {
         from: "src/app/preview/index.html",

@@ -10,7 +10,7 @@ E1 在本机分析用户明确指定的一份 C3 Diagnostics 导出文件。工�
 
 ## 先准备本地样本
 
-在 **Advanced → Diagnostics → Local learning** 中：
+在 **All settings → Data & diagnostics → Open diagnostics → Local learning** 中：
 
 - 只想积累决策而不调用模型时，开启 **Collect locally without Smart ranking**，Smart ranking 保持关闭即可。此选项不需要 API Key，不改变展示顺序。
 - **Use browsing history** 默认关闭，仅在主动开启时申请 `history` 权限；开启期间也启用本地采集。它导入本设备的导航访问，不补造过去的浮窗展示、标签选择或模型预测。
@@ -27,7 +27,7 @@ E1 在本机分析用户明确指定的一份 C3 Diagnostics 导出文件。工�
 
 以下步骤对应当前界面的英文标签，由用户在 Chrome 中手动完成：
 
-1. 点击工具栏中的扩展图标，在设置的 **Advanced** 分区点击 **Diagnostics**，打开独立诊断标签页。
+1. 点击工具栏扩展图标，依次选择 **All settings → Data & diagnostics → Open diagnostics**，打开独立诊断标签页。
 2. 查看 **Storage** 是否为 `ready`。需要更新列表与状态时点击 **Refresh**；页面不会自动轮询。如果希望继续积累新样本，**Collection** 应为 `Enabled`；`Paused` 时仍可导出保留的历史。
 3. 在 **Find decisions** 中填写 **From**／**To**，时间使用本地时区；首次分析也可留空以覆盖当前保留记录。将 **Decision ID**、**Inference ID** 和 **Error code** 留空，然后点击 **Search**。
 4. 在 **Export diagnostics** 中，保持 **Include original titles, domains, and IDs in a full local export** 复选框不勾选。这是默认分享模式，会对标题、域名和运行 ID 作同次导出内一致的映射。
