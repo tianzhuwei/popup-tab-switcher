@@ -1,0 +1,2224 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <meta
+      name="description"
+      content="通过实例、文件关系与开发步骤，理解 Popup Tab Switcher 的 Smart ranking。可离线阅读的中文开发指南。"
+    />
+    <title>读懂 Smart ranking · 开发指南</title>
+    <style>
+      :root {
+        --bg: #f6f8fb;
+        --surface: #ffffff;
+        --soft: #edf3f8;
+        --ink: #203244;
+        --muted: #53677a;
+        --line: #dbe4ec;
+        --accent: #176c82;
+        --tint: #e6f4f5;
+        --warm: #fcf4e5;
+        --warm-ink: #76511d;
+        color-scheme: light;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html {
+        scroll-padding-top: 28px;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--ink);
+        font: 16px/1.85 -apple-system, BlinkMacSystemFont, "Segoe UI",
+          "PingFang SC", "Microsoft YaHei", sans-serif;
+      }
+      a {
+        color: var(--accent);
+        text-underline-offset: 4px;
+      }
+      a:hover {
+        text-decoration-thickness: 2px;
+      }
+      a:focus-visible,
+      summary:focus-visible,
+      [tabindex]:focus-visible {
+        outline: 3px solid var(--accent);
+        outline-offset: 4px;
+        border-radius: 4px;
+      }
+      h1,
+      h2,
+      h3,
+      h4 {
+        line-height: 1.35;
+        font-weight: 650;
+        text-wrap: balance;
+      }
+      h1 {
+        margin: 18px 0;
+        font-size: clamp(32px, 4vw, 52px);
+        letter-spacing: -1px;
+      }
+      h2 {
+        margin: 0 0 18px;
+        font-size: 28px;
+      }
+      h3 {
+        margin: 28px 0 12px;
+        font-size: 20px;
+      }
+      h4 {
+        margin: 0 0 8px;
+        font-size: 16px;
+      }
+      p {
+        margin: 12px 0;
+      }
+      ul,
+      ol {
+        padding-left: 24px;
+      }
+      li + li {
+        margin-top: 7px;
+      }
+      code {
+        padding: 2px 5px;
+        border-radius: 5px;
+        background: var(--soft);
+        font: 0.86em/1.65 ui-monospace, SFMono-Regular, Menlo, Consolas,
+          monospace;
+        overflow-wrap: anywhere;
+      }
+      pre {
+        overflow: auto;
+        padding: 20px;
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        background: var(--soft);
+        font-size: 14px;
+        line-height: 1.7;
+      }
+      pre code {
+        padding: 0;
+        background: none;
+        font-size: inherit;
+        overflow-wrap: normal;
+      }
+      small,
+      .muted {
+        color: var(--muted);
+      }
+      .skip {
+        position: absolute;
+        left: 16px;
+        top: -100px;
+        padding: 10px 18px;
+        background: var(--surface);
+        z-index: 5;
+      }
+      .skip:focus {
+        top: 12px;
+      }
+      .layout {
+        display: grid;
+        grid-template-columns: 226px minmax(0, 960px);
+        gap: 48px;
+        max-width: 1300px;
+        margin: auto;
+        padding: 36px 30px 60px;
+      }
+      .sidebar {
+        position: sticky;
+        top: 28px;
+        align-self: start;
+        max-height: calc(100vh - 56px);
+        overflow: auto;
+        padding: 10px 6px 20px 0;
+      }
+      .brand {
+        font-size: 14px;
+        font-weight: 700;
+        letter-spacing: 0.06em;
+      }
+      .sidebar p {
+        font-size: 13px;
+        margin: 3px 0 24px;
+        color: var(--muted);
+      }
+      .sidebar nav {
+        display: grid;
+        gap: 5px;
+      }
+      .sidebar nav a {
+        padding: 7px 10px;
+        color: var(--muted);
+        text-decoration: none;
+        font-size: 14px;
+        border-radius: 8px;
+      }
+      .sidebar nav a:hover,
+      .sidebar nav a:focus-visible {
+        background: var(--tint);
+        color: var(--accent);
+      }
+      .sidebar nav span {
+        display: inline-block;
+        width: 26px;
+        opacity: 0.7;
+        font-variant-numeric: tabular-nums;
+      }
+      .side-links {
+        margin-top: 26px;
+        padding: 20px 10px 0;
+        border-top: 1px solid var(--line);
+        font-size: 13px;
+      }
+      .side-links a {
+        display: block;
+        margin: 6px 0;
+      }
+      main {
+        min-width: 0;
+      }
+      .hero {
+        padding: 28px 0 36px;
+      }
+      .eyebrow {
+        color: var(--accent);
+        font-size: 13px;
+        font-weight: 700;
+        letter-spacing: 0.1em;
+      }
+      .lead {
+        max-width: 720px;
+        font-size: 19px;
+        color: var(--muted);
+      }
+      .tags {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin: 22px 0;
+      }
+      .tag {
+        padding: 3px 11px;
+        border: 1px solid var(--line);
+        border-radius: 20px;
+        font-size: 12px;
+        color: var(--muted);
+        background: var(--surface);
+      }
+      .read-path {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+        margin-top: 22px;
+      }
+      .read-path a {
+        padding: 8px 14px;
+        border: 1px solid var(--line);
+        border-radius: 9px;
+        text-decoration: none;
+        font-size: 14px;
+        background: var(--surface);
+      }
+      section {
+        margin-bottom: 28px;
+        padding: 32px;
+        border: 1px solid var(--line);
+        border-radius: 18px;
+        background: var(--surface);
+        scroll-margin-top: 28px;
+      }
+      .section-no {
+        display: block;
+        margin-bottom: 8px;
+        color: var(--accent);
+        font: 12px/1.4 ui-monospace, monospace;
+        letter-spacing: 0.12em;
+      }
+      .intro {
+        color: var(--muted);
+        margin-bottom: 24px;
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 16px;
+      }
+      .three {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+      }
+      .card {
+        padding: 20px;
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        min-width: 0;
+      }
+      .card p {
+        margin-bottom: 0;
+      }
+      .card .label {
+        color: var(--accent);
+        font-size: 12px;
+        font-weight: 700;
+      }
+      .note {
+        margin: 22px 0;
+        padding: 16px 20px;
+        border-left: 3px solid var(--accent);
+        border-radius: 0 10px 10px 0;
+        background: var(--tint);
+      }
+      .note p {
+        margin: 0;
+      }
+      .caution {
+        background: var(--warm);
+        border-color: var(--warm-ink);
+      }
+      .sample {
+        margin: 0;
+      }
+      .sample > figcaption {
+        margin: 14px 0 20px;
+        color: var(--muted);
+        font-size: 13px;
+      }
+      .tab-list {
+        list-style: none;
+        padding: 0;
+        margin: 12px 0 0;
+        display: grid;
+        gap: 6px;
+      }
+      .tab-list li {
+        margin: 0;
+        padding: 10px 12px;
+        background: var(--soft);
+        border-radius: 7px;
+        display: flex;
+        justify-content: space-between;
+        align-items: baseline;
+        gap: 12px;
+        font-size: 14px;
+      }
+      .tab-list .fixed {
+        background: transparent;
+        border: 1px dashed var(--line);
+        color: var(--muted);
+      }
+      .tab-list .predicted {
+        background: var(--tint);
+      }
+      .tab-list strong {
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+        font-size: 13px;
+      }
+      .pipeline {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        padding: 0;
+        gap: 12px;
+        list-style: none;
+        counter-reset: stage;
+      }
+      .pipeline li {
+        margin: 0;
+        padding: 18px;
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        counter-increment: stage;
+      }
+      .pipeline li::before {
+        content: "0" counter(stage);
+        display: block;
+        color: var(--accent);
+        margin-bottom: 12px;
+        font-size: 13px;
+        font-weight: 700;
+      }
+      .pipeline p {
+        font-size: 14px;
+        color: var(--muted);
+        margin-bottom: 0;
+      }
+      .hub {
+        text-align: center;
+        margin: 18px 0;
+        padding: 22px;
+        background: var(--tint);
+        border-radius: 12px;
+      }
+      .hub p {
+        margin: 5px 0 0;
+        color: var(--muted);
+        font-size: 14px;
+      }
+      .flow-caption {
+        text-align: center;
+        color: var(--muted);
+        margin: 12px 0;
+        font-size: 14px;
+      }
+      details {
+        margin: 12px 0;
+        border: 1px solid var(--line);
+        border-radius: 10px;
+      }
+      summary {
+        cursor: pointer;
+        padding: 15px 18px;
+        font-weight: 600;
+      }
+      summary::marker {
+        color: var(--accent);
+      }
+      details[open] > summary {
+        border-bottom: 1px solid var(--line);
+      }
+      .detail-body {
+        padding: 2px 20px 18px;
+      }
+      .detail-body dl {
+        display: grid;
+        grid-template-columns: 74px minmax(0, 1fr);
+        gap: 10px 12px;
+        font-size: 14px;
+      }
+      dt {
+        font-weight: 650;
+      }
+      dd {
+        margin: 0;
+      }
+      .source {
+        font-size: 13px;
+      }
+      .scenarios {
+        padding: 0;
+        border: 0;
+        margin: 24px 0 0;
+        min-width: 0;
+      }
+      .scenarios legend {
+        margin-bottom: 12px;
+        font-size: 14px;
+        color: var(--muted);
+      }
+      .scenario-input {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        clip-path: inset(50%);
+        overflow: hidden;
+        white-space: nowrap;
+      }
+      .scenario-label {
+        display: inline-block;
+        padding: 8px 13px;
+        margin: 0 4px 10px 0;
+        border: 1px solid var(--line);
+        border-radius: 9px;
+        font-size: 14px;
+        cursor: pointer;
+      }
+      .scenario-input:checked + label {
+        color: var(--accent);
+        background: var(--tint);
+        border-color: var(--accent);
+      }
+      .scenario-input:focus-visible + label {
+        outline: 3px solid var(--accent);
+        outline-offset: 3px;
+      }
+      .scenario-panel {
+        display: none;
+        padding: 18px 22px;
+        border: 1px solid var(--line);
+        border-radius: 12px;
+      }
+      #path-cache:checked ~ #scenario-cache,
+      #path-late:checked ~ #scenario-late,
+      #path-locked:checked ~ #scenario-locked {
+        display: block;
+      }
+      .scenario-panel h3 {
+        margin-top: 0;
+      }
+      .timeline {
+        padding-left: 22px;
+      }
+      .timeline li {
+        padding: 4px 0 4px 5px;
+      }
+      .timeline b {
+        display: block;
+      }
+      .timeline p {
+        font-size: 14px;
+        margin: 4px 0;
+        color: var(--muted);
+      }
+      .table-scroll {
+        max-width: 100%;
+        overflow: auto;
+        margin: 16px 0;
+        border: 1px solid var(--line);
+        border-radius: 10px;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        text-align: left;
+        font-size: 14px;
+      }
+      th,
+      td {
+        padding: 13px 15px;
+        border-bottom: 1px solid var(--line);
+        vertical-align: top;
+        min-width: 125px;
+      }
+      th {
+        background: var(--soft);
+        font-weight: 650;
+      }
+      tbody tr:last-child td {
+        border-bottom: 0;
+      }
+      .glossary {
+        display: grid;
+        grid-template-columns: 145px minmax(0, 1fr);
+        gap: 15px 20px;
+        margin: 20px 0 0;
+      }
+      .glossary dd {
+        color: var(--muted);
+      }
+      .steps {
+        list-style: none;
+        padding: 0;
+        counter-reset: work;
+      }
+      .steps > li {
+        position: relative;
+        padding: 0 0 24px 48px;
+        margin: 0;
+        counter-increment: work;
+        border-left: 1px solid var(--line);
+        margin-left: 15px;
+      }
+      .steps > li:last-child {
+        border-left: 0;
+        padding-bottom: 0;
+      }
+      .steps > li::before {
+        content: counter(work);
+        position: absolute;
+        left: -16px;
+        top: 0;
+        width: 32px;
+        height: 32px;
+        border-radius: 50%;
+        background: var(--tint);
+        text-align: center;
+        line-height: 32px;
+        font-weight: 700;
+        color: var(--accent);
+      }
+      .steps h3 {
+        margin: 0 0 8px;
+        font-size: 18px;
+      }
+      .steps p {
+        margin: 7px 0;
+      }
+      footer {
+        padding: 18px 4px;
+        color: var(--muted);
+        font-size: 13px;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #17212c;
+          --surface: #202d3a;
+          --soft: #293949;
+          --ink: #e3edf4;
+          --muted: #b0c2d1;
+          --line: #405363;
+          --accent: #89d4de;
+          --tint: #243f49;
+          --warm: #3b3529;
+          --warm-ink: #e5c18c;
+          color-scheme: dark;
+        }
+      }
+      @media (max-width: 1020px) {
+        .layout {
+          grid-template-columns: 190px minmax(0, 1fr);
+          gap: 24px;
+          padding: 24px 20px;
+        }
+        section {
+          padding: 26px;
+        }
+        .three,
+        .pipeline {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+      }
+      @media (max-width: 760px) {
+        .layout {
+          display: block;
+          padding: 18px 14px;
+        }
+        .sidebar {
+          position: static;
+          max-height: none;
+          padding: 4px 4px 18px;
+        }
+        .sidebar p {
+          margin-bottom: 12px;
+        }
+        .sidebar nav {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 2px;
+        }
+        .sidebar nav a {
+          padding: 5px 8px;
+          font-size: 13px;
+        }
+        .side-links {
+          display: none;
+        }
+        .hero {
+          padding: 12px 6px 26px;
+        }
+        section {
+          padding: 24px 20px;
+          border-radius: 14px;
+        }
+        .grid,
+        .three,
+        .pipeline {
+          grid-template-columns: 1fr;
+        }
+        .glossary {
+          grid-template-columns: 1fr;
+          gap: 4px;
+        }
+        .glossary dd {
+          margin-bottom: 12px;
+        }
+        .lead {
+          font-size: 17px;
+        }
+        h2 {
+          font-size: 25px;
+        }
+        .detail-body dl {
+          grid-template-columns: 1fr;
+          gap: 4px;
+        }
+        .detail-body dd {
+          margin-bottom: 10px;
+        }
+      }
+      @media print {
+        :root {
+          --bg: white;
+          --surface: white;
+          --ink: #15202b;
+          --muted: #405060;
+          --line: #ccd4dc;
+          --soft: #f1f4f7;
+          --accent: #15596b;
+          --tint: #eef7f7;
+          --warm: #fff8eb;
+        }
+        body {
+          font-size: 11pt;
+        }
+        .layout {
+          display: block;
+          max-width: none;
+          padding: 0;
+        }
+        .sidebar,
+        .skip,
+        .read-path,
+        .scenario-label,
+        .scenario-input {
+          display: none;
+        }
+        section {
+          padding: 20px 0;
+          border: 0;
+          border-radius: 0;
+        }
+        .scenario-panel {
+          display: block;
+          margin-bottom: 12px;
+        }
+        .card,
+        .note,
+        tr,
+        .scenario-panel {
+          break-inside: avoid;
+        }
+        pre {
+          white-space: pre-wrap;
+          overflow-wrap: anywhere;
+        }
+        .table-scroll {
+          overflow: visible;
+        }
+        a {
+          color: inherit;
+        }
+        h2,
+        h3,
+        h4 {
+          break-after: avoid;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <a class="skip" href="#main">跳到正文</a>
+    <div class="layout">
+      <aside class="sidebar" aria-label="阅读导航">
+        <div class="brand">TABPOP / RANKING</div>
+        <p>从使用行为，到可解释的预测</p>
+        <nav aria-label="章节目录">
+          <a href="#overview"><span>01</span>先理解它做什么</a>
+          <a href="#example"><span>02</span>看一次排序实例</a>
+          <a href="#files"><span>03</span>文件如何协作</a>
+          <a href="#lifecycle"><span>04</span>请求何时发生</a>
+          <a href="#data"><span>05</span>模型看到了什么</a>
+          <a href="#storage"><span>06</span>数据存在哪里</a>
+          <a href="#develop"><span>07</span>我要开发，怎么改</a>
+          <a href="#debug"><span>08</span>怎样定位问题</a>
+          <a href="#checks"><span>09</span>验证与交付</a>
+          <a href="#terms"><span>10</span>术语速查</a>
+        </nav>
+        <div class="side-links">
+          <a href="README.md">Markdown 技术索引</a>
+          <a href="../../../docs/architecture-and-data-contracts.md"
+            >架构与数据契约</a
+          >
+          <a href="../../../docs/implementation-progress.md"
+            >交付版本与实施进度</a
+          >
+        </div>
+      </aside>
+      <main id="main">
+        <header class="hero">
+          <div class="eyebrow">中文阅读版 · 开发指南</div>
+          <h1>读懂 Smart ranking，<br />再开始修改算法。</h1>
+          <p class="lead">
+            先看一个具体例子，再沿着「观察 → 候选 → 预测 →
+            展示」找到代码。你不需要先熟悉 Chrome 插件的全部架构。
+          </p>
+          <div class="tags">
+            <span class="tag">离线可读</span
+            ><span class="tag">无需安装依赖</span
+            ><span class="tag">示例均为虚构数据</span
+            ><span class="tag">跟随系统浅色 / 暗色</span>
+          </div>
+          <p class="muted">
+            这是源码旁的讲解文档，不会调用模型或读取浏览器数据。现行规则以源码和
+            <a href="README.md">README</a> 为准；发布与验收状态统一见
+            <a href="../../../docs/implementation-progress.md">实施进度</a>。
+          </p>
+          <div class="read-path">
+            <a href="#example">先看排序实例 →</a
+            ><a href="#develop">直接找开发入口 →</a
+            ><a href="#debug">排查一次异常 →</a>
+          </div>
+        </header>
+
+        <section id="overview" aria-labelledby="overview-title">
+          <span class="section-no">01 / 全局认识</span>
+          <h2 id="overview-title">它解决的是：现在更可能切到哪一页？</h2>
+          <p>
+            用户已经准备切换标签时，Smart ranking
+            从<strong>普通候选标签</strong>中预测选择概率，让更可能使用的标签靠前。置顶、当前和上一个标签已经有明确的位置规则，继续由固定区处理。
+          </p>
+          <div class="grid three">
+            <article class="card">
+              <span class="label">第一件事</span>
+              <h3>选谁参加预测</h3>
+              <p>
+                <a href="policy.ts">policy.ts</a>
+                过滤页面和固定区，再从普通标签中初筛最多 20
+                个。没有入池的标签，模型没有机会选择。
+              </p>
+            </article>
+            <article class="card">
+              <span class="label">第二件事</span>
+              <h3>给候选预测概率</h3>
+              <p>
+                <a href="model-client.ts">model-client.ts</a> 把特征和问题发给
+                Jev 或百炼，接收并校验每个候选的概率。
+              </p>
+            </article>
+            <article class="card">
+              <span class="label">第三件事</span>
+              <h3>落实到列表位置</h3>
+              <p>
+                <a href="ordering.ts">ordering.ts</a>
+                在允许重排的位置按概率降序排列；同概率用访问历史顺序兜底。
+              </p>
+            </article>
+          </div>
+          <div class="note">
+            <p>
+              <strong>优化前先分清这三件事。</strong>
+              改初筛权重，不等于改模型概率；模型返回正确，不等于结果及时展示；这三种问题的修改位置和评价方法不同。
+            </p>
+          </div>
+          <p>
+            <a href="service.ts">service.ts</a>
+            负责把它们协调起来：观察使用行为、准备特征、安排请求、复用缓存、处理失败。前端负责接收结果、保护用户当前操作和播放动画。
+          </p>
+        </section>
+
+        <section id="example" aria-labelledby="example-title">
+          <span class="section-no">02 / 一个具体例子</span>
+          <h2 id="example-title">假设你刚看完一份需求文档</h2>
+          <p class="intro">
+            下面只有普通区的 4
+            个标签参加模型预测，且它们都在可见范围内。示例概率与页面名称完全虚构，用于说明规则。
+          </p>
+          <figure class="sample">
+            <div class="grid">
+              <div class="card">
+                <h4>原始列表 · 按最近访问</h4>
+                <ul class="tab-list">
+                  <li class="fixed">
+                    <span>置顶：团队首页</span><small>固定</small>
+                  </li>
+                  <li class="fixed">
+                    <span>当前：需求文档</span><small>固定</small>
+                  </li>
+                  <li class="fixed">
+                    <span>上一个：讨论页面</span><small>固定</small>
+                  </li>
+                  <li><span>A · 邮箱</span><small>较近访问</small></li>
+                  <li><span>B · 代码仓库</span><small>其次</small></li>
+                  <li><span>C · 资料页</span><small>更早</small></li>
+                  <li><span>D · 任务看板</span><small>最早</small></li>
+                </ul>
+              </div>
+              <div class="card">
+                <h4>采用预测后 · 只重排普通区</h4>
+                <ul class="tab-list">
+                  <li class="fixed">
+                    <span>置顶：团队首页</span><small>原位</small>
+                  </li>
+                  <li class="fixed">
+                    <span>当前：需求文档</span><small>原位</small>
+                  </li>
+                  <li class="fixed">
+                    <span>上一个：讨论页面</span><small>原位</small>
+                  </li>
+                  <li class="predicted">
+                    <span>B · 代码仓库</span><strong>60%</strong>
+                  </li>
+                  <li class="predicted">
+                    <span>A · 邮箱</span><strong>40%</strong>
+                  </li>
+                  <li><span>C · 资料页</span><strong>0%</strong></li>
+                  <li><span>D · 任务看板</span><strong>0%</strong></li>
+                </ul>
+              </div>
+            </div>
+            <figcaption>
+              B 比 A 更可能被选中，所以排在前面。C 与 D 都是 0，保持 C 先于 D
+              的访问顺序。固定区不进入模型选项，也不显示概率。
+            </figcaption>
+          </figure>
+          <details>
+            <summary>如果一行没有概率，为什么不把它放到最后？</summary>
+            <div class="detail-body">
+              <p>
+                「没有预测」与「预测为
+                0」不同。比如浏览器内部页面不参加预测，它在现有列表中的位置需要保留；模型只能填入其他有预测的位置。
+              </p>
+              <pre><code>原列表：A（40%） / X（无预测） / B（60%）
+重排后：B（60%） / X（无预测） / A（40%）</code></pre>
+              <p>
+                X
+                的位置就是一个保留的“槽位”。后端还可以把当前可见范围外、但进入模型候选池的高概率标签提升进来；因此模型候选不等于屏幕上的几行。
+              </p>
+            </div>
+          </details>
+          <details>
+            <summary>为什么显示出来的百分比不一定加到 100%？</summary>
+            <div class="detail-body">
+              <p>
+                模型在它收到的普通候选池中分配概率，浮窗可能只展示其中一部分，加上显示时的取整，总和不一定是
+                100%。当前实现不会再对可见行单独归一化。固定区不属于这个概率分母。
+              </p>
+              <p>
+                服务商返回值的轻微舍入偏差会先在 model-client
+                中校验和归一化，这是输入校验，与“让屏幕上凑够
+                100%”是不同的处理。<code>confidence</code>
+                也不是经过真实选择验证的准确率。
+              </p>
+            </div>
+          </details>
+        </section>
+
+        <section id="files" aria-labelledby="files-title">
+          <span class="section-no">03 / 文件地图</span>
+          <h2 id="files-title">先读四个核心文件，再看外围</h2>
+          <p class="intro">
+            推荐阅读顺序：policy → model-client → ordering →
+            service。下面的图表示主要调用和数据传递，不是完整 import 图。
+          </p>
+          <div class="grid">
+            <article class="card">
+              <h4>后台观察入口</h4>
+              <p>
+                <a href="../../app/background.ts">app/background.ts</a> 初始化
+                ranking；service 注册浏览器事件，观察访问与导航。
+              </p>
+            </article>
+            <article class="card">
+              <h4>用户呼出入口</h4>
+              <p>
+                <a href="../switcher/handlers.ts">switcher/handlers.ts</a>
+                接收浮窗请求，建立本次输入并向 ranking 获取快照。
+              </p>
+            </article>
+          </div>
+          <p class="flow-caption" aria-hidden="true">
+            ↓ 两条路径共用同一个协调服务 ↓
+          </p>
+          <div class="hub">
+            <strong
+              ><a href="service.ts">service.ts</a> ·
+              观察、调度、缓存、配置</strong
+            >
+            <p>
+              先看有没有可用结果；需要请求时准备计划，返回前核对结果是否仍然有效。
+            </p>
+          </div>
+          <div class="grid three">
+            <article class="card">
+              <h4>① policy.ts</h4>
+              <p>
+                使用域名统计与
+                <code>TabRelations</code> 特征，产出候选和请求计划。
+              </p>
+            </article>
+            <article class="card">
+              <h4>② model-client.ts</h4>
+              <p>接收 state / criteria，返回校验后的概率及诊断信息。</p>
+            </article>
+            <article class="card">
+              <h4>③ ordering.ts</h4>
+              <p>把概率映射回列表。前端也通过 ui/api 共用这里的纯排序函数。</p>
+            </article>
+          </div>
+          <p class="flow-caption" aria-hidden="true">
+            ↓ 结果经 switcher 返回本次浮窗 ↓
+          </p>
+          <div class="grid">
+            <article class="card">
+              <h4>展示与操作保护</h4>
+              <p>
+                <a href="../../ui/switcher/controller.ts">controller.ts</a> 和
+                <a href="../../ui/switcher/popup-store.ts">popup-store.ts</a>
+                接受补排、保留选中 ID、播放动画；<a
+                  href="../switcher/opening-policy.ts"
+                  >opening-policy.ts</a
+                >
+                管理本地交互锁。
+              </p>
+            </article>
+            <article class="card">
+              <h4>旁路记录证据</h4>
+              <p>
+                <a href="../activity/inference-recorder.ts"
+                  >inference-recorder.ts</a
+                >
+                记录实际推理；<a href="../activity/decision-recorder.ts"
+                  >decision-recorder.ts</a
+                >
+                关联候选、真实展示与选择。记录失败不能阻塞交互。
+              </p>
+            </article>
+          </div>
+
+          <h3>展开一个文件，看它接收什么、交给谁</h3>
+          <details open>
+            <summary>policy.ts · 定义“预测什么”</summary>
+            <div class="detail-body">
+              <dl>
+                <dt>输入</dt>
+                <dd>
+                  标签注册表生成的
+                  <code>IRankingInput</code
+                  >、域名使用统计、当前时间、关系特征读取接口。
+                </dd>
+                <dt>处理</dt>
+                <dd>
+                  <code>createRankingInput</code> 统一预取和浮窗输入；<code
+                    >createRankingPlan</code
+                  >
+                  排除固定区及不合格页面，初筛最多 20 个，生成特征和签名。
+                </dd>
+                <dt>输出</dt>
+                <dd>
+                  <code>IRankingPlan</code>：候选数组、选择项 criteria、上下文
+                  state、缓存 key 和 signature。
+                </dd>
+                <dt>适合修改</dt>
+                <dd>
+                  候选资格、初筛权重、特征组织、半衰期。保持它为纯计算，不在里面查询存储或请求模型。
+                </dd>
+              </dl>
+              <a class="source" href="policy.ts">查看 policy.ts →</a>
+            </div>
+          </details>
+          <details>
+            <summary>model-client.ts · 把计划交给模型</summary>
+            <div class="detail-body">
+              <dl>
+                <dt>输入</dt>
+                <dd>
+                  服务商配置、state、criteria 和取消信号
+                  <code>AbortSignal</code>。
+                </dd>
+                <dt>处理</dt>
+                <dd>
+                  <code>requestTabRanking</code> 组装 System One Choice
+                  请求、鉴权和错误分类；<code>parseRankingResponse</code>
+                  校验候选概率。
+                </dd>
+                <dt>输出</dt>
+                <dd>
+                  接纳的概率、confidence、原始概率及可用请求元数据。鉴权、配置、限流等错误交给
+                  service 决定是否重试。
+                </dd>
+                <dt>适合修改</dt>
+                <dd>
+                  问题描述、模型名称、请求协议、响应兼容。候选初筛和 UI
+                  排序不放在这里。
+                </dd>
+              </dl>
+              <a class="source" href="model-client.ts"
+                >查看 model-client.ts →</a
+              >
+            </div>
+          </details>
+          <details>
+            <summary>ordering.ts · 把概率变成位置</summary>
+            <div class="detail-body">
+              <dl>
+                <dt>后端入口</dt>
+                <dd>
+                  <code>applyRanking</code> 使用
+                  <code>tab_123</code>
+                  形式的概率键，可以提升可见范围外的模型候选。
+                </dd>
+                <dt>前端入口</dt>
+                <dd>
+                  <code>orderPopupTabs</code> 使用
+                  <code>"123"</code>
+                  形式的键，结合本次访问名次处理固定／取消固定和本地排列。
+                </dd>
+                <dt>共用规则</dt>
+                <dd>
+                  内部 <code>rankSlots</code> 只填有预测的位置；概率降序，相同用
+                  MRU。没有预测的行保留槽位。
+                </dd>
+                <dt>适合修改</dt>
+                <dd>
+                  最终排序与位置规则。要同时验证两个入口，不在前端再复制一份算法。
+                </dd>
+              </dl>
+              <a class="source" href="ordering.ts">查看 ordering.ts →</a>
+            </div>
+          </details>
+          <details>
+            <summary>service.ts · 决定“何时做、能否复用”</summary>
+            <div class="detail-body">
+              <dl>
+                <dt>观察</dt>
+                <dd>
+                  <code>initSmartRanking</code> 注册事件；<code
+                    >observationQueue</code
+                  >
+                  保留观察顺序，更新域名统计与关系。
+                </dd>
+                <dt>首屏</dt>
+                <dd>
+                  <code>getSmartRankingSnapshot</code>
+                  检查缓存，不等待模型网络响应。
+                </dd>
+                <dt>补排</dt>
+                <dd>
+                  <code>requestSmartRankingSnapshot</code> 优先请求，最多等待 2
+                  秒取得本次结果；底层请求仍可能继续预热缓存。
+                </dd>
+                <dt>调度</dt>
+                <dd>
+                  <code>scheduleSmartRanking</code> →
+                  <code>refreshRanking</code> → <code>requestPrediction</code> →
+                  <code>runPrediction</code>，负责去重、取消、退避和预算。
+                </dd>
+                <dt>配置</dt>
+                <dd>
+                  即时开关、API Save 和 Reset
+                  串行写入。先持久化再发布有效配置，防止并发覆盖。
+                </dd>
+              </dl>
+              <a class="source" href="service.ts">查看 service.ts →</a>
+            </div>
+          </details>
+          <details>
+            <summary>tab-relations.ts · 会话内的关系与切换统计</summary>
+            <div class="detail-body">
+              <p>
+                <code>TabRelations</code> 由 service 更新，policy 通过
+                <code>getFeatures</code>
+                读取。它记录来源链、某标签当前页面的访问次数，以及两个标签之间双向切换的次数。
+              </p>
+              <p>
+                完整 URL 只在本地识别导航。URL
+                改变会重置页面访问及切换统计；来源链描述标签的打开来源，可以在导航或父标签关闭后继续存在。恢复和淘汰会影响可用证据，<code
+                  >revision</code
+                >
+                用来标记关系变化。
+              </p>
+              <p>
+                修改这里时，要一起考虑快速切换顺序、导航、关闭、标签替换、worker
+                恢复、衰减和容量上限。
+              </p>
+              <a class="source" href="tab-relations.ts"
+                >查看 tab-relations.ts →</a
+              >
+            </div>
+          </details>
+          <details>
+            <summary>contracts.ts / config.ts · 约定数据与允许的配置</summary>
+            <div class="detail-body">
+              <p>
+                <a href="contracts.ts">contracts.ts</a>
+                定义配置、状态、消息和补排响应；前后端用同一份约定。<a
+                  href="config.ts"
+                  >config.ts</a
+                >
+                提供默认值、归一化、允许的接口地址以及缓存概率校验。
+              </p>
+              <p>
+                它们不应执行网络、DOM
+                或存储操作。新增服务商时，不只是改一个下拉框：还要检查模型协议、域名权限、配置保存和
+                Key 的服务商隔离。
+              </p>
+            </div>
+          </details>
+          <details>
+            <summary>
+              handlers.ts / connection-check.ts · 设置页的两条路径
+            </summary>
+            <div class="detail-body">
+              <p>
+                <a href="handlers.ts">handlers.ts</a>
+                验证调用是否来自本扩展的可信顶层设置页，然后把读取、Save、开关交给
+                service，把 Test 交给
+                <a href="connection-check.ts">connection-check.ts</a>。
+              </p>
+              <p>
+                Test 使用当前草稿和合成候选直接调用
+                model-client，不保存设置，不使用真实标签，不进入正式推理记录。它会发网络请求，不能当作无成本的纯本地检查。
+              </p>
+              <div class="note">
+                <p>
+                  <code>GetSmartRankingUpdate</code> 虽然属于 ranking
+                  消息，但处理位置是
+                  <a href="../switcher/handlers.ts">switcher/handlers.ts</a
+                  >：那里掌握弹窗和文档的所有权。
+                </p>
+              </div>
+            </div>
+          </details>
+          <details>
+            <summary>
+              evaluation.ts / evaluation-contracts.ts · 离线看效果
+            </summary>
+            <div class="detail-body">
+              <p>
+                <a href="evaluation.ts">evaluation.ts</a>
+                读取一份用户明确导出的决策证据，计算实际列表与 MRU
+                对照等指标；<a href="evaluation-contracts.ts"
+                  >evaluation-contracts.ts</a
+                >
+                定义输入和报告。
+              </p>
+              <p>
+                调用入口是
+                <a href="../../../scripts/evaluate-ranking.ts"
+                  >scripts/evaluate-ranking.ts</a
+                >。这部分不进入扩展运行入口，不请求模型、不读取扩展存储，也不训练模型。
+              </p>
+            </div>
+          </details>
+        </section>
+
+        <section id="lifecycle" aria-labelledby="lifecycle-title">
+          <span class="section-no">04 / 时间与生命周期</span>
+          <h2 id="lifecycle-title">为什么同一条预测，有时能用，有时不能用？</h2>
+          <p>
+            预测准备和用户操作同时发生。列表必须先响应用户；一旦用户开始选择，就不能让迟到的结果把目标移走。
+          </p>
+          <fieldset class="scenarios">
+            <legend>选择一种情况，查看这次呼出的过程：</legend>
+            <input
+              class="scenario-input"
+              type="radio"
+              name="scenario"
+              id="path-cache"
+              checked
+              aria-controls="scenario-cache"
+            /><label class="scenario-label" for="path-cache"
+              >① 已有有效缓存</label
+            >
+            <input
+              class="scenario-input"
+              type="radio"
+              name="scenario"
+              id="path-late"
+              aria-controls="scenario-late"
+            /><label class="scenario-label" for="path-late"
+              >② 结果及时补上</label
+            >
+            <input
+              class="scenario-input"
+              type="radio"
+              name="scenario"
+              id="path-locked"
+              aria-controls="scenario-locked"
+            /><label class="scenario-label" for="path-locked"
+              >③ 用户先开始操作</label
+            >
+            <div
+              class="scenario-panel"
+              id="scenario-cache"
+              role="region"
+              aria-labelledby="cache-title"
+            >
+              <h3 id="cache-title">首屏就采用预测</h3>
+              <ol class="timeline">
+                <li>
+                  <b>呼出：发送 GET_MODEL</b>
+                  <p>
+                    后台建立当前输入和计划，查到服务商、接口、签名和时间都匹配的缓存。
+                  </p>
+                </li>
+                <li>
+                  <b>返回已排序的首屏</b>
+                  <p>
+                    <code>createSnapshot → applyRanking</code
+                    >，无需再等待一次模型请求。
+                  </p>
+                </li>
+                <li>
+                  <b>记录真实展示</b>
+                  <p>
+                    展示引用已有 inferenceId；命中缓存不会伪造一条新的推理。
+                  </p>
+                </li>
+              </ol>
+              <div class="note">
+                <p>要提升这种情况的占比，先研究预取时机和缓存失效原因。</p>
+              </div>
+            </div>
+            <div
+              class="scenario-panel"
+              id="scenario-late"
+              role="region"
+              aria-labelledby="late-title"
+            >
+              <h3 id="late-title">先显示原顺序，再补排一次</h3>
+              <ol class="timeline">
+                <li>
+                  <b>呼出：没有匹配缓存</b>
+                  <p>
+                    先返回原列表，附带
+                    <code>rankingPending: true</code>；模型网络请求不挡首屏。
+                  </p>
+                </li>
+                <li>
+                  <b>前端发一次补排请求</b>
+                  <p>
+                    <code>getSmartRankingUpdate(popupId)</code>
+                    触发优先请求，或接入已有的匹配请求。不是持续轮询。
+                  </p>
+                </li>
+                <li>
+                  <b>例如 600 ms 后返回</b>
+                  <p>
+                    600 ms 只是示例。仍在 2
+                    秒等待范围内，且用户未继续按键、操作鼠标或滚动。
+                  </p>
+                </li>
+                <li>
+                  <b>核对后应用</b>
+                  <p>
+                    后台验证所属文档与上下文，前端验证 opening
+                    和锁。通过后更新一次顺序与概率，保留选中
+                    ID，播放行交换动画。
+                  </p>
+                </li>
+              </ol>
+            </div>
+            <div
+              class="scenario-panel"
+              id="scenario-locked"
+              role="region"
+              aria-labelledby="locked-title"
+            >
+              <h3 id="locked-title">结果成功，也不再移动当前列表</h3>
+              <ol class="timeline">
+                <li>
+                  <b>呼出后先显示原列表</b>
+                  <p>后台正在请求模型。</p>
+                </li>
+                <li>
+                  <b>例如 150 ms 时用户按了下一次快捷键</b>
+                  <p>本次 opening 在本地立即锁定，不需要等消息往返。</p>
+                </li>
+                <li>
+                  <b>例如 600 ms 时预测返回</b>
+                  <p>
+                    结果可以用于缓存，但当前浮窗不会再更新顺序或概率。诊断应记录“未采用”，不能记为用户已看到。
+                  </p>
+                </li>
+              </ol>
+              <div class="note">
+                <p>
+                  这通常是交互保护按预期工作。优化方向可能是让预测更早准备好，而不是取消锁定。
+                </p>
+              </div>
+            </div>
+          </fieldset>
+          <h3>还有两道失效边界</h3>
+          <div class="grid">
+            <article class="card">
+              <h4>窗口／文档已经变了</h4>
+              <p>
+                关闭浮窗、替换
+                opening、所属页面改变或上下文指纹不匹配，迟到结果都不能应用。前后端分别检查，不能只靠网络取消。
+              </p>
+            </article>
+            <article class="card">
+              <h4>超过 2 秒没有结果</h4>
+              <p>
+                本次补排等待结束。底层模型请求仍可能继续到 8
+                秒超时，用来准备后续缓存；不会在数秒后突然重排本次浮窗。
+              </p>
+            </article>
+          </div>
+          <h3>当前时间与数量限制</h3>
+          <div
+            class="table-scroll"
+            tabindex="0"
+            role="region"
+            aria-label="请求与缓存限制"
+          >
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">项目</th>
+                  <th scope="col">规则</th>
+                  <th scope="col">理解方式</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>预取等待</td>
+                  <td>1.5 秒</td>
+                  <td>等用户在页面停稳，减少连续快速切换时的无用请求。</td>
+                </tr>
+                <tr>
+                  <td>预取间隔</td>
+                  <td>至少 10 秒</td>
+                  <td>
+                    明确呼出的缓存未命中可跳过预取等待／间隔，但仍遵守错误暂停、退避和预算。
+                  </td>
+                </tr>
+                <tr>
+                  <td>请求上限</td>
+                  <td>每天 300 / 500 次</td>
+                  <td>
+                    300 次后停止预取，为明确呼出留空间；500
+                    次后停止全部正式预测。
+                  </td>
+                </tr>
+                <tr>
+                  <td>预测缓存</td>
+                  <td>最多 8 份 / 10 分钟</td>
+                  <td>有缓存不等于可用，还要匹配请求上下文。</td>
+                </tr>
+                <tr>
+                  <td>失败控制</td>
+                  <td>鉴权／配置暂停；限流 1–30 分钟退避</td>
+                  <td>
+                    其他失败退避 1 分钟。重新保存 API
+                    配置会重置请求控制；开关不会绕过暂停和预算。
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <details>
+            <summary>缓存签名到底看什么？</summary>
+            <div class="detail-body">
+              <p>
+                缓存 key 是“窗口作用域 + 当前标签 ID”。同一个 key 下还要核对
+                signature：政策版本、当前标签与域名、置顶 ID、候选 ID
+                与域名、MRU ID 顺序、关系 revision。service
+                另外校验服务商、接口和创建时间。
+              </p>
+              <p>
+                仅标题变化不使签名失效，避免未读数或计时标题频繁触发请求。签名也不是整个
+                state 的逐字快照；开发新特征时要明确其变化是否需要失效。
+              </p>
+              <p>
+                <code>questionVersion</code> 和
+                <code>featureVersion</code>
+                当前没有直接进入签名。修改它们只是记录语义版本，不能替代缓存失效逻辑。
+              </p>
+            </div>
+          </details>
+        </section>
+
+        <section id="data" aria-labelledby="data-title">
+          <span class="section-no">05 / 输入与输出</span>
+          <h2 id="data-title">模型看到的是一份有界摘要</h2>
+          <p>
+            数据分成两部分：<strong>criteria 是可选择的选项</strong>，<strong
+              >state 是帮助判断的上下文</strong
+            >。本地完整标签对象不会原样发出去。
+          </p>
+          <ol class="pipeline">
+            <li>
+              <h4>原始标签与统计</h4>
+              <p>当前作用域的 MRU、置顶 ID、域名统计、标签关系。</p>
+            </li>
+            <li>
+              <h4>冻结请求计划</h4>
+              <p>policy 生成最多 20 个普通候选、state、criteria 与签名。</p>
+            </li>
+            <li>
+              <h4>发送 System One 请求</h4>
+              <p>model-client 添加模型名、问题说明和鉴权头，再调用接口。</p>
+            </li>
+          </ol>
+          <details open>
+            <summary>用两个虚构候选理解 state / criteria</summary>
+            <div class="detail-body">
+              <p>
+                下面仅展示结构片段，省略部分特征与请求外层；这些 ID
+                不指向你的真实标签。
+              </p>
+              <pre><code>{
+  "criteria": {
+    "tab_101": "接口文档 (docs.example.com)",
+    "tab_102": "代码仓库 (code.example.com)"
+  },
+  "state": {
+    "current": { "title": "需求文档", "domain": "work.example.com" },
+    "localTime": { "hour": 14, "weekday": 5 },
+    "recentVisits": [
+      { "title": "需求文档", "domain": "work.example.com" }
+    ],
+    "candidates": [
+      { "id": "tab_101", "title": "接口文档", "domain": "docs.example.com", "recentRank": 2 },
+      { "id": "tab_102", "title": "代码仓库", "domain": "code.example.com", "recentRank": 3 }
+    ]
+  }
+}</code></pre>
+              <p>
+                实际请求把 criteria 放在
+                <code>questions.next_tab.criteria</code>。当前页和 recentVisits
+                可以包含固定区页面作为上下文，但固定区不会进入 criteria 或
+                state.candidates。问题假设用户将从这些普通候选中选择一项，不包含
+                <code>other</code>。
+              </p>
+            </div>
+          </details>
+          <h3>每组特征在回答什么</h3>
+          <div
+            class="table-scroll"
+            tabindex="0"
+            role="region"
+            aria-label="模型输入字段说明"
+          >
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">问题</th>
+                  <th scope="col">字段</th>
+                  <th scope="col">含义与限制</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>现在在做什么？</td>
+                  <td>
+                    <code>current.title / domain</code><br /><code
+                      >localTime</code
+                    >
+                  </td>
+                  <td>
+                    当前页标题最多 180
+                    字符；本地小时与星期。当前页面不合格时使用占位上下文。
+                  </td>
+                </tr>
+                <tr>
+                  <td>最近看过什么？</td>
+                  <td>
+                    <code>recentVisits</code><br /><code>recentRank</code>
+                  </td>
+                  <td>
+                    前者最多 6 个合格的已打开标签；后者是作用域内 MRU
+                    的零起始位置。都不是完整浏览历史。
+                  </td>
+                </tr>
+                <tr>
+                  <td>通常使用哪个站点？</td>
+                  <td>
+                    <code>domainVisits</code><br /><code
+                      >minutesSinceDomainVisit</code
+                    ><br /><code>transitionsFromCurrentDomain</code>
+                  </td>
+                  <td>
+                    域名访问与从当前域名转入的衰减计数；距上次访问的分钟数。域名常用不代表同域每一页都常用。
+                  </td>
+                </tr>
+                <tr>
+                  <td>具体哪一页更相关？</td>
+                  <td>
+                    <code>tabVisits</code><br /><code>minutesSinceTabVisit</code
+                    ><br /><code>transitionsFromCurrentTab</code><br /><code
+                      >transitionsToCurrentTab</code
+                    >
+                  </td>
+                  <td>
+                    会话内该标签当前页面的访问与双向切换。导航后重置，不代表跨重启的长期偏好。
+                  </td>
+                </tr>
+                <tr>
+                  <td>这些标签从哪里打开？</td>
+                  <td>
+                    <code>relationshipToCurrent</code><br /><code
+                      >openerDistance</code
+                    >
+                  </td>
+                  <td>
+                    父子、祖先、兄弟等来源关系和边数。来源相关不保证导航后仍属同一任务；缺失关系不能当作“不相关”的证据。
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <details>
+            <summary>算法细节：当前初筛分数如何计算？</summary>
+            <div class="detail-body">
+              <p>
+                这是进入最多 20
+                个候选的启发式分数，不是模型输出的概率。域名与标签计数使用两周半衰期；权重尚未通过充分真实样本证明收益。
+              </p>
+              <pre><code>score = 1 / (recentRank + 1)
+      + 0.1 × ln(1 + domainVisits)
+      + 0.2 × ln(1 + transitionsFromCurrentDomain)
+      + 0.1 × ln(1 + tabVisits)
+      + 0.3 × ln(1 + transitionsFromCurrentTab)
+      + (已知正的 openerDistance ? 0.3 / openerDistance : 0)</code></pre>
+              <p>
+                代码使用对应时刻的衰减值计算分数；发送给模型的部分计数字段再保留一位小数。先排除固定区和不合格页面，再按分数取前
+                20 个。改变权重应先检查候选覆盖是否改善。
+              </p>
+            </div>
+          </details>
+          <div class="grid">
+            <article class="card">
+              <h4>可以外发的当前字段</h4>
+              <p>
+                有界标题、域名、近期访问摘要、时间、统计和关系。非无痕的普通
+                HTTP(S) 页面且主机名看起来属于公共 DNS 才合格。
+              </p>
+            </article>
+            <article class="card">
+              <h4>留在本地的内容</h4>
+              <p>
+                URL 路径／查询、正文、截图、窗口 ID
+                和导入的浏览历史库不进入当前请求。Key 只用于鉴权，不进入 state
+                或诊断。公共 DNS 过滤不能识别所有私有业务网站。
+              </p>
+            </article>
+          </div>
+          <details>
+            <summary>响应如何变成前端可用的概率？</summary>
+            <div class="detail-body">
+              <ol>
+                <li>
+                  model-client 读取
+                  <code>answers.next_tab.probabilities</code
+                  >，只接纳本次候选键。未知键忽略；候选中省略的项按 0 补齐。
+                </li>
+                <li>
+                  已提供的每项必须在 0–1 内，合计必须大于 0，且距离 1
+                  不超过当前允许漂移 0.2；否则拒绝整份响应。
+                </li>
+                <li>
+                  校验通过后按候选合计归一化，记录原始概率、接纳概率和转换方式。未参加请求的标签仍然是“无预测”，不是
+                  0。
+                </li>
+                <li>
+                  缓存仍用 <code>tab_101</code> 键。service 返回 UI 快照时转成
+                  <code>"101"</code>，并仅投影返回列表的概率。
+                </li>
+              </ol>
+              <p>
+                改响应解析时应保留这条诊断链，避免把“服务商原样返回”和“系统变换后使用”混为一谈。
+              </p>
+            </div>
+          </details>
+        </section>
+
+        <section id="storage" aria-labelledby="storage-title">
+          <span class="section-no">06 / 存储与清理</span>
+          <h2 id="storage-title">“保存过”不代表永远保留</h2>
+          <p>
+            先区分三种情况：后台 worker
+            休眠、扩展更新／重新加载、浏览器重启。worker
+            内存会随休眠丢失，session 用来跨 worker 恢复；local 和 IndexedDB
+            则承担更长期的数据。
+          </p>
+          <div
+            class="table-scroll"
+            tabindex="0"
+            role="region"
+            aria-label="存储生命周期"
+          >
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">位置</th>
+                  <th scope="col">保存内容</th>
+                  <th scope="col">生命周期</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>worker 内存</td>
+                  <td>当前请求、计时器、队列、readiness counters</td>
+                  <td>
+                    worker 结束就不保留。readiness counters
+                    不是跨天日志，也没有写入现有决策 JSONL。
+                  </td>
+                </tr>
+                <tr>
+                  <td><code>storage.session</code></td>
+                  <td>
+                    <code>smartRankingCache</code><br /><code
+                      >smartRankingTabRelations</code
+                    ><br /><code>smartRankingRequestControl</code>
+                  </td>
+                  <td>
+                    跨 worker
+                    休眠恢复；扩展更新／重新加载、浏览器重启后清空。关系最多 500
+                    节点、1,000 条有向边。
+                  </td>
+                </tr>
+                <tr>
+                  <td><code>storage.local</code></td>
+                  <td>
+                    config、providers、domain history、daily usage、clear
+                    pending 标记
+                  </td>
+                  <td>
+                    更新和重启保留。域名历史最多 100
+                    个，统计会衰减；当天请求预算不会因开关或清学习数据归零。
+                  </td>
+                </tr>
+                <tr>
+                  <td>activity 的 IndexedDB</td>
+                  <td>事件、决策、推理、展示、结果及历史导入</td>
+                  <td>
+                    受统一容量、保留与显式清理策略管理。长期证据不放进 ranking
+                    的 session 缓存。
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <h3>几种操作分别会做什么</h3>
+          <div class="grid">
+            <article class="card">
+              <h4>关闭 Smart ranking</h4>
+              <p>
+                停止 ranking
+                自己的新观察和预测，清理预测缓存与临时关系，保留已存 API
+                配置和长期域名统计。若 Diagnostics
+                的独立本地采集或历史导入已开启，activity 可以继续记录。
+              </p>
+            </article>
+            <article class="card">
+              <h4>清除学习数据</h4>
+              <p>
+                清除学习证据、域名统计、关系和预测缓存，保留
+                Key、普通设置、请求预算与错误控制。先持久化 pending
+                标记，失败时启动恢复；也关闭历史导入，防止立即自动回填。
+              </p>
+            </article>
+          </div>
+          <details>
+            <summary>为什么开关、Save、Test 必须分开？</summary>
+            <div class="detail-body">
+              <ul>
+                <li>
+                  <strong>开关：</strong>立即持久化，仅使用已保存的 API
+                  配置，消息不携带尚未保存的 Key 草稿。
+                </li>
+                <li>
+                  <strong>Save：</strong>只保存服务商、接口和
+                  Key；不能把旧草稿中的 enabled
+                  写回。后台读取执行时的真实开关状态。
+                </li>
+                <li>
+                  <strong>Test：</strong
+                  >测试当前草稿连接，不保存设置；成功后仍需 Save API 配置。
+                </li>
+                <li>
+                  <strong>Reset：</strong>显式恢复默认行为，包括关闭和清空 API
+                  配置，不能与普通开关混用。
+                </li>
+              </ul>
+              <p>
+                这些修改通过串行配置队列避免互相覆盖。权限申请要保持在 UI
+                的原生点击调用栈内，不能移到任意后台异步流程。
+              </p>
+            </div>
+          </details>
+          <div class="note">
+            <p>
+              <strong>已有浏览历史 ≠ 已有训练样本。</strong>
+              导入历史只能补充本机导航先验，不能重建过去没记录过的浮窗候选、展示位置和真实选择。当前历史摘要还没有接入模型输入或训练。
+            </p>
+          </div>
+        </section>
+
+        <section id="develop" aria-labelledby="develop-title">
+          <span class="section-no">07 / 开发路线</span>
+          <h2 id="develop-title">先确定要改哪一步，再打开文件</h2>
+          <div
+            class="table-scroll"
+            tabindex="0"
+            role="region"
+            aria-label="开发任务与代码入口"
+          >
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">目标</th>
+                  <th scope="col">主要位置</th>
+                  <th scope="col">验证重点</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>目标标签没进入模型池</td>
+                  <td><code>policy.ts</code></td>
+                  <td>
+                    页面资格、固定区排除、初筛分数和候选上限；区分有意排除与漏召回。
+                  </td>
+                </tr>
+                <tr>
+                  <td>在池内，但模型选得不准</td>
+                  <td>
+                    <code>policy.ts</code> 特征<br /><code
+                      >model-client.ts</code
+                    >
+                    问题
+                  </td>
+                  <td>
+                    输入是否足够、特征是否缺失、原始／接纳概率是否正确；同一群体和
+                    MRU 对照。
+                  </td>
+                </tr>
+                <tr>
+                  <td>概率正确，顺序错误</td>
+                  <td><code>ordering.ts</code></td>
+                  <td>
+                    后台与前端两条路径、同分、0、无预测槽位、固定／取消固定。
+                  </td>
+                </tr>
+                <tr>
+                  <td>结果总在操作后才到</td>
+                  <td><code>service.ts</code></td>
+                  <td>
+                    预取时机、缓存 miss
+                    原因、共享请求、暂停／退避与预算。不要直接取消交互锁。
+                  </td>
+                </tr>
+                <tr>
+                  <td>增加会话关系特征</td>
+                  <td>
+                    <code>tab-relations.ts</code> → <code>policy.ts</code>
+                  </td>
+                  <td>
+                    来源和缺失语义、导航重置、序列顺序、恢复、容量、revision。
+                  </td>
+                </tr>
+                <tr>
+                  <td>接入本地历史先验</td>
+                  <td><code>activity/history/</code> → service → policy</td>
+                  <td>
+                    有界读取、时间可用性、字段冻结、权限撤销和清理；不能在开窗热路径全库扫描。
+                  </td>
+                </tr>
+                <tr>
+                  <td>新增服务商／API 设置</td>
+                  <td>
+                    contracts / config / model-client / service / handlers
+                  </td>
+                  <td>
+                    manifest 允许域名、ui/api 权限、设置草稿、独立
+                    Key、即时开关、失败回退。
+                  </td>
+                </tr>
+                <tr>
+                  <td>新增效果指标</td>
+                  <td>evaluation / evaluation-contracts / scripts</td>
+                  <td>
+                    实际展示绑定、有效分母、缺口、版本与重复记录；离线工具不改变线上策略。
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <h3>示范：增加“候选页面近 7 天访问量”</h3>
+          <p class="intro">
+            这是一个未来开发案例，当前 state
+            尚无此字段。重点是工作顺序，而不是直接把新数字塞进提示词。
+          </p>
+          <ol class="steps">
+            <li>
+              <h3>先定义这一个数字</h3>
+              <p>
+                它是当前设备的导航访问量，还是通过浮窗主动选中的次数？是否包含今天？按
+                UTC 日历日还是滚动 168 小时？没有历史权限时返回 null
+                还是省略？先把这些写进数据契约。
+              </p>
+              <p class="muted">
+                产物：字段含义、来源、时间范围、缺失值、何时可用、外发范围。
+              </p>
+            </li>
+            <li>
+              <h3>从 activity 获取有界证据</h3>
+              <p>
+                复用现有历史摘要，核对其时间窗口和来源标记。必要时增加受控读取接口，按本次候选查询；不要在
+                policy 直接访问 IndexedDB，也不要在每次呼出时扫描完整历史。
+              </p>
+              <p class="muted">
+                产物：有限成本的输入，以及历史未导入／已清空／权限撤销时的回退。
+              </p>
+            </li>
+            <li>
+              <h3>在请求前冻结到 plan</h3>
+              <p>
+                service 取得证据，policy 组织成
+                state。冻结这次请求实际使用的值，标清可用时点；不能事后用“今天最终汇总”回填上午的预测，造成未来信息泄漏。
+              </p>
+              <p class="muted">
+                产物：可重复解释的一份输入，而不是会随时间改变的查询结果引用。
+              </p>
+            </li>
+            <li>
+              <h3>让模型理解，并让诊断看得见</h3>
+              <p>
+                需要时更新 model-client 中的问题说明。同步
+                <a href="../activity/contracts.ts">activity/contracts.ts</a
+                >、候选快照提取、推理记录和
+                <a href="../activity/diagnostics/export.ts">导出白名单</a
+                >，否则可能已经发送了新特征，导出时却看不到。
+              </p>
+              <p class="muted">
+                产物：请求 state、冻结记录、分享／本地导出的字段解释一致。
+              </p>
+            </li>
+            <li>
+              <h3>处理版本、缓存和旧数据</h3>
+              <p>
+                特征语义改变更新 featureVersion；问题改变更新
+                questionVersion；候选／排序政策改变更新
+                policyVersion。明确旧缓存如何失效，旧记录如何兼容读取，不覆盖历史快照。
+              </p>
+              <p class="muted">
+                注意：只更新
+                featureVersion／questionVersion，不会自动改变当前缓存签名。
+              </p>
+            </li>
+            <li>
+              <h3>验证边界，再观察实际收益</h3>
+              <p>
+                用合成数据覆盖缺失、时间边界、清空和旧缓存；确认热路径不被慢存储阻塞。交付后积累真实决策，比较同一群体的候选覆盖、预测可用率及普通行排序收益。
+              </p>
+              <p class="muted">
+                产物：一项可以解释、可以回退、能够独立评价的改动。
+              </p>
+            </li>
+          </ol>
+          <h3>别漏掉版本之间的区别</h3>
+          <div class="grid">
+            <article class="card">
+              <h4>策略与问题</h4>
+              <p>
+                <code>RANKING_POLICY_VERSION</code> 在 policy，当前为
+                <code>probability-mru-v2</code>，进入缓存签名与记录。<code
+                  >RANKING_QUESTION_VERSION</code
+                >
+                在 model-client，当前为 <code>next-tab-v1</code>，描述问题语义。
+              </p>
+            </article>
+            <article class="card">
+              <h4>特征与发布</h4>
+              <p>
+                <a href="../activity/versions.ts">activity/versions.ts</a> 的
+                featureVersion 当前为 <code>legacy-v1</code>。manifest
+                版本标记一次新编译交付；数据库版本只在存储结构确实需要时升级。
+              </p>
+            </article>
+          </div>
+          <div class="note caution">
+            <p>
+              <strong>保持模块边界。</strong> UI 不导入后台 service；纯 policy /
+              ordering / config 不依赖 Chrome、DOM 或存储。ranking
+              的长期事件存储继续归 activity
+              管理。以后迁移桌面端可以先复用纯计算部分，整套 Chrome service
+              仍需要适配。
+            </p>
+          </div>
+        </section>
+
+        <section id="debug" aria-labelledby="debug-title">
+          <span class="section-no">08 / 调试与评价</span>
+          <h2 id="debug-title">一次异常，从一条 decision 开始查</h2>
+          <p>
+            在
+            <strong>Advanced → Diagnostics</strong>
+            找到发生问题的呼出，查看单次详情或导出。先把“发生了什么”串起来，再调整算法。
+          </p>
+          <div class="hub">
+            <strong
+              >decisionId → displayRevision → inferenceId → outcome</strong
+            >
+            <p>
+              哪次呼出 → 当时真正看到的顺序 → 使用哪次预测 → 最后实际选择了什么
+            </p>
+          </div>
+          <ol class="steps">
+            <li>
+              <h3>目标是否属于普通模型候选？</h3>
+              <p>
+                看候选的保护原因、资格与
+                <code>includedInModel</code>。固定区被排除是产品规则；普通目标被
+                20 个上限或页面资格排除，才需要进一步分析覆盖。
+              </p>
+            </li>
+            <li>
+              <h3>模型收到的内容是否正确？</h3>
+              <p>
+                看 <code>stateSnapshot</code> 和
+                <code>criteriaSnapshot</code
+                >。检查当时特征、标题、上下文，而不是事后重新查询的当前值。分享导出若缺字段，再检查导出白名单。
+              </p>
+            </li>
+            <li>
+              <h3>请求结果是否有效、是否及时？</h3>
+              <p>
+                看请求状态、开始／结束时间、原始与接纳概率、转换标记；再看关联状态是否
+                deadline、locked、closed 或 context_changed。
+              </p>
+            </li>
+            <li>
+              <h3>这次结果是否真的显示？</h3>
+              <p>
+                确认展示 revision 引用了哪一个
+                inferenceId。请求成功、后端送达、前端渲染是三个节点；不能把未显示的预测算作用户体验。
+              </p>
+            </li>
+            <li>
+              <h3>最后才判断排序是否变好</h3>
+              <p>
+                用真实普通区选择，比较同一候选群体的实际排序与
+                MRU。单次错排用于找原因，小样本不能推断长期准确率或因果收益。
+              </p>
+            </li>
+          </ol>
+          <details>
+            <summary>Test 通了，但没有预测，先看哪里？</summary>
+            <div class="detail-body">
+              <p>
+                确认 API 草稿已 Save、开关已开启，并且有合格普通候选。接着看
+                service 的暂停、权限、预算和退避。Test
+                是独立合成探测，不走正式预测调度。
+              </p>
+              <p>
+                Diagnostics 的 readiness counters 可以解释当前 worker 的缓存
+                miss／预取跳过原因，例如
+                signature、expired、unconfigured、budget。但它们不是历史某一次呼出的证明；查过去仍以持久化决策为准。
+              </p>
+            </div>
+          </details>
+          <details>
+            <summary>有两条成功推理，应该用哪条算效果？</summary>
+            <div class="detail-body">
+              <p>
+                使用确认时真实展示引用的那次推理，而且它必须在展示和选择前已经完成。不能挑更准的一条，也不能用迟到结果替代当时看到的列表。缓存可能让多个
+                decision 复用同一 inference；一个 decision
+                也可能有初始和补排两个展示 revision。
+              </p>
+            </div>
+          </details>
+          <details>
+            <summary>第一次 E1 分析能说明什么？</summary>
+            <div class="detail-body">
+              <p>
+                先看数据缺口与预测可用率，再看成对的 Top 1、Top 3、MRR。当前
+                modelPoolRecall
+                只描述已采用预测群体中的模型池覆盖，不代表全部呼出；固定区选择未入池是有意设计，不能混作普通区漏召回。
+              </p>
+              <p>
+                历史导入数据和 worker counters 没有包含在当前决策 JSONL
+                中。更多指标、时间滚动学习、概率校准和本地训练仍是后续方案。操作与统计口径见
+                <a href="../../../docs/ranking-evaluation.md"
+                  >E1 导出与分析指南</a
+                >。
+              </p>
+            </div>
+          </details>
+        </section>
+
+        <section id="checks" aria-labelledby="checks-title">
+          <span class="section-no">09 / 必要验证</span>
+          <h2 id="checks-title">按改动范围选测试，不必每次全跑</h2>
+          <p>
+            以下命令在仓库根目录运行。源码测试使用合成数据和替身，不要求真实 Key
+            或操作 Chrome。
+          </p>
+          <div
+            class="table-scroll"
+            tabindex="0"
+            role="region"
+            aria-label="测试覆盖与入口"
+          >
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">改动范围</th>
+                  <th scope="col">测试文件</th>
+                  <th scope="col">重点</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>候选／概率／顺序</td>
+                  <td>
+                    <a href="ranking-test.ts">ranking-test.ts</a><br /><a
+                      href="ordering-test.ts"
+                      >ordering-test.ts</a
+                    >
+                  </td>
+                  <td>固定区、同分、零概率、无预测槽位、隐藏候选与签名。</td>
+                </tr>
+                <tr>
+                  <td>关系与事件整合</td>
+                  <td>
+                    <a href="tab-relations-test.ts">tab-relations-test.ts</a
+                    ><br /><a href="relationship-integration-test.ts"
+                      >relationship-integration-test.ts</a
+                    >
+                  </td>
+                  <td>来源链、导航、关闭、替换、恢复、设置／即时开关。</td>
+                </tr>
+                <tr>
+                  <td>初始化／清理／请求控制</td>
+                  <td>
+                    <a href="initialization-test.ts">initialization-test.ts</a
+                    ><br /><a href="clear-learning-integration-test.ts"
+                      >clear-learning-integration-test.ts</a
+                    >
+                  </td>
+                  <td>失败重试、旧请求隔离、暂停和预算保留。</td>
+                </tr>
+                <tr>
+                  <td>冻结字段／导出</td>
+                  <td>
+                    <a href="../activity/inference-recorder-test.ts"
+                      >inference-recorder-test.ts</a
+                    ><br /><a href="../activity/decision-recorder-test.ts"
+                      >decision-recorder-test.ts</a
+                    ><br /><a href="../activity/diagnostics/export-test.ts"
+                      >export-test.ts</a
+                    >
+                  </td>
+                  <td>记录与真实输入相符，导出字段不丢失，分享脱敏正确。</td>
+                </tr>
+                <tr>
+                  <td>补排与交互证据</td>
+                  <td>
+                    <a href="../switcher/opening-policy-test.ts"
+                      >opening-policy-test.ts</a
+                    ><br /><a href="../../ui/switcher/decision-trace-test.ts"
+                      >decision-trace-test.ts</a
+                    >
+                  </td>
+                  <td>本地锁、迟到结果、真实展示回执。</td>
+                </tr>
+                <tr>
+                  <td>离线指标／CLI</td>
+                  <td>
+                    <a href="evaluation-test.ts">evaluation-test.ts</a><br /><a
+                      href="../../../scripts/evaluate-ranking-test.ts"
+                      >scripts/evaluate-ranking-test.ts</a
+                    >
+                  </td>
+                  <td>时序、有效分母、缺失、去重和文件边界。</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <details>
+            <summary>复制常用命令</summary>
+            <div class="detail-body">
+              <pre><code># 源码和测试类型检查
+npm run test:ts
+
+# 只验证候选、概率解析与排序
+npx mocha --require ts-node/register --bail src/modules/ranking/ranking-test.ts src/modules/ranking/ordering-test.ts
+
+# 离线评估及其 CLI 的合成测试
+npm run test:evaluation
+
+# 分析用户明确导出的一份文件；替换为实际绝对路径
+npm run evaluate:ranking -- --input /absolute/export.jsonl</code></pre>
+              <p>
+                设置消息还可检查
+                <a href="../../ui/api/client-test.ts">client-test.ts</a> 与
+                <a href="../../ui/settings/settings-reset-test.ts"
+                  >settings-reset-test.ts</a
+                >。服务单例测试要恢复 Chrome
+                替身、计时器、模块缓存和全局对象，避免相互污染。
+              </p>
+            </div>
+          </details>
+          <h3>交付前看这四项</h3>
+          <ul>
+            <li>
+              新语义是否有针对性用例，类型检查是否通过？没有引入真实模型调用作为自动测试。
+            </li>
+            <li>
+              是否需要更新政策／特征／问题版本，旧缓存和旧记录是否仍可正确处理？
+            </li>
+            <li>
+              README、这份阅读版、数据契约和进度中的相关说明是否同步？只维护一份当前发布／验收状态。
+            </li>
+            <li>
+              代码交付更新 manifest 并编译，按仓库约定直接更新原 TabPop
+              目录，保留扩展身份、Key 和配置。Chrome
+              刷新与验收交用户；仅文档修改不编译、不递增版本。
+            </li>
+          </ul>
+        </section>
+
+        <section id="terms" aria-labelledby="terms-title">
+          <span class="section-no">10 / 术语速查</span>
+          <h2 id="terms-title">遇到这些词，可以这样理解</h2>
+          <dl class="glossary">
+            <dt>MRU</dt>
+            <dd>
+              Most Recently
+              Used，最近访问优先。用于默认顺序，也用于概率相同的兜底。
+            </dd>
+            <dt>候选初筛</dt>
+            <dd>
+              从普通标签里选出最多 20 个参加模型判断。初筛分数不是预测概率。
+            </dd>
+            <dt>criteria / state</dt>
+            <dd>
+              criteria 是模型可以选的答案集合；state
+              是帮助它判断的上下文和特征。
+            </dd>
+            <dt>plan</dt>
+            <dd>这一次准备发给模型的计划，包含候选、输入和缓存身份。</dd>
+            <dt>signature</dt>
+            <dd>
+              上下文签名。用于判断旧预测是否还能复用，不是整个请求内容的逐字哈希。
+            </dd>
+            <dt>prefetch</dt>
+            <dd>预取：用户尚未呼出时，在后台提前准备预测。</dd>
+            <dt>snapshot</dt>
+            <dd>
+              某一时点冻结下来的值。调试应该看当时的输入和展示，而不是现在重新计算出的值。
+            </dd>
+            <dt>opening / lock</dt>
+            <dd>
+              一次浮窗会话及其交互锁。开始操作后冻结顺序与概率，保护当前选择。
+            </dd>
+            <dt>worker</dt>
+            <dd>
+              Chrome
+              扩展后台执行环境，空闲时可能休眠。不能假设内存变量一直存在。
+            </dd>
+            <dt>decision / inference</dt>
+            <dd>
+              decision 是一次切换决策；inference
+              是一次模型推理。缓存和补排使它们不必一一对应。
+            </dd>
+            <dt>displayRevision</dt>
+            <dd>
+              同一次呼出中，实际展示过的列表版本。确认动作必须关联当时看到的版本。
+            </dd>
+            <dt>E1</dt>
+            <dd>
+              本项目第一阶段离线评估：分析明确导出的决策证据，不训练模型，不改在线排序。
+            </dd>
+          </dl>
+        </section>
+        <footer>
+          <p>
+            本页是
+            <a href="README.md">ranking README</a>
+            的讲解版，使用虚构例子帮助阅读。新增或调整规则时，请同步这两份文档。页面无脚本、无外部资源、无数据采集；可以直接打开本地
+            HTML 阅读。
+          </p>
+          <p>
+            进一步阅读：<a
+              href="../../../docs/architecture-and-data-contracts.md"
+              >架构与数据契约</a
+            >
+            · <a href="../../../docs/ranking-evaluation.md">离线评估指南</a> ·
+            <a href="../../../docs/implementation-progress.md">当前进度</a>
+          </p>
+        </footer>
+      </main>
+    </div>
+  </body>
+</html>
