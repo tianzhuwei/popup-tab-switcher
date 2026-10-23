@@ -5,11 +5,11 @@
 ## 当前状态
 
 - **历史稳定点**：`stable/20261021.1` → `bf002b2a21eee97e96415bcc8a9977956683b344`，版本 `20261021.1`；标签保持不变。
-- **当前阶段**：基础设施和 R2 已开发交付；R3 修复 Smart ranking 开关依赖 Save 的问题。开关立即生效，Save 只保存 API 配置；排序政策继续为 probability-mru-v2，模型输入与训练逻辑不变。
+- **当前阶段**：S1／S2 独立配置页面与工具栏快捷设置已开发交付，等待用户 Chrome 验收。统计数据底座 S3 和浏览概览 S4 尚未开始；排序政策与模型输入继续保持 probability-mru-v2。
 - **当前工作区**：主目录使用任务分支 `feat/local-history-learning`，起点为 master 的 `45fc328`。原开发 worktree 与旧构建目录保持删除；历史稳定标签、master 和 `refactor/architecture` 引用未移动，没有推送远程。
-- **最近代码提交**：R3 为 `2ceee83e85bb36d1afcf5c0c1ebbf4bd25dc2802`（开关与 API 保存分离），版本 **20261023.4**。G7 已将本批 20261023.4 更新到原安装目录；排序政策继续为 probability-mru-v2。
-- **源码与当前安装**：源码、已验证 production 产物与原 `/Applications/01-CrhomeExtension/TabPop` 安装均为 **20261023.4**。G7 替换四个编译文件，22 文件哈希与构建一致，原扩展 ID 保留；没有访问浏览器存储或操作 Chrome，待用户手动刷新测试。
-- **本批代码验证（R3）**：源码／测试类型检查、54 项针对性合成测试、production 编译、六个入口语法与 22 文件集合核对通过。相对 20261023.3 仅后台、内容／设置脚本和 manifest 改变，其余 18 文件不变；没有完整套件或压力测试。未访问真实 Chrome／Key／模型。
+- **最近代码提交**：S1／S2 为 `7fdde8c22276d42a78974547d41661e41172bca8`（浏览器配置标签页、共享主题、快捷控件与同步），版本 **20261023.5**。
+- **源码与当前安装**：源码、已验证 production 产物与原 `/Applications/01-CrhomeExtension/TabPop` 安装均为 **20261023.5**。25 个安装文件哈希与构建一致，新增 options 三文件；原扩展 ID、名称、图标、权限、Key 与配置保留。未操作 Chrome，待用户手动刷新。
+- **本批代码验证（S1／S2）**：源码／测试类型、39 项针对性合成测试、production 编译、七入口语法与 25 文件集合／安装哈希核对通过。Codex 内置浏览器仅加载独立合成 Chrome API 替身，核对浅色／暗色、窄屏、464px 自然弹出高度，以及 Test 期间外部开关变化与 API 草稿保留；未读取真实 Key／浏览数据或发起真实模型请求。切换浮窗、手势、预览与诊断脚本哈希不变。
 
 本节是**当前版本、代码提交与人工验收状态的统一记录**；下方批次是当时的执行证据。其他文档通过链接引用本节，不再分别维护一份“当前交付版本”。[README](../README.md) 负责使用与开发入口，[架构与数据契约](architecture-and-data-contracts.md) 负责现行模块和数据边界，[idea.md](../idea.md) 保留研究假设，[E1 使用说明](ranking-evaluation.md) 负责导出步骤、离线命令与指标限制。历史方案与尚未实施的实验不作为当前功能承诺。
 
@@ -38,6 +38,8 @@
 | R1  | 完整源码审查与运行修复   | 开发完成待验收 | 7 项已确认问题，19 项新回归；类型、277 项测试与 production 编译通过                | 0bf5df5；20261023.2，安装保持不变 |
 | R2  | 固定区退出预测候选       | 开发完成待验收 | 置顶／当前／上一个不入模型选择项，普通概率／MRU 保持，缓存与追踪升级 v2           | 3120ef6；20261023.3，81 项针对性测试与编译通过 |
 | R3  | 排序开关与 API 保存分离 | 开发完成待验收 | 独立即时开关、API Save 保留当前启用状态；保留草稿与凭据，失败回退及串行写入         | 2ceee83；20261023.4，54 项针对性测试与编译通过 |
+| S1／S2 | 独立配置页与快捷设置 | 开发完成待验收 | 浏览器 options_ui、共享浅暗主题、原控件迁移、跨视图同步及可信 API 路由 | 7fdde8c；20261023.5，39 项针对性测试与原目录安装完成 |
+| S3／S4 | 浏览统计底座与概览 | 未开始 | 明确激活／导航／前台估算时长、覆盖与时区后接真实统计 UI | 见配置与浏览统计实施计划 |
 | G2  | 基础设施合入与工作区清理 | 已完成         | master 快进合入 16 个提交；移除开发 worktree；原路径调试产物与稳定标签保留           | 合入 43bc385；类型与文件哈希核对通过，未操作 Chrome   |
 | G3  | 调试产物清理             | 已完成         | 用户确认已移除调试扩展；删除原开发目录和主目录旧 build-dev，共 40 个生成文件       | 稳定安装与其余旧构建哈希不变，未操作 Chrome          |
 | G4  | 主版本重新编译交付       | 开发完成待验收 | 20261022.5 production 构建；原稳定身份与路径保留；22 个部署文件哈希匹配             | bfe2817；未单独登记验收，交付已由 G5 替代           |
@@ -523,3 +525,15 @@ Chrome 手动验收：待用户／用户反馈／已通过
 - 未访问 Chrome 配置／已保存 API Key／扩展存储，未重置普通配置／学习数据；没有操作 Chrome 或调用模型。既有 54 项代码检查与构建验证沿用 R3，不为文件复制重复运行测试。
 - 后续约定：代码修复、必要验证、版本递增、编译核对和目标目录更新作为同次交付完成；内部临时编译不再构成等待用户确认的停点，不保留重复归档。Chrome 手动刷新与验收继续交用户。
 - [ ] 用户刷新原扩展并测试 20261023.4；源码功能提交仍为 2ceee83，维护约定与部署记录单独提交。
+
+## S1／S2：浏览器配置标签页与快捷设置
+
+- 用户确认 [五批实施计划](settings-dashboard-plan.md)，本次先完成页面与设置迁移；统计不展示示例占位数据，也不提前改变采集、预测或排序。
+- 新 options/index.html 通过 manifest.options_ui 以浏览器标签打开，包含 Preferences、Smart ranking、Data & diagnostics；工具栏保留主题、预览、悬停选择、视觉效果、ranking 开关与 All settings。原数值参数、权限申请和恢复默认行为保留。
+- 表单共享控件、主题与现有 settings key；完整页不连接 POPUP_SCRIPT 或启动 DEMO_SETTINGS，避免调整参数时切走当前标签。页面释放自身订阅，跨视图更新不触发演示。
+- ranking 配置权限限定可信顶层工具栏页和新 options 的已知路由；拒绝其他页面、查询参数与子框架。Diagnostics 的查询／导出／清空访问权限没有放宽。
+- 分区切换保留 API 草稿；开关和 API Save 仍分离。修复外部存储通知在 Test／Save／加载期间被丢弃的同步边界：操作结束后协调真实 enabled，不覆盖未保存字段。
+- 类型与 39 项针对性测试通过；合成 UI fixture 确认延迟开关同步、可见 endpoint 草稿保持、浅暗主题与窄屏无水平溢出。没有整套压力测试或真实 Chrome 测试。
+- 产物为 `/private/tmp/tabpop-options-20261023.5.fDNyZl/extension`。七个 JS 入口语法与 HTML 资源引用核对通过；manifest 相比 .4 仅递增 version 并新增 options_ui，保留原身份与权限。
+- 已自动更新原 TabPop：新增 options/index.html、options/index.js、options/index.js.LICENSE.txt，替换 background.js、settings/index.html、settings/index.js、manifest.json；共 25 文件逐一 SHA-256 匹配。未删除既有安装文件，没有触碰浏览器存储，原 ID `meonejnmljcnoodabklmloagmnmcmlam` 保留。
+- content.js、pinch-gesture.js、preview/index.js、diagnostics/index.js 与 .4 安装逐字节不变。依赖与 API Key 未修改。Chrome 重载与手动验收由用户执行，完成后再推进 S3／S4。
