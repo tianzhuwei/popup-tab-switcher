@@ -80,10 +80,16 @@ export function openDiagnostics() {
   });
 }
 
-export type OptionsSection = "preferences" | "smart-ranking" | "data";
+export type OptionsSection =
+  | "preferences"
+  | "smart-ranking"
+  | "data"
+  | "overview";
 
 export function openOptionsPage(section: OptionsSection = "preferences") {
-  const route = ["preferences", "smart-ranking", "data"].includes(section)
+  const route = ["preferences", "smart-ranking", "data", "overview"].includes(
+    section
+  )
     ? section
     : "preferences";
   return chrome.tabs.create({

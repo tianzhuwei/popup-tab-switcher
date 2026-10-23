@@ -1,4 +1,10 @@
 import * as historyStorage from "./history/storage";
+import { readBrowsingStatistics } from "./statistics/storage";
+import type {
+  IBrowsingStatistics,
+  IBrowsingStatisticsRequest,
+  IStatisticsHistoryAccess,
+} from "./statistics/contracts";
 import type {
   IHistoryImportState,
   IHistoryPageImport,
@@ -89,6 +95,18 @@ export class ActivityRepository {
 
   async initialize(): Promise<IActivityControl> {
     return this.getControl();
+  }
+
+  async getBrowsingStatistics(
+    request: IBrowsingStatisticsRequest,
+    history: IStatisticsHistoryAccess
+  ): Promise<IBrowsingStatistics> {
+    return readBrowsingStatistics(
+      await this.connection(),
+      request,
+      this.now(),
+      history
+    );
   }
 
   private async connection(): Promise<ActivityDatabase> {

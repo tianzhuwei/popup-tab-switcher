@@ -17,9 +17,14 @@ import {
 import { resetSettings, ISettingsResetTarget } from "./settings-reset";
 import type { ISettingsStoreObject } from "./settings-store";
 import { SmartRankingSettings } from "./smart-ranking-settings";
+import { BrowsingOverview } from "./browsing-overview";
 import styles from "./settings.module.scss";
 
-export type SettingsSection = "preferences" | "smart-ranking" | "data";
+export type SettingsSection =
+  | "overview"
+  | "preferences"
+  | "smart-ranking"
+  | "data";
 
 interface IProps {
   section: SettingsSection;
@@ -76,6 +81,9 @@ export function SettingsForm(props: IProps) {
 
   return (
     <div class={styles.form}>
+      <Show when={props.section === "overview"}>
+        <BrowsingOverview />
+      </Show>
       {/* Keep every section mounted so navigation preserves unsaved API drafts. */}
       <div hidden={props.section !== "preferences"}>
         <Show

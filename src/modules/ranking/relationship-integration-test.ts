@@ -620,6 +620,7 @@ describe("smart ranking relationship integration", () => {
         "options/index.html#preferences",
         "options/index.html#smart-ranking",
         "options/index.html#data",
+        "options/index.html#overview",
       ]) {
         const sender = { ...trusted, url: chrome.runtime.getURL(page) };
         const read = await rankingHandlers[

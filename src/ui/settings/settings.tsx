@@ -26,6 +26,12 @@ const sections: {
   description: string;
 }[] = [
   {
+    id: "overview",
+    title: "Browsing overview",
+    icon: "bar_chart",
+    description: "See your browsing patterns, with data kept on this device.",
+  },
+  {
     id: "preferences",
     title: "Preferences",
     icon: "tune",
@@ -163,6 +169,8 @@ function Settings(props: ISettingsProps) {
                 ? "Could not save"
                 : section() === "smart-ranking"
                 ? "Use Save for API changes"
+                : section() === "overview"
+                ? "Local data only"
                 : "Changes save automatically"}
             </span>
           </header>

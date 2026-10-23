@@ -6,6 +6,8 @@ import * as settings from "../modules/settings/contracts";
 import * as activity from "../modules/activity/trace-contracts";
 import * as diagnostics from "../modules/activity/diagnostics/contracts";
 import * as learning from "../modules/activity/learning-contracts";
+import * as statistics from "../modules/activity/statistics/contracts";
+import { createStatisticsHandlers } from "../modules/activity/statistics/handlers";
 import { createLearningHandlers } from "../modules/activity/learning-handlers";
 import { getSmartRankingReadinessStatus } from "../modules/ranking/service";
 import { handleMessage } from "../platform/messaging/dispatcher";
@@ -27,6 +29,7 @@ export const Message = {
   ...activity.ActivityMessage,
   ...diagnostics.DiagnosticsMessage,
   ...learning.LearningMessage,
+  ...statistics.StatisticsMessage,
 };
 
 type IBackgroundMessages = switcher.ISwitcherMessages &
@@ -36,7 +39,8 @@ type IBackgroundMessages = switcher.ISwitcherMessages &
   settings.ISettingsMessages &
   activity.IActivityMessages &
   diagnostics.IDiagnosticsMessages &
-  learning.ILearningMessages;
+  learning.ILearningMessages &
+  statistics.IStatisticsMessages;
 type IBackgroundResponses = switcher.ISwitcherResponses &
   tabs.ITabsResponses &
   ranking.IRankingResponses &
@@ -44,7 +48,8 @@ type IBackgroundResponses = switcher.ISwitcherResponses &
   settings.ISettingsResponses &
   activity.IActivityResponses &
   diagnostics.IDiagnosticsResponses &
-  learning.ILearningResponses;
+  learning.ILearningResponses &
+  statistics.IStatisticsResponses;
 type IBackgroundHandlers = IHandlers<IBackgroundMessages, IBackgroundResponses>;
 
 export function createBackgroundMessageListener(
@@ -64,6 +69,7 @@ export function createBackgroundMessageListener(
       Message.ProbeDecision,
       ...Object.values(diagnostics.DiagnosticsMessage),
       ...Object.values(learning.LearningMessage),
+      ...Object.values(statistics.StatisticsMessage),
     ],
   });
 }
@@ -78,5 +84,6 @@ export function createBackgroundMessageHandlers(): Partial<IBackgroundHandlers> 
     ...activityHandlers,
     ...diagnosticsHandlers,
     ...createLearningHandlers(undefined, getSmartRankingReadinessStatus),
+    ...createStatisticsHandlers(),
   };
 }

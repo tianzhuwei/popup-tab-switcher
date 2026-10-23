@@ -101,6 +101,15 @@ flowchart TD
 
 后台和排序仍按原顺序订阅 Chrome 事件；此次职责迁移不改变观察串行化、请求合并或初始化语义。ranking 的调度、存储与特征可在后续实际调整时按需提取，不为目录完整增加层数。
 
+### 2.1 浏览统计查询
+
+- `modules/activity/statistics/contracts.ts` 定义只读查询；`storage.ts` 在同一个有界只读事务内读取原记录；`aggregation.ts` 负责窗口裁剪、域名归属和本地日期分桶。`ActivityRepository.getBrowsingStatistics` 提供后台入口，不新增数据库或索引。
+- `statistics/handlers.ts` 仅接受完整配置页的可信顶层 sender，检查范围、时区与查询前后 dataEpoch／历史授权状态；`app/message-handlers.ts` 装配，`ui/api/statistics.ts` 传输，`ui/settings/browsing-overview.tsx` 展示。原 Diagnostics 的导出、清空和学习控制权限不扩展给概览。
+- 查询窗口是后端 `asOf` 之前连续 1／7／30 个 24 小时；区间为 `[from, to)`。每日图按请求的 IANA 时区切分，包含夏令时和首尾部分日期；不复用 UTC 日摘要冒充本地日统计。
+- 导航访问只来自启用且授权的 `historyVisits`；`activated` 单列为标签切换。前台估算时长来自 `durationQuality=estimated` 的完整区间，归属 `previousPageKey`，与窗口／日期求交。当前区间、worker 中断和未知区间不推算；没有证据显示 null，UI 显示 `—`。
+- 历史功能和权限有效时，元数据可回退到保留的历史摘要域名，无法归属的记录单列于覆盖信息。每个来源扫描最多 20,000 条，元数据各最多 1,000 条，站点返回最多 200 个；总数覆盖所有已扫描记录，不限于返回的站点行。截断、淘汰、采集状态与未知时长明确标记，不承诺完整浏览历史。
+- 统计按需计算，不在开窗／手势热路径查询，不轮询、不自动启用采集或历史权限、不外发，也不改变预测输入。派生结果不写入另一份永久缓存；继承原库保留、停用和清空规则，前端切换范围／离开页面会丢弃迟到响应。
+
 ## 3. 目标目录、接口与运行边界
 
 ### 3.1 目标目录

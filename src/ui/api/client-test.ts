@@ -4,6 +4,7 @@ import * as tabs from "./tabs";
 import * as ranking from "./ranking";
 import * as previews from "./previews";
 import * as settings from "./settings";
+import * as statistics from "./statistics";
 import { defaultSmartRankingConfig } from "../../modules/ranking/config";
 
 type MessageListener = (
@@ -102,10 +103,11 @@ describe("Feature API compatibility", () => {
     await settings.openOptionsPage();
     await settings.openOptionsPage("smart-ranking");
     await settings.openOptionsPage("data");
+    await settings.openOptionsPage("overview");
     await settings.openOptionsPage("../other" as settings.OptionsSection);
     assert.deepStrictEqual(
       opened,
-      ["preferences", "smart-ranking", "data", "preferences"].map(
+      ["preferences", "smart-ranking", "data", "overview", "preferences"].map(
         (section) => ({
           active: true,
           url: `chrome-extension://test/options/index.html#${section}`,
@@ -124,6 +126,33 @@ describe("Feature API compatibility", () => {
     assert.strictEqual(calls, 1);
     dispose();
     assert.strictEqual(storageListeners.size, 0);
+  });
+
+  it("requests read-only statistics and maps known failures without raw data", async () => {
+    const request = { days: 7 as const, timeZone: "Asia/Singapore" };
+    const data = { sites: [], totals: {} };
+    response = { ok: true, value: data };
+    assert.strictEqual(await statistics.getBrowsingStatistics(request), data);
+    assert.deepStrictEqual(sent, [{ type: "GetBrowsingStatistics", request }]);
+    for (const [code, message] of [
+      ["denied", /Open browsing overview/],
+      ["invalid_request", /supported time range/],
+      ["stale", /Learning data changed/],
+      ["unavailable", /unavailable/],
+    ] as const) {
+      response = { ok: false, code };
+      await assert.rejects(statistics.getBrowsingStatistics(request), message);
+    }
+    response = undefined;
+    await assert.rejects(
+      statistics.getBrowsingStatistics(request),
+      /unavailable/
+    );
+    runtime.lastError = { message: "private failure detail" };
+    await assert.rejects(
+      statistics.getBrowsingStatistics(request),
+      /Browsing statistics are unavailable/
+    );
   });
 
   it("preserves popup, prediction-update and preview request identities", async () => {

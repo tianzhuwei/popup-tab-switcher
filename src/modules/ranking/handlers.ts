@@ -50,7 +50,7 @@ function isRankingSettingsSender(
   const options = chrome.runtime.getURL("options/index.html");
   return (
     sender.url === popup ||
-    ["", "#preferences", "#smart-ranking", "#data"].some(
+    ["", "#preferences", "#smart-ranking", "#data", "#overview"].some(
       (hash) => sender.url === `${options}${hash}`
     )
   );
