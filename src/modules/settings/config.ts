@@ -7,6 +7,8 @@ export const defaultSettings: ISettings = {
   themeMode: "auto",
   isVisualEffectsEnabled: false,
   isPinchGestureEnabled: false,
+  isHoldGestureEnabled: false,
+  holdGestureDelay: 650,
   isTabPreviewEnabled: false,
   isTabPreviewAutoEnabled: true,
   popupWidth: 420,

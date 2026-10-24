@@ -1,6 +1,8 @@
 import { SettingsService } from "../settings/service";
 import { log } from "../../platform/logging/logger";
-import { setPinchGestureState } from "./contracts";
+import { setPageGestureSettings } from "./contracts";
+import type { IPageGestureSettings } from "./contracts";
+import { anyPageGestureEnabled, pageGestureSettings } from "./gesture-settings";
 import { PINCH_GESTURE_ORIGINS } from "../../platform/chrome/gesture-permissions";
 
 const SCRIPT_ID = "popup-tab-switcher-pinch";
@@ -12,6 +14,7 @@ const READINESS_TIMEOUT = 5000;
 interface IPinchSession {
   version: string;
   retryTabIds: number[];
+  settings?: IPageGestureSettings;
 }
 
 interface IInjectedDocument extends chrome.scripting.InjectionResult<unknown> {
@@ -28,29 +31,30 @@ interface ITabCheck {
 
 let initialized = false;
 let requestedEnabled = false;
+let requestedSettings = pageGestureSettings();
 let registered = false;
 let revision = 0;
 // Renderer checks cannot block extension registration or disabling.
 let queue: Promise<unknown> = Promise.resolve();
 let persistence: Promise<void> = Promise.resolve();
-let latestRequest: { value: boolean; promise: Promise<void> } | undefined;
+let latestRequest: { signature: string; promise: Promise<void> } | undefined;
 let sessionVersion = "";
 const retryTabIds = new Set<number>();
 const tabRevisions = new Map<number, number>();
 const checks = new Map<number, ITabCheck>();
 
-export function initPinchGestures(): void {
+export function initPageGestures(): void {
   if (initialized) return;
   initialized = true;
   chrome.storage.onChanged.addListener((changes, area) => {
     if (
       area === "local" &&
       changes.settings &&
-      (changes.settings.oldValue?.isPinchGestureEnabled === true) !==
-        (changes.settings.newValue?.isPinchGestureEnabled === true)
+      JSON.stringify(pageGestureSettings(changes.settings.oldValue)) !==
+        JSON.stringify(pageGestureSettings(changes.settings.newValue))
     ) {
-      void setPinchGesturesEnabled(
-        changes.settings.newValue?.isPinchGestureEnabled === true
+      void setPageGestures(
+        pageGestureSettings(changes.settings.newValue)
       ).catch(reportError);
     }
   });
@@ -91,17 +95,21 @@ export function initPinchGestures(): void {
   void SettingsService.getSettings()
     .then(async (settings) => {
       if (startingRevision !== revision) return;
-      if (settings.isPinchGestureEnabled) await reconcilePermissions();
+      if (anyPageGestureEnabled(settings)) await reconcilePermissions();
       if (startingRevision === revision) {
-        return setPinchGesturesEnabled(settings.isPinchGestureEnabled);
+        return setPageGestures(pageGestureSettings(settings));
       }
     })
     .catch(reportError);
 }
 
-export function setPinchGesturesEnabled(value: boolean): Promise<void> {
-  if (latestRequest?.value === value) return latestRequest.promise;
+export function setPageGestures(settings: IPageGestureSettings): Promise<void> {
+  settings = pageGestureSettings(settings);
+  const signature = JSON.stringify(settings);
+  if (latestRequest?.signature === signature) return latestRequest.promise;
+  const value = anyPageGestureEnabled(settings);
   const wasEnabled = requestedEnabled;
+  requestedSettings = settings;
   requestedEnabled = value;
   registered = false;
   const epoch = ++revision;
@@ -131,7 +139,7 @@ export function setPinchGesturesEnabled(value: boolean): Promise<void> {
       }
       retryTabIds.clear();
       if (value && isCurrent(epoch)) {
-        throw new Error("Webpage access is required for the pinch gesture.");
+        throw new Error("Website access is required for page gestures.");
       }
       return;
     }
@@ -152,7 +160,10 @@ export function setPinchGesturesEnabled(value: boolean): Promise<void> {
     if (!isCurrent(epoch)) return;
     const saved = session[SESSION_KEY] as Partial<IPinchSession> | undefined;
     sessionVersion = chrome.runtime.getManifest().version;
-    const repairAll = !scripts.length || saved?.version !== sessionVersion;
+    const repairAll =
+      !scripts.length ||
+      saved?.version !== sessionVersion ||
+      JSON.stringify(saved?.settings) !== signature;
     retryTabIds.clear();
     const savedRetries = saved?.retryTabIds;
     if (Array.isArray(savedRetries)) {
@@ -201,7 +212,7 @@ export function setPinchGesturesEnabled(value: boolean): Promise<void> {
       );
     }
   });
-  const request = { value, promise: pending };
+  const request = { signature, promise: pending };
   latestRequest = request;
   const clearRequest = () => {
     if (latestRequest === request) latestRequest = undefined;
@@ -267,7 +278,7 @@ function ensureTab(tabId: number, epoch: number): Promise<void> {
       }
       if (!canCheck(epoch) || checks.get(tabId) !== check) return;
       if (tab.discarded || tab.status === "loading") return;
-      log("[Pinch gesture listener unavailable]", { tabId, error });
+      log("[Page gesture listener unavailable]", { tabId, error });
       throw error;
     })
     .finally(() => {
@@ -292,7 +303,16 @@ async function checkTab(
     !isCheckCurrent(tabId, check)
   )
     return;
-  const initial = await probeTab(tabId);
+  const notified = await chrome.tabs
+    .sendMessage(tabId, setPageGestureSettings(requestedSettings), {
+      frameId: 0,
+    })
+    .then(
+      () => true,
+      () => false
+    );
+  if (!isCheckCurrent(tabId, check)) return;
+  const initial = notified ? await probeTab(tabId) : undefined;
   if (!isCheckCurrent(tabId, check)) return;
   if (initial?.result === true) return true;
 
@@ -319,10 +339,13 @@ async function probeTab(tabId: number) {
   const [result] = await chrome.scripting.executeScript({
     target: { tabId, frameIds: [0] },
     injectImmediately: true,
-    func: async () => {
+    args: [sessionVersion],
+    func: async (version: string) => {
       const scope = window as Window & {
         __popupTabSwitcherPinchReady?: Promise<boolean>;
+        __popupTabSwitcherGestureVersion?: string;
       };
+      if (scope.__popupTabSwitcherGestureVersion !== version) return false;
       const ready = scope.__popupTabSwitcherPinchReady;
       if (!ready) return false;
       const result = await ready;
@@ -354,7 +377,9 @@ function notifyDisabled(tabId: number, epoch: number): void {
   // Renderer acknowledgements cannot hold up disabling. An old notification
   // delivered after re-enable is followed by a fresh check of that tab.
   void chrome.tabs
-    .sendMessage(tabId, setPinchGestureState(false), { frameId: 0 })
+    .sendMessage(tabId, setPageGestureSettings(pageGestureSettings()), {
+      frameId: 0,
+    })
     .then(
       () => {
         if (canCheck(revision) && epoch !== revision) {
@@ -400,6 +425,7 @@ function persistRetries(epoch: number): Promise<void> {
     const state: IPinchSession = {
       version: sessionVersion,
       retryTabIds: [...retryTabIds],
+      settings: requestedSettings,
     };
     await chrome.storage.session.set({ [SESSION_KEY]: state });
   });
@@ -432,19 +458,22 @@ function isRestrictedError(error: unknown): boolean {
 async function reconcilePermissions(): Promise<void> {
   const checkingRevision = revision;
   if ((await hasPermission()) || checkingRevision !== revision) return;
-  await setPinchGesturesEnabled(false);
+  await setPageGestures(pageGestureSettings());
   const disabledRevision = revision;
   const settings = await SettingsService.getSettings();
   if (
     disabledRevision === revision &&
     !requestedEnabled &&
     !(await hasPermission()) &&
-    settings.isPinchGestureEnabled
+    anyPageGestureEnabled(settings)
   ) {
-    await settings.update({ isPinchGestureEnabled: false });
+    await settings.update({
+      isPinchGestureEnabled: false,
+      isHoldGestureEnabled: false,
+    });
   }
 }
 
 function reportError(error: unknown): void {
-  log("[Pinch gesture unavailable]", error);
+  log("[Page gesture unavailable]", error);
 }

@@ -229,6 +229,17 @@ describe("Decision recording and action boundaries", () => {
     };
   }
 
+  it("accepts the hold trigger without recording it as a pinch", async () => {
+    const binding = await recorder.beginDecision(
+      { ...attempt(), trigger: "hold" },
+      sender
+    );
+    assert(binding);
+    await pending;
+    const record = await repository.get("decisions", "decision");
+    assert.strictEqual(record?.trigger, "hold");
+  });
+
   it("validates owner/frame/token while allowing same-document address changes", async () => {
     assert.strictEqual(
       await recorder.beginDecision(attempt(), { ...sender, id: "other" }),

@@ -1,3 +1,5 @@
+import { isGestureEnabled } from "./gesture-settings";
+import type { PopupGesture } from "./contracts";
 import { Command } from "../../platform/chrome/constants";
 import { closePopup, selectTab, showPopupFromGesture } from "./contracts";
 import type { IPopupPoint } from "./contracts";
@@ -128,7 +130,8 @@ export async function handleCommand(command: string) {
 export async function openGesturePopup(
   point: IPopupPoint,
   requestId: string,
-  sender: chrome.runtime.MessageSender
+  sender: chrome.runtime.MessageSender,
+  gesture: PopupGesture
 ): Promise<boolean> {
   const tabId = sender.tab?.id;
   if (
@@ -147,7 +150,7 @@ export async function openGesturePopup(
   try {
     const settings = await SettingsService.getSettings();
     if (
-      !settings.isPinchGestureEnabled ||
+      !isGestureEnabled(settings, gesture) ||
       !(await chrome.permissions.contains({ origins: PINCH_GESTURE_ORIGINS }))
     )
       return false;
@@ -172,14 +175,14 @@ export async function openGesturePopup(
         if (
           current?.id !== tabId ||
           (!sender.documentId && current.url !== sender.url) ||
-          !settings.isPinchGestureEnabled ||
+          !isGestureEnabled(settings, gesture) ||
           !(await isBrowserFocused())
         )
           return false;
         return (
           (await sendTabMessageAndGetResponse(
             tabId,
-            showPopupFromGesture(point, requestId),
+            showPopupFromGesture(point, requestId, gesture),
             target,
             POPUP_MESSAGE_TIMEOUT
           )) === true

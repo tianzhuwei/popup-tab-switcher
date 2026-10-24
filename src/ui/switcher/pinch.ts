@@ -1,11 +1,21 @@
 import type { IPinchWindow } from "./pinch-bridge";
-import { getPinchGestureState, openPopupFromGesture } from "../api/switcher";
+import { getPageGestureSettings, openPopupFromGesture } from "../api/switcher";
 import {
   SwitcherMessage as Message,
-  setPinchGestureState,
+  setPageGestureSettings,
 } from "../../modules/switcher/contracts";
 import { createPinchGesture } from "../../modules/switcher/pinch-gesture";
 import uuid from "../../platform/uuid";
+import type {
+  IPageGestureSettings,
+  IPopupPoint,
+  PopupGesture,
+} from "../../modules/switcher/contracts";
+import {
+  anyPageGestureEnabled,
+  pageGestureSettings,
+} from "../../modules/switcher/gesture-settings";
+import { createHoldListener } from "./hold";
 
 const ZOOM_TARGETS = [
   "canvas",
@@ -26,7 +36,13 @@ export function initializePinchGesture(): void {
   const pinchWindow = window as IPinchWindow;
   pinchWindow.__popupTabSwitcherPinchCleanup?.();
   const gesture = createPinchGesture();
+  const hold = createHoldListener({
+    isPopupOpen: () =>
+      pinchWindow.__popupTabSwitcherPinchPopup?.isOpen() === true,
+    open: (point) => openGesture(point, "hold"),
+  });
   let enabled = false;
+  let settings = pageGestureSettings();
   let disposed = false;
   let physicalControl = false;
   let settingsRevision = 0;
@@ -38,9 +54,12 @@ export function initializePinchGesture(): void {
     resolveReady = resolve;
   });
   pinchWindow.__popupTabSwitcherPinchCleanup = dispose;
+  pinchWindow.__popupTabSwitcherGestureVersion =
+    chrome.runtime.getManifest().version;
+  pinchWindow.__popupTabSwitcherHoldRelease = hold.isSuppressingRelease;
   pinchWindow.__popupTabSwitcherPinchReady = ready;
   pinchWindow.__popupTabSwitcherPinchClosing = (time) =>
-    enabled && !disposed && gesture.isClosing(time);
+    settings.isPinchGestureEnabled && !disposed && gesture.isClosing(time);
 
   try {
     chrome.runtime.onMessage.addListener(onMessage);
@@ -64,12 +83,12 @@ export function initializePinchGesture(): void {
     const request = (async () => {
       try {
         // Local storage is restricted to trusted extension contexts.
-        const value: unknown = await getPinchGestureState();
+        const value: unknown = await getPageGestureSettings();
         if (disposed || revision !== settingsRevision) return;
-        if (typeof value !== "boolean") {
-          throw new Error("Pinch gesture state is unavailable");
+        if (!isGestureSettings(value)) {
+          throw new Error("Page gesture settings are unavailable");
         }
-        setEnabled(value);
+        setGestureSettings(value);
         publishReady();
       } catch (error) {
         if (disposed || revision !== settingsRevision) return;
@@ -121,10 +140,16 @@ export function initializePinchGesture(): void {
     else onResume();
   }
 
-  function setEnabled(value: boolean): void {
-    if (disposed || value === enabled) return;
-    enabled = value;
+  function setGestureSettings(value: IPageGestureSettings): void {
+    if (disposed) return;
+    const next = pageGestureSettings(value);
+    if (JSON.stringify(next) === JSON.stringify(settings)) return;
     reset();
+    settings = next;
+    hold.configure(settings.isHoldGestureEnabled, settings.holdGestureDelay);
+    const active = anyPageGestureEnabled(settings);
+    if (active === enabled) return;
+    enabled = active;
     if (enabled) {
       window.addEventListener("wheel", onWheel, {
         capture: true,
@@ -152,16 +177,18 @@ export function initializePinchGesture(): void {
       typeof message !== "object"
     )
       return;
-    const update = message as Partial<ReturnType<typeof setPinchGestureState>>;
+    const update = message as Partial<
+      ReturnType<typeof setPageGestureSettings>
+    >;
     if (
-      update.type !== Message.SetPinchGestureState ||
-      typeof update.enabled !== "boolean"
+      update.type !== Message.SetPageGestureSettings ||
+      !isGestureSettings(update.settings)
     )
       return;
     settingsRevision += 1;
     needsStateRefresh = false;
     clearRetryTimeout();
-    setEnabled(update.enabled);
+    setGestureSettings(update.settings);
     publishReady();
     sendResponse();
   }
@@ -174,6 +201,7 @@ export function initializePinchGesture(): void {
   function reset(): void {
     gesture.reset();
     physicalControl = false;
+    hold.reset();
   }
 
   function onBlur(): void {
@@ -194,6 +222,7 @@ export function initializePinchGesture(): void {
   }
 
   function onWheel(event: WheelEvent): void {
+    if (!settings.isPinchGestureEnabled) return;
     // Ordinary scrolling stays on this cheap path; no layout reads or DOM scans.
     if (!event.isTrusted) return;
     if (!event.ctrlKey) {
@@ -252,16 +281,25 @@ export function initializePinchGesture(): void {
       return;
     }
     if (result !== "open") return;
+    void openGesture({ x: event.clientX, y: event.clientY }, "pinch").done;
+  }
+
+  function openGesture(point: IPopupPoint, kind: PopupGesture) {
+    if (disposed || pinchWindow.__popupTabSwitcherPinchRequest)
+      return { cancel: () => {}, done: Promise.resolve(false) };
     const requestId = uuid();
     pinchWindow.__popupTabSwitcherPinchRequest = requestId;
-    void openPopupFromGesture({ x: event.clientX, y: event.clientY }, requestId)
+    const cancel = () => {
+      if (pinchWindow.__popupTabSwitcherPinchRequest === requestId)
+        delete pinchWindow.__popupTabSwitcherPinchRequest;
+    };
+    const done = openPopupFromGesture(point, requestId, kind)
       .catch((error) => {
         if (isInvalidated(error)) dispose();
+        return false;
       })
-      .finally(() => {
-        if (pinchWindow.__popupTabSwitcherPinchRequest === requestId)
-          delete pinchWindow.__popupTabSwitcherPinchRequest;
-      });
+      .finally(cancel);
+    return { cancel, done };
   }
 
   function isZoomTarget(target: EventTarget): boolean {
@@ -301,6 +339,7 @@ export function initializePinchGesture(): void {
     window.removeEventListener("pageshow", onPageShow);
     document.removeEventListener("visibilitychange", onVisibilityChange);
     gesture.reset();
+    hold.dispose();
     try {
       chrome.runtime.onMessage.removeListener(onMessage);
     } catch {
@@ -308,9 +347,22 @@ export function initializePinchGesture(): void {
     }
     if (pinchWindow.__popupTabSwitcherPinchCleanup === dispose) {
       delete pinchWindow.__popupTabSwitcherPinchCleanup;
+      delete pinchWindow.__popupTabSwitcherGestureVersion;
+      delete pinchWindow.__popupTabSwitcherHoldRelease;
       delete pinchWindow.__popupTabSwitcherPinchReady;
       delete pinchWindow.__popupTabSwitcherPinchRequest;
       delete pinchWindow.__popupTabSwitcherPinchClosing;
     }
   }
+}
+
+function isGestureSettings(value: unknown): value is IPageGestureSettings {
+  if (!value || typeof value !== "object") return false;
+  const settings = value as Partial<IPageGestureSettings>;
+  return (
+    typeof settings.isPinchGestureEnabled === "boolean" &&
+    typeof settings.isHoldGestureEnabled === "boolean" &&
+    typeof settings.holdGestureDelay === "number" &&
+    Number.isFinite(settings.holdGestureDelay)
+  );
 }

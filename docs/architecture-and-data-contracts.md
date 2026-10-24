@@ -122,6 +122,14 @@ ledger 位于原 meta，包含 dataEpoch、collectionRevision、runtimeSessionId
 
 依据：[Chrome service worker 生命周期](https://developer.chrome.com/docs/extensions/develop/concepts/service-workers/lifecycle)、[alarms API](https://developer.chrome.com/docs/extensions/reference/api/alarms)。alarms 不会唤醒休眠设备，且可能延迟，所以按确认期限处理，不将 alarm 到达本身等同于持续浏览。
 
+### 2.3 网页呼出手势
+
+保留原 pinch-gesture.js 入口、注册脚本 ID 和文档重试机制，由 pinch-registration.ts 同时管理捏合与按住点击；session 中记录上次已应用的三项手势配置，worker 恢复不因内存初始化而重扫全部标签。gesture-settings.ts 只提取 isPinchGestureEnabled、isHoldGestureEnabled、holdGestureDelay，不向网页传完整设置或凭据。GetPageGestureSettings／SetPageGestureSettings 负责同步独立开关和延迟。
+
+hold-gesture.ts 管理定时器、8 px 移动门限、延迟确认及原始释放保护；ui/switcher/hold.ts 负责 DOM 排除、焦点／滚动／选择等取消边界和监听器释放。默认关闭、650 ms，范围 400–1,200 ms；没有原始压力或全局触控板识别。后台 openGesturePopup 和前端 requestPopup 都校验本次 pinch／hold 来源对应的开关，保留请求身份、documentId 与前台所有权检查。原键盘与缩放判断不变。
+
+决策 trigger 增加 hold，与 shortcut／pinch 并列；只扩展取值，不升级数据表或改模型输入。已触发的释放不计作新的排序交互，也不确认选中项。打开请求取消只撤销匹配身份，不关闭已经显示的浮窗。
+
 ## 3. 目标目录、接口与运行边界
 
 ### 3.1 目标目录

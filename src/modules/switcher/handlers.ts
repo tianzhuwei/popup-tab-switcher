@@ -2,6 +2,7 @@ import type { IHandlers } from "../../platform/messaging/dispatcher";
 import * as switcher from "./contracts";
 import * as ranking from "../ranking/contracts";
 import * as previews from "../previews/contracts";
+import { pageGestureSettings } from "./gesture-settings";
 import { SettingsService } from "../settings/service";
 import { TabService } from "../tabs/service";
 import { getActiveTab } from "../tabs/get-active-tab";
@@ -83,8 +84,10 @@ export const switcherHandlers: Partial<
     notifyPreviewPopupHidden(tabId);
     popupSnapshots.delete(tabId);
   },
-  [Message.OpenPopupFromGesture]: async ({ point, requestId }, sender) =>
-    openGesturePopup(point, requestId, sender),
+  [Message.OpenPopupFromGesture]: async (
+    { point, requestId, gesture },
+    sender
+  ) => openGesturePopup(point, requestId, sender, gesture),
   [Message.DEMO_SETTINGS]: async () => {
     const settings = await SettingsService.getSettings();
     const registry = await TabService.getTabRegistry();
@@ -245,12 +248,12 @@ export const switcherHandlers: Partial<
       popupSnapshots.delete(sender.tab.id);
     }
   },
-  [Message.GetPinchGestureState]: async () => {
+  [Message.GetPageGestureSettings]: async () => {
     // Do not await gesture initialization here: it is waiting for this reply.
     const { settings } = await chrome.storage.local.get("settings");
-    return (
-      settings?.isPinchGestureEnabled === true &&
-      (await chrome.permissions.contains({ origins: PINCH_GESTURE_ORIGINS }))
-    );
+    const permitted = await chrome.permissions.contains({
+      origins: PINCH_GESTURE_ORIGINS,
+    });
+    return pageGestureSettings(permitted ? settings : undefined);
   },
 };

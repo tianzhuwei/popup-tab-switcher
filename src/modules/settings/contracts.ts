@@ -9,6 +9,8 @@ export interface ISettings {
   themeMode: ThemeMode;
   isVisualEffectsEnabled: boolean;
   isPinchGestureEnabled: boolean;
+  isHoldGestureEnabled: boolean;
+  holdGestureDelay: number;
   isTabPreviewEnabled: boolean;
   isTabPreviewAutoEnabled: boolean;
   popupWidth: number;

@@ -166,6 +166,29 @@ describe("Feature API compatibility", () => {
     ]);
   });
 
+  it("keeps the gesture source and request identity on the popup API", async () => {
+    response = true;
+    assert.strictEqual(
+      await switcher.openPopupFromGesture({ x: 20, y: 30 }, "request", "hold"),
+      true
+    );
+    response = {
+      isPinchGestureEnabled: true,
+      isHoldGestureEnabled: false,
+      holdGestureDelay: 650,
+    };
+    assert.strictEqual(await switcher.getPageGestureSettings(), response);
+    assert.deepStrictEqual(sent, [
+      {
+        type: "OpenPopupFromGesture",
+        point: { x: 20, y: 30 },
+        requestId: "request",
+        gesture: "hold",
+      },
+      { type: "GetPageGestureSettings" },
+    ]);
+  });
+
   it("sends tab actions and lifecycle notifications immediately", () => {
     const tab = { id: 12, windowId: 2 } as chrome.tabs.Tab;
     tabs.switchTab(tab);

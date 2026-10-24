@@ -6,7 +6,7 @@ import type {
 } from "../modules/settings/contracts";
 import { SettingsService } from "../modules/settings/service";
 import { log } from "../platform/logging/logger";
-import { setPinchGesturesEnabled } from "../modules/switcher/pinch-registration";
+import { setPageGestures } from "../modules/switcher/pinch-registration";
 import { PINCH_GESTURE_ORIGINS } from "../platform/chrome/gesture-permissions";
 import { setTabPreviewsEnabled } from "../modules/previews/service";
 import {
@@ -21,20 +21,26 @@ export const settingsHandlers: Partial<
   [Message.SetSettings]: async ({ settings }) => {
     log(`[Settings received]`, settings);
     const currentSettings = await SettingsService.getSettings();
-    let pinchError: string | undefined;
-    const changesPinchGesture =
+    let gestureError: string | undefined;
+    const changesPageGestures =
       !settings ||
-      Object.prototype.hasOwnProperty.call(settings, "isPinchGestureEnabled");
+      [
+        "isPinchGestureEnabled",
+        "isHoldGestureEnabled",
+        "holdGestureDelay",
+      ].some((key) => Object.prototype.hasOwnProperty.call(settings, key));
     if (settings) {
       const next = { ...settings };
       if (
-        next.isPinchGestureEnabled === true &&
-        !(await chrome.permissions.contains({
-          origins: PINCH_GESTURE_ORIGINS,
-        }))
+        (next.isPinchGestureEnabled === true ||
+          next.isHoldGestureEnabled === true) &&
+        !(await chrome.permissions.contains({ origins: PINCH_GESTURE_ORIGINS }))
       ) {
-        next.isPinchGestureEnabled = false;
-        pinchError = "Website access is required for pinch to open.";
+        if (next.isPinchGestureEnabled === true)
+          next.isPinchGestureEnabled = false;
+        if (next.isHoldGestureEnabled === true)
+          next.isHoldGestureEnabled = false;
+        gestureError = "Website access is required for page gestures.";
       }
       await currentSettings.update(next);
     } else {
@@ -48,17 +54,33 @@ export const settingsHandlers: Partial<
       await currentSettings.update({ isTabPreviewEnabled: false });
     }
     await setTabPreviewsEnabled(currentSettings.isTabPreviewEnabled);
-    if (changesPinchGesture) {
+    if (changesPageGestures) {
       try {
-        await setPinchGesturesEnabled(currentSettings.isPinchGestureEnabled);
+        await setPageGestures(currentSettings);
       } catch (error) {
-        await currentSettings.update({ isPinchGestureEnabled: false });
-        log("[Pinch gesture registration failed]", error);
-        pinchError = error instanceof Error ? error.message : String(error);
+        // Failure of the new opt-in must not turn off an existing gesture.
+        const rollback: Partial<typeof currentSettings> = {};
+        if (
+          !settings ||
+          Object.prototype.hasOwnProperty.call(
+            settings,
+            "isPinchGestureEnabled"
+          )
+        )
+          rollback.isPinchGestureEnabled = false;
+        if (
+          !settings ||
+          Object.prototype.hasOwnProperty.call(settings, "isHoldGestureEnabled")
+        )
+          rollback.isHoldGestureEnabled = false;
+        await currentSettings.update(rollback);
+        await setPageGestures(currentSettings).catch(() => {});
+        log("[Page gesture registration failed]", error);
+        gestureError = error instanceof Error ? error.message : String(error);
       }
     }
     scheduleSmartRanking();
-    return { error: pinchError };
+    return { error: gestureError };
   },
   [Message.GetSettings]: async () => {
     log(`[Settings requested]`);

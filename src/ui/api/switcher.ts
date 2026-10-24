@@ -2,6 +2,8 @@ import * as messages from "../../modules/switcher/contracts";
 import type {
   IPopupModel,
   IPopupPoint,
+  IPageGestureSettings,
+  PopupGesture,
 } from "../../modules/switcher/contracts";
 import { PINCH_GESTURE_ORIGINS } from "../../platform/chrome/gesture-permissions";
 import { ActivityMessage } from "../../modules/activity/trace-contracts";
@@ -19,13 +21,17 @@ export function getPopupModel(popupId?: string): Promise<IPopupModel> {
   return sendMessageAndGetResponse(messages.getModel(popupId), 5000);
 }
 
-export function getPinchGestureState(): Promise<boolean> {
-  return sendMessageAndGetResponse(messages.getPinchGestureState(), 1500);
+export function getPageGestureSettings(): Promise<IPageGestureSettings> {
+  return sendMessageAndGetResponse(messages.getPageGestureSettings(), 1500);
 }
 
-export function openPopupFromGesture(point: IPopupPoint, requestId: string) {
+export function openPopupFromGesture(
+  point: IPopupPoint,
+  requestId: string,
+  gesture: PopupGesture
+) {
   return sendMessageAndGetResponse<boolean>(
-    messages.openPopupFromGesture(point, requestId),
+    messages.openPopupFromGesture(point, requestId, gesture),
     10000
   );
 }
@@ -47,7 +53,11 @@ interface IPopupCommands {
   demo: () => void | Promise<void>;
   close: () => void;
   select: (increment: number) => void | Promise<void>;
-  showGesture: (point: IPopupPoint, requestId: string) => Promise<boolean>;
+  showGesture: (
+    point: IPopupPoint,
+    requestId: string,
+    gesture: PopupGesture
+  ) => Promise<boolean>;
 }
 
 export function subscribePopupCommands(commands: IPopupCommands) {
@@ -60,11 +70,14 @@ export function subscribePopupCommands(commands: IPopupCommands) {
       [messages.SwitcherMessage.DEMO_SETTINGS]: commands.demo,
       [messages.SwitcherMessage.CLOSE_POPUP]: commands.close,
       // The lightweight gesture script handles the same notification.
-      [messages.SwitcherMessage.SetPinchGestureState]: () => {},
+      [messages.SwitcherMessage.SetPageGestureSettings]: () => {},
       [messages.SwitcherMessage.SELECT_TAB]: ({ increment }) =>
         commands.select(increment),
-      [messages.SwitcherMessage.ShowPopupFromGesture]: ({ point, requestId }) =>
-        commands.showGesture(point, requestId),
+      [messages.SwitcherMessage.ShowPopupFromGesture]: ({
+        point,
+        requestId,
+        gesture,
+      }) => commands.showGesture(point, requestId, gesture),
     },
     { messageTypes: Object.values(messages.SwitcherMessage) }
   );

@@ -14,7 +14,7 @@ export interface ITraceAttempt {
   eventId: string;
   producerSeq: number;
   occurredAt: number;
-  trigger: "shortcut" | "pinch";
+  trigger: "shortcut" | "pinch" | "hold";
 }
 
 export interface ITraceBinding extends ICollectionToken {

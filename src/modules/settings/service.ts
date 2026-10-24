@@ -9,6 +9,7 @@ function normalizeSettings(settings: ISettings): void {
     key:
       | "textScrollDelay"
       | "textScrollSpeed"
+      | "holdGestureDelay"
       | "numberOfTabsToShow"
       | "popupWidth"
       | "tabHeight"
@@ -30,6 +31,7 @@ function normalizeSettings(settings: ISettings): void {
 
   normalizeNumber("textScrollDelay", 0);
   normalizeNumber("textScrollSpeed", 0, 100);
+  normalizeNumber("holdGestureDelay", 400, 1200, true);
   normalizeNumber("numberOfTabsToShow", 0, 10000, true);
   normalizeNumber("popupWidth", 200);
   normalizeNumber("fontSize", 8);
@@ -47,6 +49,7 @@ function normalizeSettings(settings: ISettings): void {
   settings.isTabPreviewEnabled = settings.isTabPreviewEnabled === true;
   settings.isTabPreviewAutoEnabled = settings.isTabPreviewAutoEnabled !== false;
   settings.isPinchGestureEnabled = settings.isPinchGestureEnabled === true;
+  settings.isHoldGestureEnabled = settings.isHoldGestureEnabled === true;
 }
 
 /**
@@ -113,6 +116,8 @@ export async function getSettings(
         themeMode: this.themeMode,
         isVisualEffectsEnabled: this.isVisualEffectsEnabled,
         isPinchGestureEnabled: this.isPinchGestureEnabled,
+        isHoldGestureEnabled: this.isHoldGestureEnabled,
+        holdGestureDelay: this.holdGestureDelay,
         isTabPreviewEnabled: this.isTabPreviewEnabled,
         isTabPreviewAutoEnabled: this.isTabPreviewAutoEnabled,
         popupWidth: this.popupWidth,

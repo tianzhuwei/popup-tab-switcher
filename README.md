@@ -162,6 +162,14 @@ macOS 上的 `Alt` 对应 `Option`。未启用 **Stay open** 时，松开切换�
 
 这是基于网页事件的手势识别，不是 macOS 全局手势。输入框、编辑器、画布、视频及嵌入内容等区域会优先保留页面自身操作。能否识别也取决于系统和 Chrome 是否向页面传递相应事件；原有快捷键始终可用。
 
+### 按住点击呼出（试验功能）
+
+在 **All settings → Preferences → Behavior → Hold to open** 开启，默认关闭。首次需要授予与捏合相同的网站访问权限；已经授权时不会再次弹出申请。两个手势开关独立，可以同时使用，也可只开其中一个。
+
+在普通网页内容处，**按下触控板形成一次正常点击，并保持按下**；达到设定时长后呼出，松手后列表继续显示。本功能同样适用于鼠标左键，不读取压力，也不识别仅将手指放在触控板上的动作。Hold duration 滑块默认 **650 ms**，可在 **400–1,200 ms** 间按 50 ms 调整；拖动时显示数值，结束本次调整后保存。
+
+短按保持原操作；超过 8 px 的移动、拖动、文字选择、滚动、键盘操作和失焦会取消未完成的长按。链接、按钮、输入框、编辑器及嵌入内容等交互区域不触发；不要求目标必须是 body／html 空白。已触发的那次松手与点击会被拦截，避免误选标签或点到下层网页。仅在授权的顶层 HTTP(S) 页面生效，不覆盖浏览器地址栏、标签栏或内部页面。部分网页会在按下时立即执行自己的操作，因此作为可随时关闭的试验入口，不能保证兼容所有页面；捏合与快捷键仍可使用。
+
 ### 按网站分组
 
 点击底部分组按钮，首次使用时按需申请 `tabGroups` 权限。只整理**当前窗口**中尚未分组的普通 HTTP(S) 标签，同一网站至少有两个符合条件的标签才建组。
@@ -180,7 +188,8 @@ macOS 上的 `Alt` 对应 `Option`。未启用 **Stay open** 时，松开切换�
 | Switch to a previously used tab              | 开启，首次选中上次使用的标签                                 |
 | Stay open / Hover selects tab                | 均关闭，可按习惯开启                                         |
 | Show tabs from all windows                   | 开启；网站分组始终只整理当前窗口                             |
-| Pinch to open / Tab previews / Smart ranking | 均关闭，按需授权和启用                                       |
+| Pinch to open / Hold to open / Tab previews / Smart ranking | 均关闭，按需授权和启用                                       |
+| Hold duration                                | `650 ms`；范围 `400–1,200 ms`，仅 Hold to open 开启后显示滑块 |
 | Auto previews                                | 开启，仅在 Tab previews 已启用时生效                         |
 | Local learning 中的本地采集／浏览历史        | 均关闭；独立于 Smart ranking，浏览历史另需 `history` 权限    |
 | Visual effects                               | 关闭，可开启更明显的玻璃与弹出动效                           |

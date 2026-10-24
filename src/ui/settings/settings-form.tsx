@@ -9,6 +9,7 @@ import { openDiagnostics, openShortcutSettings } from "../api/settings";
 import { MBanner } from "../components/m-banner/m-banner";
 import { MNumberInput } from "../components/m-text-field/m-number-input";
 import {
+  HoldGestureControl,
   PinchGestureControl,
   SettingsToggle,
   TabPreviewControl,
@@ -205,6 +206,7 @@ export function SettingsForm(props: IProps) {
               label="Stay open"
             />
             <PinchGestureControl {...props} />
+            <HoldGestureControl {...props} />
             <SettingsToggle
               {...props}
               setting="isHoverSelectingTab"

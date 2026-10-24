@@ -143,4 +143,71 @@ describe("Settings service startup", () => {
       settings: settings.getSettingsObject(),
     });
   });
+
+  it("adds an off hold gesture and 650ms delay to existing settings without changing pinch", async () => {
+    readSettings = async () => ({
+      settings: { isPinchGestureEnabled: true, themeMode: "dark" },
+    });
+    const settings = await SettingsService.getSettings();
+    assert.strictEqual(settings.isHoldGestureEnabled, false);
+    assert.strictEqual(settings.holdGestureDelay, 650);
+    assert.strictEqual(settings.isPinchGestureEnabled, true);
+    assert.strictEqual(settings.themeMode, "dark");
+    assert.strictEqual(settings.getSettingsObject().holdGestureDelay, 650);
+  });
+
+  it("repairs invalid hold settings on startup and bounds later duration saves", async () => {
+    readSettings = async () => ({
+      settings: { isHoldGestureEnabled: "true", holdGestureDelay: NaN },
+    });
+    const writes: Record<string, unknown>[] = [];
+    writeSettings = async (values) => {
+      writes.push(values);
+    };
+    const settings = await SettingsService.getSettings();
+    assert.strictEqual(settings.isHoldGestureEnabled, false);
+    assert.strictEqual(settings.holdGestureDelay, 650);
+    assert.strictEqual(writes.length, 1);
+    for (const [value, expected] of [
+      [399, 400],
+      [1201, 1200],
+      [650.6, 651],
+      [Infinity, 650],
+    ]) {
+      await settings.update({ holdGestureDelay: value });
+      assert.strictEqual(settings.holdGestureDelay, expected);
+      assert.strictEqual(
+        (writes[writes.length - 1].settings as { holdGestureDelay: number })
+          .holdGestureDelay,
+        expected
+      );
+    }
+  });
+
+  it("saves hold independently, retains its last good settings on failure and resets it explicitly", async () => {
+    readSettings = async () => ({ settings: { isPinchGestureEnabled: true } });
+    const settings = await SettingsService.getSettings();
+    await settings.update({
+      isHoldGestureEnabled: true,
+      holdGestureDelay: 900,
+    });
+    assert.strictEqual(settings.isHoldGestureEnabled, true);
+    assert.strictEqual(settings.holdGestureDelay, 900);
+    assert.strictEqual(settings.isPinchGestureEnabled, true);
+    writeSettings = async () => {
+      throw new Error("storage unavailable");
+    };
+    await assert.rejects(
+      settings.update({ holdGestureDelay: 400 }),
+      /storage unavailable/
+    );
+    assert.strictEqual(settings.holdGestureDelay, 900);
+    writeSettings = async () => {};
+    await settings.update({ isHoldGestureEnabled: false });
+    assert.strictEqual(settings.isPinchGestureEnabled, true);
+    assert.strictEqual(settings.holdGestureDelay, 900);
+    await settings.reset();
+    assert.strictEqual(settings.isHoldGestureEnabled, false);
+    assert.strictEqual(settings.holdGestureDelay, 650);
+  });
 });

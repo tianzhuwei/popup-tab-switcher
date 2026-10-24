@@ -21,7 +21,7 @@ import {
   invalidatePopupOnUpdate,
   invalidatePopupOnRemove,
 } from "../modules/switcher/service";
-import { initPinchGestures } from "../modules/switcher/pinch-registration";
+import { initPageGestures } from "../modules/switcher/pinch-registration";
 import {
   initTabPreviews,
   setTabPreviewsEnabled,
@@ -65,7 +65,7 @@ initActivityCollection({
 getLearningCoordinator().initializeListeners();
 initTabPreviews();
 initSmartRanking(() => !isActivityFocusCheckpointWake());
-initPinchGestures();
+initPageGestures();
 initListeners();
 // Learning writes never delay existing listeners or popup operations.
 initActivityCollector();

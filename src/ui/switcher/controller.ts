@@ -15,7 +15,10 @@ import {
 import { switchTab, createTab } from "../api/tabs";
 import { closeTabPreview } from "../api/previews";
 import { getSmartRankingUpdate } from "../api/ranking";
-import type { IPopupPoint } from "../../modules/switcher/contracts";
+import type {
+  IPopupPoint,
+  PopupGesture,
+} from "../../modules/switcher/contracts";
 import { log } from "../../platform/logging/logger";
 import { createPopupStore } from "./popup-store";
 import { createTabCloseLayout } from "./tab-close-layout";
@@ -878,7 +881,8 @@ export function createPopupController(element: HTMLElement) {
   function requestPopup(
     increment?: number,
     gesturePoint?: IPopupPoint,
-    gestureRequestId?: string
+    gestureRequestId?: string,
+    gestureKind: PopupGesture = "pinch"
   ) {
     if (!isPopupReady() || document.hidden) return Promise.resolve();
     const isGesture = gesturePoint !== undefined;
@@ -892,7 +896,7 @@ export function createPopupController(element: HTMLElement) {
     const opening = openingSession.begin();
     if (!previousOpening && (increment !== undefined || isGesture)) {
       openingRequestFailed = false;
-      decisionTrace.begin(opening.id, isGesture ? "pinch" : "shortcut");
+      decisionTrace.begin(opening.id, isGesture ? gestureKind : "shortcut");
     }
     if (!previousOpening) isRankingHoverSuppressed = true;
     if (previousOpening && increment !== undefined)
@@ -919,7 +923,10 @@ export function createPopupController(element: HTMLElement) {
       openingRequestFailed = false;
       if (
         isGesture &&
-        (!model.settings.isPinchGestureEnabled || !document.hasFocus())
+        (!(gestureKind === "hold"
+          ? model.settings.isHoldGestureEnabled
+          : model.settings.isPinchGestureEnabled) ||
+          !document.hasFocus())
       )
         return;
       const wasGestureOpening = isGestureOpening;
@@ -1080,14 +1087,14 @@ export function createPopupController(element: HTMLElement) {
       demo: () => requestPopup(),
       close: () => closePopup("unknown", "interrupted"),
       select: (increment) => requestPopup(increment),
-      showGesture: async (point, requestId) => {
+      showGesture: async (point, requestId, gestureKind) => {
         if (
           !isPopupReady() ||
           typeof requestId !== "string" ||
           pinchWindow.__popupTabSwitcherPinchRequest !== requestId
         )
           return false;
-        await requestPopup(undefined, point, requestId);
+        await requestPopup(undefined, point, requestId, gestureKind);
         return isPopupReady() && store.isOpen;
       },
     });
@@ -1168,6 +1175,8 @@ export function createPopupController(element: HTMLElement) {
   }
 
   function onRankingInteraction(event: Event) {
+    if (event.type === "click" && pinchWindow.__popupTabSwitcherHoldRelease?.())
+      return;
     if (event.isTrusted && event.type === "wheel") {
       tabCloseLayout.clearRelay();
       tabCloseLayout.cancelMotion();

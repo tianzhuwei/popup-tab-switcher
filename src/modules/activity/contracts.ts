@@ -138,7 +138,7 @@ export interface IDecisionRecord extends IActivityRecord {
   runtimeSessionId: string;
   ownerTabKey: string | null;
   ownerDocumentId: string | null;
-  trigger: "shortcut" | "pinch";
+  trigger: "shortcut" | "pinch" | "hold";
   attemptedAt: number;
   firstRenderedAt: number | null;
   endedAt: number | null;

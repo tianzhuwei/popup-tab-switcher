@@ -1,6 +1,14 @@
 import type { ISettings } from "../settings/contracts";
 import type { IInferenceTrace } from "../activity/trace-contracts";
 
+export type PopupGesture = "pinch" | "hold";
+
+export interface IPageGestureSettings {
+  isPinchGestureEnabled: boolean;
+  isHoldGestureEnabled: boolean;
+  holdGestureDelay: number;
+}
+
 export interface IPopupPoint {
   x: number;
   y: number;
@@ -26,8 +34,8 @@ export enum SwitcherMessage {
   OpenPopupFromGesture = "OpenPopupFromGesture",
   ShowPopupFromGesture = "ShowPopupFromGesture",
   ProbePopup = "ProbePopup",
-  GetPinchGestureState = "GetPinchGestureState",
-  SetPinchGestureState = "SetPinchGestureState",
+  GetPageGestureSettings = "GetPageGestureSettings",
+  SetPageGestureSettings = "SetPageGestureSettings",
   CLOSE_POPUP = "CLOSE_POPUP",
   ContentScriptStarted = "ContentScriptStarted",
   ContentScriptStopped = "ContentScriptStopped",
@@ -45,19 +53,29 @@ export function selectTab(increment: number) {
   } as const;
 }
 
-export function openPopupFromGesture(point: IPopupPoint, requestId: string) {
+export function openPopupFromGesture(
+  point: IPopupPoint,
+  requestId: string,
+  gesture: PopupGesture = "pinch"
+) {
   return {
     type: SwitcherMessage.OpenPopupFromGesture,
     point,
     requestId,
+    gesture,
   } as const;
 }
 
-export function showPopupFromGesture(point: IPopupPoint, requestId: string) {
+export function showPopupFromGesture(
+  point: IPopupPoint,
+  requestId: string,
+  gesture: PopupGesture
+) {
   return {
     type: SwitcherMessage.ShowPopupFromGesture,
     point,
     requestId,
+    gesture,
   } as const;
 }
 
@@ -65,12 +83,12 @@ export function probePopup() {
   return { type: SwitcherMessage.ProbePopup } as const;
 }
 
-export function getPinchGestureState() {
-  return { type: SwitcherMessage.GetPinchGestureState } as const;
+export function getPageGestureSettings() {
+  return { type: SwitcherMessage.GetPageGestureSettings } as const;
 }
 
-export function setPinchGestureState(enabled: boolean) {
-  return { type: SwitcherMessage.SetPinchGestureState, enabled } as const;
+export function setPageGestureSettings(settings: IPageGestureSettings) {
+  return { type: SwitcherMessage.SetPageGestureSettings, settings } as const;
 }
 
 export function closePopup() {
@@ -99,11 +117,11 @@ export interface ISwitcherMessages {
     typeof showPopupFromGesture
   >;
   [SwitcherMessage.ProbePopup]: ReturnType<typeof probePopup>;
-  [SwitcherMessage.GetPinchGestureState]: ReturnType<
-    typeof getPinchGestureState
+  [SwitcherMessage.GetPageGestureSettings]: ReturnType<
+    typeof getPageGestureSettings
   >;
-  [SwitcherMessage.SetPinchGestureState]: ReturnType<
-    typeof setPinchGestureState
+  [SwitcherMessage.SetPageGestureSettings]: ReturnType<
+    typeof setPageGestureSettings
   >;
   [SwitcherMessage.CLOSE_POPUP]: ReturnType<typeof closePopup>;
   [SwitcherMessage.ContentScriptStarted]: ReturnType<
@@ -121,8 +139,8 @@ export interface ISwitcherResponses {
   [SwitcherMessage.OpenPopupFromGesture]: boolean;
   [SwitcherMessage.ShowPopupFromGesture]: boolean;
   [SwitcherMessage.ProbePopup]: boolean;
-  [SwitcherMessage.GetPinchGestureState]: boolean;
-  [SwitcherMessage.SetPinchGestureState]: void;
+  [SwitcherMessage.GetPageGestureSettings]: IPageGestureSettings;
+  [SwitcherMessage.SetPageGestureSettings]: void;
   [SwitcherMessage.CLOSE_POPUP]: void;
   [SwitcherMessage.ContentScriptStarted]: void;
   [SwitcherMessage.ContentScriptStopped]: void;

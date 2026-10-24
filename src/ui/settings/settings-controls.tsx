@@ -1,4 +1,4 @@
-import { createSignal } from "solid-js";
+import { createEffect, createSignal } from "solid-js";
 import { For, Show } from "solid-js/web";
 import type { ISettings, ThemeMode } from "../../modules/settings/contracts";
 import { requestTabPreviewPermission } from "../api/previews";
@@ -152,9 +152,90 @@ export function PinchGestureControl(props: ISettingsControlProps) {
   );
 }
 
+export function HoldGestureControl(props: ISettingsControlProps) {
+  return (
+    <>
+      <PermissionToggle
+        {...props}
+        setting="isHoldGestureEnabled"
+        label="Hold to open"
+        icon="mouse"
+        title="Press and hold a normal trackpad or mouse click to open tabs. Moving, selecting text, scrolling and interactive controls cancel the hold. Requires website access."
+        requestPermission={requestPinchPermission}
+      />
+      <Show when={props.store.settings.isHoldGestureEnabled}>
+        <HoldDurationControl {...props} />
+      </Show>
+    </>
+  );
+}
+
+function HoldDurationControl(props: ISettingsControlProps) {
+  const [draft, setDraft] = createSignal(props.store.settings.holdGestureDelay);
+  const [editing, setEditing] = createSignal(false);
+  const [pending, setPending] = createSignal(false);
+  const [error, setError] = createSignal("");
+  createEffect(() => {
+    const saved = props.store.settings.holdGestureDelay;
+    if (!editing() && !pending()) setDraft(saved);
+  });
+  return (
+    <>
+      <div class={styles.settings__row}>
+        <label for="holdGestureDelay" class={styles.settings__label}>
+          <i class={styles.iconInLabel} aria-hidden="true">
+            timer
+          </i>
+          Hold duration
+        </label>
+        <div class={styles.holdDuration}>
+          <input
+            id="holdGestureDelay"
+            class={styles.holdDuration__slider}
+            type="range"
+            min="400"
+            max="1200"
+            step="50"
+            value={draft()}
+            aria-valuetext={`${draft()} milliseconds`}
+            disabled={pending()}
+            onInput={(event) => {
+              setEditing(true);
+              setDraft(event.currentTarget.valueAsNumber);
+            }}
+            onChange={(event) => {
+              const value = event.currentTarget.valueAsNumber;
+              if (pending() || !Number.isFinite(value)) return;
+              setPending(true);
+              setEditing(false);
+              setError("");
+              void props
+                .setSettingsOptions({ holdGestureDelay: value })
+                .catch((saveError) => {
+                  setError(
+                    `Could not save hold duration: ${String(saveError)}`
+                  );
+                })
+                .finally(() => setPending(false));
+            }}
+            onBlur={() => setEditing(false)}
+          />
+          <output for="holdGestureDelay" class={styles.holdDuration__value}>
+            {draft()} ms
+          </output>
+        </div>
+      </div>
+      <ControlError message={error()} />
+    </>
+  );
+}
+
 function PermissionToggle(
   props: ISettingsControlProps & {
-    setting: "isTabPreviewEnabled" | "isPinchGestureEnabled";
+    setting:
+      | "isTabPreviewEnabled"
+      | "isPinchGestureEnabled"
+      | "isHoldGestureEnabled";
     label: string;
     icon: string;
     title: string;

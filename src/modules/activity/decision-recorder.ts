@@ -1645,7 +1645,7 @@ function validAttempt(value: ITraceAttempt): boolean {
     Number.isSafeInteger(value.producerSeq) &&
     value.producerSeq >= 0 &&
     finite(value.occurredAt) &&
-    ["shortcut", "pinch"].includes(value.trigger)
+    ["shortcut", "pinch", "hold"].includes(value.trigger)
   );
 }
 function validEnvelope(value: IDecisionReceipt | ISelectionTrace): boolean {

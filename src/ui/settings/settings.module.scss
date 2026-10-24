@@ -355,6 +355,36 @@
   font-size: 20px;
   flex: 0 0 20px;
 }
+.holdDuration {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 0 1 210px;
+  min-width: 130px;
+}
+.holdDuration__slider {
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  accent-color: var(--settings-accent-color);
+  cursor: pointer;
+}
+.holdDuration__slider:focus-visible {
+  outline: 2px solid var(--settings-accent-color);
+  outline-offset: 3px;
+}
+.holdDuration__slider:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+.holdDuration__value {
+  flex: 0 0 56px;
+  text-align: right;
+  white-space: nowrap;
+  color: var(--settings-text-secondary);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
 .segmented {
   display: flex;
   gap: 3px;
