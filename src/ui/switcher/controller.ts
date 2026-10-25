@@ -23,6 +23,7 @@ import { log } from "../../platform/logging/logger";
 import { createPopupStore } from "./popup-store";
 import { createTabCloseLayout } from "./tab-close-layout";
 import { createActionToolbar } from "./action-toolbar";
+import { subscribeContextMenuDismissal } from "./context-menu-dismissal";
 import { TOOLBAR_WIDTH, TOOLBAR_GAP } from "./action-toolbar-layout";
 import uuid from "../../platform/uuid";
 import { SelectionAndFocus } from "./selection-and-focus";
@@ -795,7 +796,10 @@ export function createPopupController(element: HTMLElement) {
     clearMousePosition();
     if (
       isDisposed ||
-      (!store.isOpen && !openingSession.opening && !isVisible())
+      (!store.isOpen &&
+        !openingSession.opening &&
+        !isVisible() &&
+        !pinchWindow.__popupTabSwitcherPinchRequest)
     )
       return;
     // Do not restore page focus or wait for an animation in a hidden document.
@@ -1068,6 +1072,16 @@ export function createPopupController(element: HTMLElement) {
   }
 
   function setUpListeners() {
+    const disposeContextMenu = subscribeContextMenuDismissal({
+      shouldDismiss: () =>
+        !isDisposed &&
+        !isSettingsDemo &&
+        (store.isOpen ||
+          Boolean(openingSession.opening) ||
+          isVisible() ||
+          Boolean(pinchWindow.__popupTabSwitcherPinchRequest)),
+      dismiss: () => dismissInactivePopup("blur"),
+    });
     element.addEventListener("click", onOverlayClick, { capture: true });
     window.addEventListener("keyup", onKeyUp, { capture: true });
     window.addEventListener("keydown", onKeyDown, { capture: true });
@@ -1126,6 +1140,7 @@ export function createPopupController(element: HTMLElement) {
       fixUnfocusedDocumentInPdfFiles();
 
     return () => {
+      disposeContextMenu();
       element.removeEventListener("click", onOverlayClick, { capture: true });
       window.removeEventListener("keyup", onKeyUp, { capture: true });
       window.removeEventListener("keydown", onKeyDown, { capture: true });

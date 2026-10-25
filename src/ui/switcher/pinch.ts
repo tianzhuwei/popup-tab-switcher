@@ -16,6 +16,7 @@ import {
   pageGestureSettings,
 } from "../../modules/switcher/gesture-settings";
 import { createHoldListener } from "./hold";
+import { subscribeContextMenuDismissal } from "./context-menu-dismissal";
 
 const ZOOM_TARGETS = [
   "canvas",
@@ -41,6 +42,7 @@ export function initializePinchGesture(): void {
       pinchWindow.__popupTabSwitcherPinchPopup?.isOpen() === true,
     open: (point) => openGesture(point, "hold"),
   });
+  let disposeContextMenu: (() => void) | undefined;
   let enabled = false;
   let settings = pageGestureSettings();
   let disposed = false;
@@ -151,6 +153,16 @@ export function initializePinchGesture(): void {
     if (active === enabled) return;
     enabled = active;
     if (enabled) {
+      // A gesture request may still be loading its first popup host.
+      disposeContextMenu = subscribeContextMenuDismissal({
+        shouldDismiss: () =>
+          Boolean(pinchWindow.__popupTabSwitcherPinchRequest),
+        dismiss: () => {
+          gesture.reset();
+          hold.reset();
+          delete pinchWindow.__popupTabSwitcherPinchRequest;
+        },
+      });
       window.addEventListener("wheel", onWheel, {
         capture: true,
         passive: false,
@@ -322,6 +334,8 @@ export function initializePinchGesture(): void {
   }
 
   function removeListeners(): void {
+    disposeContextMenu?.();
+    disposeContextMenu = undefined;
     window.removeEventListener("wheel", onWheel, true);
     window.removeEventListener("keydown", onKey, true);
     window.removeEventListener("keyup", onKey, true);
