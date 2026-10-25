@@ -1,9 +1,11 @@
 import { createEffect, createMemo, onCleanup } from "solid-js";
 import { Show } from "solid-js/web";
+import { createTabSelectionEffects } from "./tab-selection-effects";
 import { TabIcon, PinIcon, CloseIcon, PreviewIcon } from "../components/icons";
 
 interface IProps {
   isSelected: boolean;
+  isPointerSelection: boolean;
   isActive: boolean;
   isReducedMotion: boolean;
   isPinned: boolean;
@@ -12,7 +14,7 @@ interface IProps {
   hasPreview: boolean;
   tab: chrome.tabs.Tab;
   onClick: () => void;
-  onHover: () => void;
+  onHover: (event: MouseEvent) => void;
   onTogglePin: () => void;
   onClose: (event: MouseEvent) => void;
   onPreviewHover: (isHovered: boolean) => void;
@@ -44,21 +46,26 @@ export function PopupTab(props: IProps) {
     return `${Number((probability * 100).toFixed(1))}%`;
   });
 
+  const selectionEffects = createTabSelectionEffects({
+    schedule: (callback) => requestAnimationFrame(callback),
+    cancel: cancelAnimationFrame,
+    focus: () => tabElement.focus(),
+    startText: scrollLongTextOfSelectedTab,
+    cancelText: cancelTextAnimation,
+  });
   createEffect(() => {
-    const isSelected = props.isSelected;
-    const isActive = props.isActive;
-    const isReducedMotion = props.isReducedMotion;
-    cancelTextAnimation();
-    if (isSelected && isActive) {
-      if (!isReducedMotion) {
-        scrollLongTextOfSelectedTab();
-      }
-      tabElement.focus();
-    }
+    selectionEffects.update({
+      isSelected: props.isSelected,
+      isPointerSelection: props.isPointerSelection,
+      isActive: props.isActive,
+      isReducedMotion: props.isReducedMotion,
+      textScrollSpeed: props.textScrollSpeed,
+      textScrollDelay: props.textScrollDelay,
+    });
   });
 
   onCleanup(() => {
-    cancelTextAnimation();
+    selectionEffects.dispose();
     props.onPreviewHover(false);
     props.onPreviewFocus(false);
   });
@@ -97,7 +104,6 @@ export function PopupTab(props: IProps) {
         tab_groupStart: props.isGroupStart,
       }}
       onClick={props.onClick}
-      onMouseEnter={props.onHover}
       onMouseMove={props.onHover}
     >
       <button

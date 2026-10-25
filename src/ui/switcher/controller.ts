@@ -23,6 +23,7 @@ import { log } from "../../platform/logging/logger";
 import { createPopupStore } from "./popup-store";
 import { createTabCloseLayout } from "./tab-close-layout";
 import { createActionToolbar } from "./action-toolbar";
+import { createSelectionInteraction } from "./selection-interaction";
 import { subscribeContextMenuDismissal } from "./context-menu-dismissal";
 import { TOOLBAR_WIDTH, TOOLBAR_GAP } from "./action-toolbar-layout";
 import uuid from "../../platform/uuid";
@@ -84,9 +85,9 @@ export function createPopupController(element: HTMLElement) {
   // Resolves the effective theme (auto follows the OS, or a manual choice).
   const isDark = createThemeMode(() => store.settings.themeMode);
   const [isVisible, setIsVisible] = createSignal(false);
-  const [interactionMode, setInteractionMode] = createSignal<
-    "tabs" | "actions" | "closing"
-  >("tabs");
+  const selectionInteraction = createSelectionInteraction();
+  const interactionMode = selectionInteraction.mode;
+  const isPointerSelection = selectionInteraction.isPointerSelection;
   const [previewHoveredTabId, setPreviewHoveredTabId] = createSignal<number>();
   const [previewFocusedTabId, setPreviewFocusedTabId] = createSignal<number>();
   const [previewSessionRevision, setPreviewSessionRevision] = createSignal(0);
@@ -148,7 +149,7 @@ export function createPopupController(element: HTMLElement) {
     isMotionEnabled,
     isProtected,
     onCloseStart: () => {
-      setInteractionMode("closing");
+      selectionInteraction.closing();
       resetManualPreview();
     },
   });
@@ -261,6 +262,7 @@ export function createPopupController(element: HTMLElement) {
     isMotionEnabled,
     isReducedMotion,
     interactionMode,
+    isPointerSelection,
     protectedTabCount,
     tabOrder,
     isPinned,
@@ -445,7 +447,7 @@ export function createPopupController(element: HTMLElement) {
       selectionAndFocus.saveState();
       cancelPopupAnimation();
       tabCloseLayout.reset();
-      setInteractionMode("tabs");
+      selectionInteraction.keyboard();
       closeWithoutAnimation = false;
       const openingPointer =
         mousePosition &&
@@ -981,7 +983,7 @@ export function createPopupController(element: HTMLElement) {
               selectTabIndex(previousTabIndex);
             }
           }
-          setInteractionMode("tabs");
+          selectionInteraction.keyboard();
         });
       }
       if (!wasOpen) ignoreRankingLayoutScroll(opening);
@@ -1057,7 +1059,7 @@ export function createPopupController(element: HTMLElement) {
   }
 
   function onActionsInteraction() {
-    setInteractionMode("actions");
+    selectionInteraction.actions();
     resetManualPreview();
   }
 
@@ -1067,7 +1069,7 @@ export function createPopupController(element: HTMLElement) {
     tabCloseLayout.cancelMotion();
     batch(() => {
       selectNextTab(increment);
-      setInteractionMode("tabs");
+      selectionInteraction.keyboard();
     });
   }
 
@@ -1250,6 +1252,7 @@ export function createPopupController(element: HTMLElement) {
       nextTarget instanceof HTMLObjectElement
     ) {
       clearMousePosition();
+      clearPointerSelection();
     }
   }
 
@@ -1400,6 +1403,7 @@ export function createPopupController(element: HTMLElement) {
 
   function onMouseLeaveCard(event: MouseEvent) {
     if (actionsToolbar.contains(event.relatedTarget)) return;
+    clearPointerSelection();
     if (isGroupingBusy || Date.now() < suppressAutoCloseUntil) {
       // Keep mouse state active during suppression to prevent premature closing
       isMouseOverCard = true;
@@ -1415,6 +1419,10 @@ export function createPopupController(element: HTMLElement) {
 
   function onMouseMoveOnCard() {
     resetMouseIdleTimeout();
+  }
+
+  function clearPointerSelection() {
+    if (selectionInteraction.clearPointer()) resetManualPreview();
   }
 
   function resetMouseIdleTimeout() {
@@ -1492,19 +1500,25 @@ export function createPopupController(element: HTMLElement) {
     queuePresentation("pin_changed");
   }
 
-  function onHoverTab(index: () => number) {
-    if (tabCloseLayout.isHolding()) return;
+  function onHoverTab(index: () => number, event: MouseEvent) {
+    if (
+      !event.isTrusted ||
+      event.type !== "mousemove" ||
+      !store.isOpen ||
+      tabCloseLayout.isHolding()
+    )
+      return;
+    if (!store.settings.isHoverSelectingTab) {
+      selectionInteraction.keyboard();
+      return;
+    }
+    if (!isHoverSelectionReady || isRankingHoverSuppressed) return;
     batch(() => {
-      if (
-        store.settings.isHoverSelectingTab &&
-        isHoverSelectionReady &&
-        !isRankingHoverSuppressed
-      ) {
-        if (index() !== store.selectedTabIndex)
-          decisionTrace.count("pointerSelections");
-        selectTabIndex(index());
-      }
-      setInteractionMode("tabs");
+      if (!selectionInteraction.pointer(event)) return;
+      const nextIndex = index();
+      if (nextIndex !== store.selectedTabIndex)
+        decisionTrace.count("pointerSelections");
+      selectTabIndex(nextIndex);
     });
   }
 

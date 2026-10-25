@@ -19,6 +19,7 @@ export function Popup({ element }: IProps) {
     isMotionEnabled,
     isReducedMotion,
     interactionMode,
+    isPointerSelection,
     protectedTabCount,
     tabOrder,
     isPinned,
@@ -91,6 +92,7 @@ export function Popup({ element }: IProps) {
                   <PopupSelection
                     isActive={store.isOpen && interactionMode() === "tabs"}
                     isMotionEnabled={isMotionEnabled()}
+                    isPointerSelection={isPointerSelection()}
                     selectedTabId={store.tabs[store.selectedTabIndex]?.id}
                     selectedTabIndex={store.selectedTabIndex}
                     protectedTabCount={protectedTabCount()}
@@ -107,6 +109,7 @@ export function Popup({ element }: IProps) {
                         index() === store.selectedTabIndex
                       }
                       isActive={store.isOpen}
+                      isPointerSelection={isPointerSelection()}
                       isReducedMotion={isReducedMotion()}
                       isPinned={isPinned(tab.id!)}
                       isGroupStart={
@@ -130,7 +133,7 @@ export function Popup({ element }: IProps) {
                         onPreviewFocus(tab.id, focused)
                       }
                       onTogglePin={() => onTogglePin(tab.id!)}
-                      onHover={() => onHoverTab(index)}
+                      onHover={(event) => onHoverTab(index, event)}
                       onClose={(event) => onCloseTab(tab.id, event)}
                       onClick={() => {
                         switchTo(tab);
