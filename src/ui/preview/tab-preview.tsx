@@ -9,6 +9,7 @@ interface IProps {
   isEnhanced: boolean;
   isAnimated: boolean;
   sessionRevision: number;
+  layoutRevision: number;
 }
 
 type IPreviewState = "none" | "image";
@@ -57,6 +58,7 @@ export function TabPreview(props: IProps) {
   createEffect(
     on(() => props.sessionRevision, requestSession, { defer: true })
   );
+  createEffect(on(() => props.layoutRevision, scheduleLayout, { defer: true }));
 
   createEffect(
     on(
@@ -255,8 +257,23 @@ export function TabPreview(props: IProps) {
     );
     const viewportWidth = window.innerWidth;
     const viewportHeight = window.innerHeight;
-    const rightSpace = viewportWidth - margin - rect.right - gap;
-    const leftSpace = rect.left - gap - margin;
+    const toolbar =
+      props.element.shadowRoot?.querySelector<HTMLElement>(".popup-actions");
+    const toolbarRect = toolbar?.getBoundingClientRect();
+    const leftEdge = toolbarRect
+      ? Math.min(rect.left, toolbarRect.left)
+      : rect.left;
+    const rightEdge = toolbarRect
+      ? Math.max(rect.right, toolbarRect.right)
+      : rect.right;
+    const topEdge = toolbarRect
+      ? Math.min(rect.top, toolbarRect.top)
+      : rect.top;
+    const bottomEdge = toolbarRect
+      ? Math.max(rect.bottom, toolbarRect.bottom)
+      : rect.bottom;
+    const rightSpace = viewportWidth - margin - rightEdge - gap;
+    const leftSpace = leftEdge - gap - margin;
     const clamp = (value: number, max: number) =>
       Math.max(margin, Math.min(value, max));
     let left: number;
@@ -270,7 +287,7 @@ export function TabPreview(props: IProps) {
     );
     if (sideSpace >= minWidth && size.width >= minWidth) {
       const onRight = rightSpace >= size.width || rightSpace >= leftSpace;
-      left = onRight ? rect.right + gap : rect.left - gap - size.width;
+      left = onRight ? rightEdge + gap : leftEdge - gap - size.width;
       // Align with the card instead of the selected row so arrow-key
       // navigation does not make the preview jump around.
       top = clamp(
@@ -279,8 +296,8 @@ export function TabPreview(props: IProps) {
       );
       transformOrigin = onRight ? "left center" : "right center";
     } else {
-      const below = viewportHeight - margin - rect.bottom - gap;
-      const above = rect.top - gap - margin;
+      const below = viewportHeight - margin - bottomEdge - gap;
+      const above = topEdge - gap - margin;
       const atBottom = below >= above;
       size = fitSize(
         Math.min(preferredWidth, viewportWidth - 2 * margin),
@@ -295,7 +312,7 @@ export function TabPreview(props: IProps) {
         rect.left + (rect.width - size.width) / 2,
         viewportWidth - margin - size.width
       );
-      top = atBottom ? rect.bottom + gap : rect.top - gap - size.height;
+      top = atBottom ? bottomEdge + gap : topEdge - gap - size.height;
       transformOrigin = atBottom ? "center top" : "center bottom";
     }
     if (!isShown) {

@@ -8,7 +8,6 @@
   --popup-width: 0;
   --popup-max-height: 0;
   --popup-border-radius: 0;
-  --popup-footer-height: 0;
   --popup-button-size: 0;
   --tab-height: 0;
   --tab-horizontal-padding: 0;
@@ -44,11 +43,12 @@
 
   display: flex;
   flex-direction: column;
+  z-index: 2;
   box-sizing: border-box;
   padding: calc(var(--popup-unit) * 8);
-  padding-bottom: calc(var(--popup-unit) * 4);
   width: var(--popup-width);
-  max-width: calc(100vw - var(--popup-unit) * 32);
+  max-width: calc(100vw - var(--popup-unit) * 86);
+  min-height: calc(var(--popup-unit) * 24);
   max-height: min(
     var(--popup-max-height),
     calc(100vh - var(--popup-unit) * 40)
@@ -215,34 +215,50 @@
   }
 }
 
-.card__footer {
-  display: flex;
-  flex: 0 0 var(--popup-footer-height);
-  align-items: center;
-  justify-content: center;
-  box-sizing: border-box;
-  width: var(--popup-list-width, 100%);
-  margin-top: calc(var(--popup-unit) * 6);
-  padding: calc(var(--popup-unit) * 4);
-  border-radius: calc(var(--popup-unit) * 10);
-  background-color: var(--card-footer-background);
-  box-shadow: inset 0 0 0 var(--popup-unit) var(--card-surface-highlight),
-    inset 0 calc(var(--popup-unit) * -1) 0 var(--card-surface-border-color);
+.popup-actions {
+  @include popup-theme-light();
 
-  &_empty {
-    margin-top: 0;
-    padding: calc(var(--popup-unit) * 2);
+  position: absolute;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  box-sizing: border-box;
+  width: calc(var(--popup-unit) * 36);
+  padding: calc(var(--popup-unit) * 5);
+  border: var(--popup-unit) solid var(--card-border-color);
+  border-radius: calc(var(--popup-unit) * 13);
+  background-color: var(--card-background-color);
+  box-shadow: var(--card-shadow), var(--card-glass-highlight);
+  color: var(--card-color);
+  visibility: hidden;
+
+  > .card__groupButton {
+    margin-top: calc(var(--popup-unit) * 6);
+  }
+
+  &_dark {
+    @include popup-theme-dark();
+  }
+
+  &_enhanced {
+    background-color: var(--card-glass-background-color);
+    background-image: linear-gradient(
+      125deg,
+      var(--card-reflection-start),
+      transparent 42%,
+      var(--card-reflection-end)
+    );
+    backdrop-filter: blur(24px) saturate(135%);
+    -webkit-backdrop-filter: blur(24px) saturate(135%);
   }
 }
 
-.card__footerActions {
-  position: relative;
-  display: flex;
-  align-items: center;
-
-  > .card__groupButton {
-    margin-left: calc(var(--popup-unit) * 4);
-  }
+.popup-actions__bridge {
+  position: absolute;
+  z-index: 1;
+  visibility: hidden;
+  background: transparent;
 }
 
 .card__actionButton {
@@ -252,7 +268,7 @@
   flex: 0 0 auto;
   align-items: center;
   justify-content: center;
-  width: calc(var(--popup-unit) * 56);
+  width: var(--popup-button-size);
   height: var(--popup-button-size);
   border-radius: calc(var(--popup-unit) * 7);
   color: var(--tab-secondary-color);
@@ -279,20 +295,19 @@
 .card__undoSlot {
   display: flex;
   flex: 0 0 auto;
-  align-items: center;
-  width: 0;
-  height: calc(var(--popup-button-size) + var(--popup-unit) * 8);
-  margin: calc(var(--popup-unit) * -4) 0;
+  align-items: flex-end;
+  box-sizing: border-box;
+  width: var(--popup-button-size);
+  height: 0;
   overflow: hidden;
   visibility: hidden;
 
   > .card__actionButton {
-    margin-left: calc(var(--popup-unit) * 4);
     opacity: 0;
   }
 
   &_visible {
-    width: calc(var(--popup-unit) * 60);
+    height: calc(var(--popup-button-size) + var(--popup-unit) * 6);
     visibility: visible;
 
     > .card__actionButton {
@@ -610,7 +625,10 @@
       transform: scale(0.94);
     }
   }
+}
 
+.card_enhanced,
+.popup-actions_enhanced {
   .card__actionButton {
     transition: opacity 130ms ease-out, color 130ms ease-out,
       background-color 130ms ease-out, box-shadow 130ms ease-out,
@@ -639,16 +657,16 @@
   }
 
   .card__undoSlot {
-    // Its changing width also shifts the two existing buttons smoothly around center.
-    transition: width 200ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    // Grow below the fixed first two actions without shifting their hit boxes.
+    transition: height 200ms cubic-bezier(0.2, 0.8, 0.2, 1),
       visibility 0s linear 200ms;
 
     > .card__actionButton {
-      transform: translateX(calc(var(--popup-unit) * -8)) scale(0.88);
+      transform: translateY(calc(var(--popup-unit) * -8)) scale(0.88);
     }
 
     &_visible {
-      transition: width 200ms cubic-bezier(0.2, 0.8, 0.2, 1), visibility 0s;
+      transition: height 200ms cubic-bezier(0.2, 0.8, 0.2, 1), visibility 0s;
 
       > .card__actionButton {
         transform: none;
@@ -674,7 +692,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .card_enhanced {
+  .card_enhanced,
+  .popup-actions_enhanced {
     .tab::before,
     .tab__favicon,
     .card__actionButton,

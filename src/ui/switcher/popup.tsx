@@ -25,11 +25,12 @@ export function Popup({ element }: IProps) {
     isManualPreviewEnabled,
     previewTab,
     previewSessionRevision,
-    observeTabViewport,
+    popupLayoutRevision,
+    observeActionsToolbar,
     onMouseEnterCard,
     onMouseLeaveCard,
     onMouseMoveOnCard,
-    onFooterInteraction,
+    onActionsInteraction,
     openNewTab,
     setGroupingBusy,
     onGroupingAction,
@@ -61,7 +62,7 @@ export function Popup({ element }: IProps) {
             onMouseLeave={onMouseLeaveCard}
             onMouseMove={onMouseMoveOnCard}
           >
-            <div class="card__tabs" ref={observeTabViewport}>
+            <div class="card__tabs">
               <div
                 class="card__tabList"
                 style={{
@@ -141,46 +142,73 @@ export function Popup({ element }: IProps) {
                 </For>
               </div>
             </div>
-            <div
-              class="card__footer"
-              classList={{
-                card__footer_empty: store.tabs.length === 0,
-              }}
-              onMouseEnter={onFooterInteraction}
-              onMouseMove={onFooterInteraction}
-              onFocusIn={onFooterInteraction}
+          </div>
+          <div
+            class="popup-actions__bridge"
+            aria-hidden="true"
+            onMouseEnter={() => {
+              onMouseEnterCard();
+              onActionsInteraction();
+            }}
+            onMouseLeave={onMouseLeaveCard}
+            onMouseMove={() => {
+              onMouseMoveOnCard();
+              onActionsInteraction();
+            }}
+          />
+          <div
+            ref={observeActionsToolbar}
+            class="popup-actions"
+            classList={getThemeClasses(
+              isDark(),
+              {
+                dark: "popup-actions_dark",
+                enhanced: "popup-actions_enhanced",
+              },
+              store.settings.isVisualEffectsEnabled
+            )}
+            role="toolbar"
+            aria-label="Tab actions"
+            aria-orientation="vertical"
+            onMouseEnter={() => {
+              onMouseEnterCard();
+              onActionsInteraction();
+            }}
+            onMouseLeave={onMouseLeaveCard}
+            onMouseMove={() => {
+              onMouseMoveOnCard();
+              onActionsInteraction();
+            }}
+            onFocusIn={onActionsInteraction}
+          >
+            <button
+              type="button"
+              class="card__actionButton"
+              title="New tab"
+              aria-label="New tab"
+              onClick={openNewTab}
             >
-              <div class="card__footerActions">
-                <button
-                  type="button"
-                  class="card__actionButton"
-                  title="New tab"
-                  aria-label="New tab"
-                  onClick={openNewTab}
-                >
-                  <svg
-                    class="card__actionIcon"
-                    width="16"
-                    height="16"
-                    viewBox="0 0 16 16"
-                    fill="none"
-                    aria-hidden="true"
-                  >
-                    <path
-                      d="M8 3V13M3 8H13"
-                      stroke="currentColor"
-                      stroke-width="1.5"
-                      stroke-linecap="round"
-                    />
-                  </svg>
-                </button>
-                <WebsiteGrouping
-                  isOpen={store.isOpen && !isSettingsDemo()}
-                  onBusyChange={setGroupingBusy}
-                  onAction={onGroupingAction}
+              <svg
+                class="card__actionIcon"
+                width="16"
+                height="16"
+                viewBox="0 0 16 16"
+                fill="none"
+                aria-hidden="true"
+              >
+                <path
+                  d="M8 3V13M3 8H13"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  stroke-linecap="round"
                 />
-              </div>
-            </div>
+              </svg>
+            </button>
+            <WebsiteGrouping
+              isOpen={store.isOpen && !isSettingsDemo()}
+              onBusyChange={setGroupingBusy}
+              onAction={onGroupingAction}
+            />
           </div>
           <Show when={store.isOpen && store.settings.isTabPreviewEnabled}>
             <TabPreview
@@ -191,6 +219,7 @@ export function Popup({ element }: IProps) {
               isEnhanced={store.settings.isVisualEffectsEnabled}
               isAnimated={isMotionEnabled()}
               sessionRevision={previewSessionRevision()}
+              layoutRevision={popupLayoutRevision()}
             />
           </Show>
         </div>

@@ -164,3 +164,9 @@ Version in `src/app/manifest.json` follows `YYYYMMDD.N` format:
 - The historical pinch-gesture.js entry and pinch-registration.ts now serve independent pinch/hold settings. Reuse shared permission, document readiness, retry and revocation paths; preserve the registered script ID and entry URL.
 - hold-gesture.ts owns the press timer and originating release guard; ui/switcher/hold.ts owns DOM eligibility and temporary event listeners. Default off, 650 ms, bounds 400–1200 ms. Never block ordinary input before a deliberate hold or add polling.
 - Page gesture messages contain only the three gesture preferences or a typed pinch/hold source, point and request identity. Check the requested source at backend and popup boundaries; revoke stale requests locally. Diagnostic trigger hold is distinct from pinch and does not change model inputs or the database schema.
+
+## Detached popup actions
+
+- `.card`, `.popup-actions` and its transparent bridge stay siblings under `.overlay`; changing the card's offset parent would break continuous-close anchoring. Treat all three as one safe hover/outside-click region.
+- `ui/switcher/action-toolbar-layout.ts` owns pure placement; `action-toolbar.ts` caches it per opening and observes size changes. Choose the opening pointer's side, fall back for space, reserve the third Undo slot, and retain the side on viewport clamping. Do not follow hover/selection or add persistent listeners/polling.
+- Keep action buttons24px/icons16px, shared theme/effects and existing motion timing. Screenshot previews reserve all toolbar bounds, including above/below fallback. Remove obsolete footer layout tokens rather than maintaining both layouts.

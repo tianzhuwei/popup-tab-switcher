@@ -22,6 +22,8 @@ import type {
 import { log } from "../../platform/logging/logger";
 import { createPopupStore } from "./popup-store";
 import { createTabCloseLayout } from "./tab-close-layout";
+import { createActionToolbar } from "./action-toolbar";
+import { TOOLBAR_WIDTH, TOOLBAR_GAP } from "./action-toolbar-layout";
 import uuid from "../../platform/uuid";
 import { SelectionAndFocus } from "./selection-and-focus";
 import { createThemeMode } from "../theme/use-theme-mode";
@@ -82,11 +84,12 @@ export function createPopupController(element: HTMLElement) {
   const isDark = createThemeMode(() => store.settings.themeMode);
   const [isVisible, setIsVisible] = createSignal(false);
   const [interactionMode, setInteractionMode] = createSignal<
-    "tabs" | "footer" | "closing"
+    "tabs" | "actions" | "closing"
   >("tabs");
   const [previewHoveredTabId, setPreviewHoveredTabId] = createSignal<number>();
   const [previewFocusedTabId, setPreviewFocusedTabId] = createSignal<number>();
   const [previewSessionRevision, setPreviewSessionRevision] = createSignal(0);
+  const [popupLayoutRevision, setPopupLayoutRevision] = createSignal(0);
   const isManualPreviewEnabled = () =>
     store.settings.isTabPreviewEnabled &&
     !store.settings.isTabPreviewAutoEnabled;
@@ -107,6 +110,7 @@ export function createPopupController(element: HTMLElement) {
   const isMotionEnabled = () =>
     store.settings.isVisualEffectsEnabled && !isReducedMotion();
   let popupAnimation: Animation | undefined;
+  let actionsAnimation: Animation | undefined;
   let popupTransition = 0;
   let closeWithoutAnimation = false;
   let isDisposed = false;
@@ -148,6 +152,14 @@ export function createPopupController(element: HTMLElement) {
     },
   });
 
+  const actionsToolbar = createActionToolbar({
+    element,
+    zoomFactor: () => store.zoomFactor,
+    isOpen: () => store.isOpen,
+    updatePosition: updatePopupPosition,
+    onPositionChange: () => setPopupLayoutRevision((value) => value + 1),
+  });
+
   function snapshotTabPositions() {
     if (!isMotionEnabled()) {
       return;
@@ -187,6 +199,7 @@ export function createPopupController(element: HTMLElement) {
     tabCloseLayout.reset();
     reducedMotion.removeEventListener("change", onMotionPreferenceChange);
     cleanUpListeners();
+    actionsToolbar.dispose();
     clearMouseIdleTimeout();
     clearFocusLossTimeout();
     restorePageSelection();
@@ -253,11 +266,12 @@ export function createPopupController(element: HTMLElement) {
     isManualPreviewEnabled,
     previewTab,
     previewSessionRevision,
-    observeTabViewport,
+    popupLayoutRevision,
+    observeActionsToolbar,
     onMouseEnterCard,
     onMouseLeaveCard,
     onMouseMoveOnCard,
-    onFooterInteraction,
+    onActionsInteraction,
     openNewTab,
     setGroupingBusy,
     onGroupingAction,
@@ -270,16 +284,8 @@ export function createPopupController(element: HTMLElement) {
     isSettingsDemo: () => isSettingsDemo,
   };
 
-  function observeTabViewport(viewport: HTMLDivElement) {
-    const observer = new ResizeObserver(([entry]) => {
-      // A non-overlay scrollbar reserves space that the footer must also leave.
-      viewport.parentElement?.style.setProperty(
-        "--popup-list-width",
-        `${entry.contentRect.width}px`
-      );
-    });
-    observer.observe(viewport);
-    onCleanup(() => observer.disconnect());
+  function observeActionsToolbar(toolbar: HTMLDivElement) {
+    onCleanup(actionsToolbar.observe(toolbar));
   }
 
   function notifyLifecycle(notify: () => Promise<void>): void {
@@ -330,24 +336,15 @@ export function createPopupController(element: HTMLElement) {
       numberOfTabsToShow > 0
         ? numberOfTabsToShow
         : Math.max(store.tabs.length, 1);
-    const footerHeight = store.tabs.length ? 32 : 28;
-    // Each list surface has 4px padding above and below; the toolbar has a 6px gap.
-    const groupSpacing = store.tabs.length
-      ? 14 +
-        (protectedTabCount() > 0 && protectedTabCount() < store.tabs.length
-          ? 16
-          : 0)
-      : 0;
-    // Card padding is 8px above and 4px below, with two 1px borders.
-    const maxPopupHeight =
-      visibleTabCount * rowHeight + footerHeight + 14 + groupSpacing;
+    const groupSpacing =
+      protectedTabCount() > 0 && protectedTabCount() < store.tabs.length
+        ? 16
+        : 0;
+    // Card padding/borders (18px) plus the list's two 4px insets.
+    const maxPopupHeight = visibleTabCount * rowHeight + 26 + groupSpacing;
     const popupBorderRadius = 16;
     const tabHorizontalPadding = 12;
     element.style.setProperty("--popup-unit", `${1 / zoomFactor}px`);
-    element.style.setProperty(
-      "--popup-footer-height",
-      `${footerHeight / zoomFactor}px`
-    );
     element.style.setProperty("--popup-button-size", `${24 / zoomFactor}px`);
     element.style.setProperty("--popup-width", `${popupWidth / zoomFactor}px`);
     element.style.setProperty(
@@ -389,49 +386,53 @@ export function createPopupController(element: HTMLElement) {
 
   function updatePopupPosition() {
     const card = element.shadowRoot?.querySelector<HTMLElement>(".card");
-    if (!card) {
-      return;
-    }
-    // Closing keeps the actual hit boxes anchored for the rest of this opening.
-    if (tabCloseLayout.applyPosition()) return;
-    if (store.settings.popupPosition !== "mouse" || !popupAnchor) {
-      card.style.removeProperty("position");
-      card.style.removeProperty("left");
-      card.style.removeProperty("top");
-      cardPosition = undefined;
-      return;
-    }
-    const margin = 20 / store.zoomFactor;
-    const gap = 12 / store.zoomFactor;
+    if (!card) return;
+    const unit = 1 / store.zoomFactor;
+    const margin = 20 * unit;
     const width = card.offsetWidth;
     const height = card.offsetHeight;
-    if (!cardPosition) {
-      const selectedTab = card.querySelector<HTMLElement>(".tab_selected");
-      const cardRect = card.getBoundingClientRect();
-      const selectedRect = selectedTab?.getBoundingClientRect();
-      const rowOffset = selectedRect
-        ? selectedRect.top - cardRect.top + selectedRect.height / 2
-        : height / 2;
-      cardPosition = {
-        left:
-          popupAnchor.x + gap + width <= window.innerWidth - margin
-            ? popupAnchor.x + gap
-            : popupAnchor.x - gap - width,
-        top: popupAnchor.y - rowOffset,
-      };
+    // Closing retains the existing anchor and real close-button hit boxes.
+    if (!tabCloseLayout.applyPosition()) {
+      if (!cardPosition) {
+        if (store.settings.popupPosition === "mouse" && popupAnchor) {
+          const selectedTab = card.querySelector<HTMLElement>(".tab_selected");
+          const cardRect = card.getBoundingClientRect();
+          const selectedRect = selectedTab?.getBoundingClientRect();
+          const rowOffset = selectedRect
+            ? selectedRect.top - cardRect.top + selectedRect.height / 2
+            : height / 2;
+          // Center the side toolbar under the opening pointer when space allows.
+          const gap = (TOOLBAR_WIDTH / 2 + TOOLBAR_GAP) * unit;
+          cardPosition = {
+            left:
+              popupAnchor.x + gap + width <= window.innerWidth - margin
+                ? popupAnchor.x + gap
+                : popupAnchor.x - gap - width,
+            top: popupAnchor.y - rowOffset,
+          };
+        } else {
+          cardPosition = {
+            left: (window.innerWidth - width) / 2,
+            top: (window.innerHeight - height) / 2,
+          };
+        }
+      }
+      cardPosition.left = Math.max(
+        margin,
+        Math.min(cardPosition.left, window.innerWidth - width - margin)
+      );
+      cardPosition.top = Math.max(
+        margin,
+        Math.min(cardPosition.top, window.innerHeight - height - margin)
+      );
+      Object.assign(card.style, {
+        position: "absolute",
+        left: `${cardPosition.left}px`,
+        top: `${cardPosition.top}px`,
+      });
     }
-    // Keep this opening's position stable as the selection and pointer move.
-    cardPosition.left = Math.max(
-      margin,
-      Math.min(cardPosition.left, window.innerWidth - width - margin)
-    );
-    cardPosition.top = Math.max(
-      margin,
-      Math.min(cardPosition.top, window.innerHeight - height - margin)
-    );
-    card.style.position = "absolute";
-    card.style.left = `${cardPosition.left}px`;
-    card.style.top = `${cardPosition.top}px`;
+    actionsToolbar.position(card);
+    if (cardPosition) cardPosition.left = card.offsetLeft;
   }
 
   function updateOverlayVisibility(isOpen: boolean) {
@@ -445,8 +446,7 @@ export function createPopupController(element: HTMLElement) {
       tabCloseLayout.reset();
       setInteractionMode("tabs");
       closeWithoutAnimation = false;
-      popupAnchor =
-        store.settings.popupPosition === "mouse" &&
+      const openingPointer =
         mousePosition &&
         document.hasFocus() &&
         !document.pointerLockElement &&
@@ -456,6 +456,9 @@ export function createPopupController(element: HTMLElement) {
         mousePosition.y < window.innerHeight
           ? { ...mousePosition }
           : undefined;
+      popupAnchor =
+        store.settings.popupPosition === "mouse" ? openingPointer : undefined;
+      actionsToolbar.reset(openingPointer);
       cardPosition = undefined;
       isHoverSelectionReady = !popupAnchor;
       showOverlay();
@@ -475,36 +478,38 @@ export function createPopupController(element: HTMLElement) {
         if (!cardElement) {
           return;
         }
-        const animation = cardElement.animate(
-          [
-            {
-              opacity: 0,
-              transform: `translateY(${10 / store.zoomFactor}px) scale(0.94)`,
-              offset: 0,
-              easing: "cubic-bezier(0.16, 1, 0.3, 1)",
-            },
-            {
-              opacity: 1,
-              transform: `translateY(${-2 / store.zoomFactor}px) scale(1.025)`,
-              offset: 0.48,
-              easing: "ease-in-out",
-            },
-            {
-              opacity: 1,
-              transform: `translateY(${1 / store.zoomFactor}px) scale(0.994)`,
-              offset: 0.72,
-              easing: "ease-in-out",
-            },
-            {
-              opacity: 1,
-              transform: "translateY(0) scale(1.004)",
-              offset: 0.88,
-              easing: "ease-in-out",
-            },
-            { opacity: 1, transform: "translateY(0) scale(1)", offset: 1 },
-          ],
-          { duration: 320, easing: "linear" }
-        );
+        const keyframes: Keyframe[] = [
+          {
+            opacity: 0,
+            transform: `translateY(${10 / store.zoomFactor}px) scale(0.94)`,
+            offset: 0,
+            easing: "cubic-bezier(0.16, 1, 0.3, 1)",
+          },
+          {
+            opacity: 1,
+            transform: `translateY(${-2 / store.zoomFactor}px) scale(1.025)`,
+            offset: 0.48,
+            easing: "ease-in-out",
+          },
+          {
+            opacity: 1,
+            transform: `translateY(${1 / store.zoomFactor}px) scale(0.994)`,
+            offset: 0.72,
+            easing: "ease-in-out",
+          },
+          {
+            opacity: 1,
+            transform: "translateY(0) scale(1.004)",
+            offset: 0.88,
+            easing: "ease-in-out",
+          },
+          { opacity: 1, transform: "translateY(0) scale(1)", offset: 1 },
+        ];
+        const timing = { duration: 320, easing: "linear" };
+        const animation = cardElement.animate(keyframes, timing);
+        actionsAnimation = element.shadowRoot
+          ?.querySelector<HTMLElement>(".popup-actions")
+          ?.animate(keyframes, timing);
         popupAnimation = animation;
         animation.onfinish = () => {
           if (popupAnimation === animation) {
@@ -542,6 +547,18 @@ export function createPopupController(element: HTMLElement) {
         ],
         { duration: 100, easing: "ease-out", fill: "forwards" }
       );
+      actionsAnimation = element.shadowRoot
+        ?.querySelector<HTMLElement>(".popup-actions")
+        ?.animate(
+          [
+            { opacity: 1, transform: "none" },
+            {
+              opacity: 0,
+              transform: `translateY(${3 / store.zoomFactor}px) scale(0.99)`,
+            },
+          ],
+          { duration: 100, easing: "ease-out", fill: "forwards" }
+        );
       popupAnimation = animation;
       animation.onfinish = () => {
         if (!isDisposed && transition === popupTransition) {
@@ -554,6 +571,8 @@ export function createPopupController(element: HTMLElement) {
   }
 
   function cancelPopupAnimation() {
+    actionsAnimation?.cancel();
+    actionsAnimation = undefined;
     if (popupAnimation) {
       popupAnimation.onfinish = null;
       popupAnimation.cancel();
@@ -1033,8 +1052,8 @@ export function createPopupController(element: HTMLElement) {
     }
   }
 
-  function onFooterInteraction() {
-    setInteractionMode("footer");
+  function onActionsInteraction() {
+    setInteractionMode("actions");
     resetManualPreview();
   }
 
@@ -1234,10 +1253,8 @@ export function createPopupController(element: HTMLElement) {
       event.stopImmediatePropagation();
       return;
     }
-    const cardElement = element.shadowRoot?.querySelector(".card");
-    if (cardElement && event.composedPath().includes(cardElement)) {
+    if (event.composedPath().some((target) => actionsToolbar.contains(target)))
       return;
-    }
     if (event.target === element) {
       closePopup("outside");
     }
@@ -1283,7 +1300,7 @@ export function createPopupController(element: HTMLElement) {
     if (actionButton && (event.key === "Enter" || isPlainSpace)) {
       event.preventDefault();
       event.stopPropagation();
-      onFooterInteraction();
+      onActionsInteraction();
       if (!event.repeat && !actionButton.disabled) actionButton.click();
       return;
     }
@@ -1366,7 +1383,8 @@ export function createPopupController(element: HTMLElement) {
     resetMouseIdleTimeout();
   }
 
-  function onMouseLeaveCard() {
+  function onMouseLeaveCard(event: MouseEvent) {
+    if (actionsToolbar.contains(event.relatedTarget)) return;
     if (isGroupingBusy || Date.now() < suppressAutoCloseUntil) {
       // Keep mouse state active during suppression to prevent premature closing
       isMouseOverCard = true;
@@ -1483,6 +1501,9 @@ export function createPopupController(element: HTMLElement) {
       tabCloseLayout.close(tabId, event, () => {
         removeTab(tabId);
         queuePresentation("tab_removed");
+      });
+      queueMicrotask(() => {
+        if (!isDisposed && store.isOpen) updatePopupPosition();
       });
     }
   }
