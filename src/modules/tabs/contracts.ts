@@ -32,6 +32,12 @@ export interface ITabContextGroup {
   color: chrome.tabGroups.ColorEnum;
 }
 
+export interface ITabContextWindow {
+  id: number;
+  title: string;
+  tabCount: number;
+}
+
 export interface ITabContextResult {
   status: "ready" | "permission-denied" | "error";
   hasGroupPermission: boolean;
@@ -40,6 +46,7 @@ export interface ITabContextResult {
   groupId?: number;
   isPinned?: boolean;
   groups: ITabContextGroup[];
+  windows?: ITabContextWindow[];
   error?: string;
 }
 
@@ -48,7 +55,8 @@ export type TabContextAction =
   | "new-group"
   | "add-to-group"
   | "remove-from-group"
-  | "move-to-window";
+  | "move-to-window"
+  | "move-to-existing-window";
 
 export interface ITabContextActionResult {
   status: "done" | "permission-denied" | "error";
@@ -109,13 +117,15 @@ export function getTabContext(tabId: number, requestPermission = false) {
 export function performTabContextAction(
   tabId: number,
   action: TabContextAction,
-  groupId?: number
+  groupId?: number,
+  windowId?: number
 ) {
   return {
     type: TabsMessage.PerformTabContextAction,
     tabId,
     action,
     ...(groupId === undefined ? {} : { groupId }),
+    ...(windowId === undefined ? {} : { windowId }),
   } as const;
 }
 

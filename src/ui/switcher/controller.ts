@@ -175,7 +175,11 @@ export function createPopupController(element: HTMLElement) {
     },
     onBusyChange: setGroupingBusy,
     onComplete: (action) => {
-      if (action === "duplicate" || action === "move-to-window") {
+      if (
+        action === "duplicate" ||
+        action === "move-to-window" ||
+        action === "move-to-existing-window"
+      ) {
         // The explicit native action owns focus; never bring the old page back.
         dismissInactivePopup("blur");
       } else {

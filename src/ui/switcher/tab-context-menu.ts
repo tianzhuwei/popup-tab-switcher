@@ -8,7 +8,7 @@ import type {
 export interface ITabContextMenuState {
   tabId: number;
   point: { x: number; y: number };
-  view: "main" | "groups";
+  view: "main" | "groups" | "windows";
   context?: ITabContextResult;
   pending: boolean;
   error: string;
@@ -106,23 +106,43 @@ export function createTabContextMenu(options: IOptions) {
       if (state()?.pending) return;
       setState((value) => value && { ...value, view: "main", error: "" });
     },
-    groups() {
+    groups(requestPermission = true) {
       const menu = state();
       if (!menu || menu.pending || menu.context?.isPinned) return;
+      if (
+        menu.view === "groups" &&
+        (!requestPermission || menu.context?.hasGroupPermission)
+      )
+        return;
       setState({ ...menu, view: "groups", error: "" });
-      void load(!menu.context?.hasGroupPermission);
+      if (requestPermission && !menu.context?.hasGroupPermission)
+        void load(true);
+    },
+    windows() {
+      const menu = state();
+      if (!menu || menu.pending || menu.view === "windows") return;
+      setState({ ...menu, view: "windows", error: "" });
     },
     retry() {
       if (!state()?.pending) void load(false);
     },
-    async perform(action: TabContextAction, groupId?: number) {
+    async perform(
+      action: TabContextAction,
+      groupId?: number,
+      windowId?: number
+    ) {
       const menu = state();
       if (!menu || menu.pending) return;
       const current = ++revision;
       setState({ ...menu, pending: true, error: "" });
       beginBusy(current);
       try {
-        const result = await performAction(menu.tabId, action, groupId);
+        const result = await performAction(
+          menu.tabId,
+          action,
+          groupId,
+          windowId
+        );
         if (!isCurrent(current, menu.tabId)) return;
         if (result.status === "done") {
           close();
@@ -144,6 +164,44 @@ export function createTabContextMenu(options: IOptions) {
       } finally {
         endBusy(current);
       }
+    },
+  };
+}
+
+export function getTabContextSubmenuPosition(
+  parent: { left: number; right: number },
+  anchor: { top: number; bottom: number },
+  size: { width: number; height: number },
+  viewport: { width: number; height: number },
+  margin: number,
+  gap: number
+) {
+  const preferredLeft = parent.right + gap;
+  const left = Math.max(
+    margin,
+    Math.min(
+      preferredLeft + size.width + margin <= viewport.width
+        ? preferredLeft
+        : parent.left - gap - size.width,
+      viewport.width - size.width - margin
+    )
+  );
+  const top = Math.max(
+    margin,
+    Math.min(anchor.top, viewport.height - size.height - margin)
+  );
+  const right = left + size.width;
+  const bridgeLeft = left >= parent.right ? parent.right : right;
+  const bridgeRight = left >= parent.right ? left : parent.left;
+  return {
+    left,
+    top,
+    bridge: {
+      left: bridgeLeft - 1,
+      top: Math.min(anchor.top, top),
+      width: bridgeRight >= bridgeLeft ? bridgeRight - bridgeLeft + 2 : 0,
+      height:
+        Math.max(anchor.bottom, top + size.height) - Math.min(anchor.top, top),
     },
   };
 }

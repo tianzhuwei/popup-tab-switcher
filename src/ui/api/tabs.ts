@@ -55,9 +55,10 @@ export function getTabContext(
 export function performTabContextAction(
   tabId: number,
   action: TabContextAction,
-  groupId?: number
+  groupId?: number,
+  windowId?: number
 ): Promise<ITabContextActionResult> {
   return sendMessageAndGetResponse(
-    messages.performTabContextAction(tabId, action, groupId)
+    messages.performTabContextAction(tabId, action, groupId, windowId)
   );
 }
