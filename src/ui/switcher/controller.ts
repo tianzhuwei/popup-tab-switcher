@@ -26,6 +26,7 @@ import { createActionToolbar } from "./action-toolbar";
 import { createSelectionInteraction } from "./selection-interaction";
 import { subscribeContextMenuDismissal } from "./context-menu-dismissal";
 import { createTabContextMenu } from "./tab-context-menu";
+import { watchPopupExit } from "./popup-exit";
 import { TOOLBAR_WIDTH, TOOLBAR_GAP } from "./action-toolbar-layout";
 import uuid from "../../platform/uuid";
 import { SelectionAndFocus } from "./selection-and-focus";
@@ -114,6 +115,7 @@ export function createPopupController(element: HTMLElement) {
     store.settings.isVisualEffectsEnabled && !isReducedMotion();
   let popupAnimation: Animation | undefined;
   let actionsAnimation: Animation | undefined;
+  let popupExit: ReturnType<typeof watchPopupExit> | undefined;
   let popupTransition = 0;
   let closeWithoutAnimation = false;
   let isDisposed = false;
@@ -137,6 +139,7 @@ export function createPopupController(element: HTMLElement) {
   const MOUSE_IDLE_DURATION = 3000;
   let suppressAutoCloseUntil = 0;
   let isGroupingBusy = false;
+  const busyActionSources = new Set<"website" | "context">();
   let hasDeferredBlur = false;
   let focusLossTimeout: number | undefined;
   let prevTabPositions: Map<number, number> | null = null;
@@ -173,7 +176,7 @@ export function createPopupController(element: HTMLElement) {
     onClose: () => {
       if (!isDisposed) resetMouseIdleTimeout();
     },
-    onBusyChange: setGroupingBusy,
+    onBusyChange: (busy) => setGroupingBusy(busy, "context"),
     onComplete: (action) => {
       if (
         action === "duplicate" ||
@@ -568,21 +571,20 @@ export function createPopupController(element: HTMLElement) {
         transform: currentStyle.transform,
       };
       cancelPopupAnimation();
-      const animation = cardElement.animate(
-        [
-          start,
-          {
-            opacity: 0,
-            transform: `translateY(${3 / store.zoomFactor}px) scale(0.99)`,
-          },
-        ],
-        { duration: 100, easing: "ease-out", fill: "forwards" }
-      );
-      actionsAnimation = element.shadowRoot
-        ?.querySelector<HTMLElement>(".popup-actions")
-        ?.animate(
+      const exit = watchPopupExit({
+        isCurrent: () =>
+          !isDisposed && transition === popupTransition && !store.isOpen,
+        hide: hideOverlay,
+        onTimeout: () =>
+          console.warn(
+            "[Popup Tab Switcher] Recovered an unfinished popup exit animation."
+          ),
+      });
+      popupExit = exit;
+      try {
+        const animation = cardElement.animate(
           [
-            { opacity: 1, transform: "none" },
+            start,
             {
               opacity: 0,
               transform: `translateY(${3 / store.zoomFactor}px) scale(0.99)`,
@@ -590,22 +592,38 @@ export function createPopupController(element: HTMLElement) {
           ],
           { duration: 100, easing: "ease-out", fill: "forwards" }
         );
-      popupAnimation = animation;
-      animation.onfinish = () => {
-        if (!isDisposed && transition === popupTransition) {
-          hideOverlay();
-        }
-      };
+        popupAnimation = animation;
+        actionsAnimation = element.shadowRoot
+          ?.querySelector<HTMLElement>(".popup-actions")
+          ?.animate(
+            [
+              { opacity: 1, transform: "none" },
+              {
+                opacity: 0,
+                transform: `translateY(${3 / store.zoomFactor}px) scale(0.99)`,
+              },
+            ],
+            { duration: 100, easing: "ease-out", fill: "forwards" }
+          );
+        animation.onfinish = exit.finish;
+        animation.oncancel = exit.finish;
+      } catch {
+        exit.finish();
+      }
     } else {
       hideOverlay();
     }
   }
 
   function cancelPopupAnimation() {
+    popupExit?.cancel();
+    popupExit = undefined;
+    if (actionsAnimation) actionsAnimation.oncancel = null;
     actionsAnimation?.cancel();
     actionsAnimation = undefined;
     if (popupAnimation) {
       popupAnimation.onfinish = null;
+      popupAnimation.oncancel = null;
       popupAnimation.cancel();
       popupAnimation = undefined;
     }
@@ -758,9 +776,12 @@ export function createPopupController(element: HTMLElement) {
   }
 
   function hideOverlay() {
-    cancelPopupAnimation();
-    setIsVisible(false);
     element.style.display = "none";
+    try {
+      cancelPopupAnimation();
+    } finally {
+      setIsVisible(false);
+    }
   }
 
   function onMotionPreferenceChange(event: MediaQueryListEvent) {
@@ -794,6 +815,8 @@ export function createPopupController(element: HTMLElement) {
     outcome: "cancelled" | "interrupted" = "cancelled"
   ) {
     tabContextMenu.close();
+    busyActionSources.clear();
+    isGroupingBusy = false;
     delete pinchWindow.__popupTabSwitcherPinchRequest;
     // Invalidate the whole opening cycle, including requests still waiting to sync.
     const previousOpening = openingSession.opening;
@@ -1061,12 +1084,19 @@ export function createPopupController(element: HTMLElement) {
     closePopup();
   }
 
-  function setGroupingBusy(busy: boolean) {
-    isGroupingBusy = busy;
+  function setGroupingBusy(
+    busy: boolean,
+    source: "website" | "context" = "website"
+  ) {
+    if (busy) busyActionSources.add(source);
+    else busyActionSources.delete(source);
+    const nextBusy = busyActionSources.size > 0;
+    if (isGroupingBusy === nextBusy) return;
+    isGroupingBusy = nextBusy;
     clearMouseIdleTimeout();
     clearFocusLossTimeout();
-    if (busy) hasDeferredBlur = false;
-    if (!busy && !isDisposed && store.isOpen) {
+    if (nextBusy) hasDeferredBlur = false;
+    if (!nextBusy && !isDisposed && store.isOpen) {
       suppressAutoClose();
       resetMouseIdleTimeout();
       if (hasDeferredBlur) {
@@ -1647,6 +1677,7 @@ export function createPopupController(element: HTMLElement) {
   }
 
   function onCloseTab(tabId: number | undefined, event: MouseEvent) {
+    if (!store.isOpen) return;
     if (tabId !== undefined) {
       suppressAutoClose();
       cancelPopupAnimation();

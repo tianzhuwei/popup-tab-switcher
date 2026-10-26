@@ -12,6 +12,29 @@ import {
   sendMessageAndGetResponse,
 } from "../../platform/messaging/transport";
 
+const TAB_READ_TIMEOUT = 5000;
+// Permission prompts and multi-group operations can legitimately take longer.
+const TAB_ACTION_TIMEOUT = 60000;
+
+function requestTabs<Response>(
+  message: { type: messages.TabsMessage },
+  timeoutMs: number
+): Promise<Response> {
+  return sendMessageAndGetResponse<Response>(message, timeoutMs).catch(
+    (error: unknown) => {
+      if (
+        error instanceof Error &&
+        error.message === "Extension message timed out."
+      )
+        console.warn(
+          "[Popup Tab Switcher] Tab request timed out:",
+          message.type
+        );
+      throw error;
+    }
+  );
+}
+
 export function switchTab(
   selectedTab: chrome.tabs.Tab,
   selectionTrace?: ISelectionTrace
@@ -32,23 +55,24 @@ export function createTab() {
 }
 
 export function getWebsiteGroupingState(): Promise<IWebsiteGroupingState> {
-  return sendMessageAndGetResponse(messages.getWebsiteGroupingState());
+  return requestTabs(messages.getWebsiteGroupingState(), TAB_READ_TIMEOUT);
 }
 
 export function groupTabsByWebsite(): Promise<IWebsiteGroupingResult> {
-  return sendMessageAndGetResponse(messages.groupTabsByWebsite());
+  return requestTabs(messages.groupTabsByWebsite(), TAB_ACTION_TIMEOUT);
 }
 
 export function undoWebsiteGrouping(): Promise<IWebsiteGroupingResult> {
-  return sendMessageAndGetResponse(messages.undoWebsiteGrouping());
+  return requestTabs(messages.undoWebsiteGrouping(), TAB_ACTION_TIMEOUT);
 }
 
 export function getTabContext(
   tabId: number,
   requestPermission = false
 ): Promise<ITabContextResult> {
-  return sendMessageAndGetResponse(
-    messages.getTabContext(tabId, requestPermission)
+  return requestTabs(
+    messages.getTabContext(tabId, requestPermission),
+    requestPermission ? TAB_ACTION_TIMEOUT : TAB_READ_TIMEOUT
   );
 }
 
@@ -58,7 +82,8 @@ export function performTabContextAction(
   groupId?: number,
   windowId?: number
 ): Promise<ITabContextActionResult> {
-  return sendMessageAndGetResponse(
-    messages.performTabContextAction(tabId, action, groupId, windowId)
+  return requestTabs(
+    messages.performTabContextAction(tabId, action, groupId, windowId),
+    TAB_ACTION_TIMEOUT
   );
 }

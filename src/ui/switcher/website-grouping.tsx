@@ -5,6 +5,7 @@ import {
   undoWebsiteGrouping,
 } from "../api/tabs";
 import type { IWebsiteGroupingResult } from "../../modules/tabs/contracts";
+import { createWebsiteGroupingAction } from "./website-grouping-action";
 
 interface IProps {
   isOpen: boolean;
@@ -17,20 +18,41 @@ export function WebsiteGrouping(props: IProps) {
   const [isBusy, setIsBusy] = createSignal(false);
   const [feedback, setFeedback] = createSignal("");
   let isDisposed = false;
-  let requestRevision = 0;
   let groupButton: HTMLButtonElement | undefined;
   let undoButton: HTMLButtonElement | undefined;
   let shouldRestoreGroupFocus = false;
+  const action = createWebsiteGroupingAction({
+    isOpen: () => props.isOpen && !isDisposed,
+    onBusyChange: (busy) => {
+      setIsBusy(busy);
+      props.onBusyChange(busy);
+    },
+    perform: (undo) => (undo ? undoWebsiteGrouping() : groupTabsByWebsite()),
+    onResult: (result, undo, wasUndoFocused) => {
+      updateUndoAvailability(result.canUndo, wasUndoFocused);
+      setFeedback(getFeedback(result));
+      props.onAction(
+        undo ? "undo_grouping" : "grouping",
+        result.status === "grouped" || result.status === "undone"
+      );
+    },
+    onError: (error, undo) => {
+      props.onAction(undo ? "undo_grouping" : "grouping", false);
+      setFeedback(
+        error instanceof Error ? error.message : "Unable to organize tabs."
+      );
+    },
+  });
 
   createEffect(
     on(
       () => props.isOpen,
       (isOpen) => {
-        const revision = ++requestRevision;
+        const revision = action.invalidate();
         if (!isOpen) return;
         void getWebsiteGroupingState()
           .then((state) => {
-            if (!isDisposed && revision === requestRevision)
+            if (action.isCurrent(revision))
               updateUndoAvailability(state?.canUndo || false);
           })
           .catch(() => {});
@@ -47,7 +69,7 @@ export function WebsiteGrouping(props: IProps) {
 
   onCleanup(() => {
     isDisposed = true;
-    if (isBusy()) props.onBusyChange(false);
+    action.dispose();
   });
 
   return (
@@ -132,38 +154,11 @@ export function WebsiteGrouping(props: IProps) {
     setCanUndo(available);
   }
 
-  async function runAction(undo: boolean) {
+  function runAction(undo: boolean) {
     if (isBusy() || !props.isOpen) return;
     const wasUndoFocused = isUndoFocused();
-    ++requestRevision;
-    setIsBusy(true);
     setFeedback("");
-    props.onBusyChange(true);
-    try {
-      const result = await (undo
-        ? undoWebsiteGrouping()
-        : groupTabsByWebsite());
-      if (isDisposed) return;
-      if (!result)
-        throw new Error("The extension is unavailable. Reopen the switcher.");
-      updateUndoAvailability(result.canUndo, wasUndoFocused);
-      setFeedback(getFeedback(result));
-      props.onAction(
-        undo ? "undo_grouping" : "grouping",
-        result.status === "grouped" || result.status === "undone"
-      );
-    } catch (error) {
-      props.onAction(undo ? "undo_grouping" : "grouping", false);
-      if (!isDisposed)
-        setFeedback(
-          error instanceof Error ? error.message : "Unable to organize tabs."
-        );
-    } finally {
-      if (!isDisposed) {
-        setIsBusy(false);
-        props.onBusyChange(false);
-      }
-    }
+    void action.run(undo, wasUndoFocused);
   }
 }
 
