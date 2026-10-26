@@ -25,6 +25,7 @@ import { createTabCloseLayout } from "./tab-close-layout";
 import { createActionToolbar } from "./action-toolbar";
 import { createSelectionInteraction } from "./selection-interaction";
 import { subscribeContextMenuDismissal } from "./context-menu-dismissal";
+import { createTabContextMenu } from "./tab-context-menu";
 import { TOOLBAR_WIDTH, TOOLBAR_GAP } from "./action-toolbar-layout";
 import uuid from "../../platform/uuid";
 import { SelectionAndFocus } from "./selection-and-focus";
@@ -161,6 +162,27 @@ export function createPopupController(element: HTMLElement) {
     updatePosition: updatePopupPosition,
     onPositionChange: () => setPopupLayoutRevision((value) => value + 1),
   });
+  const tabContextMenu = createTabContextMenu({
+    onOpen: () => {
+      lockRankingOrder("pointer");
+      tabCloseLayout.clearRelay();
+      tabCloseLayout.cancelMotion();
+      clearMouseIdleTimeout();
+      onActionsInteraction();
+    },
+    onClose: () => {
+      if (!isDisposed) resetMouseIdleTimeout();
+    },
+    onBusyChange: setGroupingBusy,
+    onComplete: (action) => {
+      if (action === "duplicate" || action === "move-to-window") {
+        // The explicit native action owns focus; never bring the old page back.
+        dismissInactivePopup("blur");
+      } else {
+        closePopup("unknown", "interrupted");
+      }
+    },
+  });
 
   function snapshotTabPositions() {
     if (!isMotionEnabled()) {
@@ -188,6 +210,7 @@ export function createPopupController(element: HTMLElement) {
   onCleanup(() => {
     log(`[stop switcher]`);
     isDisposed = true;
+    tabContextMenu.close();
     if (pinchWindow.__popupTabSwitcherPinchPopup === pinchPopup)
       delete pinchWindow.__popupTabSwitcherPinchPopup;
     openingSession.invalidate();
@@ -257,6 +280,7 @@ export function createPopupController(element: HTMLElement) {
 
   return {
     store,
+    tabContextMenu,
     isVisible,
     isDark,
     isMotionEnabled,
@@ -740,6 +764,7 @@ export function createPopupController(element: HTMLElement) {
   }
 
   async function onWindowResize() {
+    tabContextMenu.close();
     const generation = openingSession.generation;
     const isCurrent = () =>
       isPopupReady() &&
@@ -764,6 +789,7 @@ export function createPopupController(element: HTMLElement) {
     reason: IDecisionOutcome["reason"] = "unknown",
     outcome: "cancelled" | "interrupted" = "cancelled"
   ) {
+    tabContextMenu.close();
     delete pinchWindow.__popupTabSwitcherPinchRequest;
     // Invalidate the whole opening cycle, including requests still waiting to sync.
     const previousOpening = openingSession.opening;
@@ -910,6 +936,7 @@ export function createPopupController(element: HTMLElement) {
     gestureKind: PopupGesture = "pinch"
   ) {
     if (!isPopupReady() || document.hidden) return Promise.resolve();
+    tabContextMenu.close();
     const isGesture = gesturePoint !== undefined;
     if (isGesture && store.isOpen) return Promise.resolve();
     if (increment !== undefined && store.isOpen && isGestureOpening) {
@@ -1075,6 +1102,7 @@ export function createPopupController(element: HTMLElement) {
 
   function setUpListeners() {
     const disposeContextMenu = subscribeContextMenuDismissal({
+      handleInternal: onTabContextMenu,
       shouldDismiss: () =>
         !isDisposed &&
         !isSettingsDemo &&
@@ -1213,6 +1241,10 @@ export function createPopupController(element: HTMLElement) {
   function onRankingInteraction(event: Event) {
     if (event.type === "click" && pinchWindow.__popupTabSwitcherHoldRelease?.())
       return;
+    if (tabContextMenu.state() && event.type === "wheel") {
+      if (isTabContextMenuEvent(event)) return;
+      tabContextMenu.close();
+    }
     if (event.isTrusted && event.type === "wheel") {
       tabCloseLayout.clearRelay();
       tabCloseLayout.cancelMotion();
@@ -1234,6 +1266,10 @@ export function createPopupController(element: HTMLElement) {
   }
 
   function onRankingScroll(event: Event) {
+    if (tabContextMenu.state()) {
+      if (isTabContextMenuEvent(event)) return;
+      tabContextMenu.close();
+    }
     if (tabCloseLayout.isAdjustingScroll()) return;
     tabCloseLayout.clearRelay();
     tabCloseLayout.cancelMotion();
@@ -1265,7 +1301,68 @@ export function createPopupController(element: HTMLElement) {
     if (document.hidden) dismissInactivePopup("hidden");
   }
 
+  function isTabContextMenuEvent(event: Event) {
+    return event
+      .composedPath()
+      .some(
+        (target) =>
+          target instanceof HTMLElement &&
+          target.classList.contains("tab-context-menu") &&
+          element.shadowRoot?.contains(target)
+      );
+  }
+
+  function onTabContextMenu(event: Event): boolean {
+    if (!store.isOpen || isSettingsDemo || isDisposed) return false;
+    if (isTabContextMenuEvent(event)) {
+      event.preventDefault();
+      event.stopPropagation();
+      return true;
+    }
+    const row = event
+      .composedPath()
+      .find(
+        (target): target is HTMLElement =>
+          target instanceof HTMLElement &&
+          target.classList.contains("tab") &&
+          Boolean(element.shadowRoot?.contains(target))
+      );
+    const tabId = Number(row?.dataset.tabId);
+    if (
+      !row ||
+      !Number.isSafeInteger(tabId) ||
+      !store.tabs.some((tab) => tab.id === tabId)
+    )
+      return false;
+    event.preventDefault();
+    event.stopPropagation();
+    const pointer = event as MouseEvent;
+    const rect = row.getBoundingClientRect();
+    const point =
+      pointer.clientX || pointer.clientY
+        ? { x: pointer.clientX, y: pointer.clientY }
+        : {
+            x: rect.left + 24 / store.zoomFactor,
+            y: rect.top + rect.height / 2,
+          };
+    tabContextMenu.open(tabId, point);
+    return true;
+  }
+
   function onOverlayClick(event: MouseEvent) {
+    if (tabContextMenu.state()) {
+      if (isTabContextMenuEvent(event)) {
+        if (!event.isTrusted) {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+        }
+        return;
+      }
+      tabContextMenu.close();
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      return;
+    }
     if (tabCloseLayout.blocksClick(event)) {
       event.preventDefault();
       event.stopImmediatePropagation();
@@ -1280,6 +1377,20 @@ export function createPopupController(element: HTMLElement) {
 
   function onKeyDown(event: KeyboardEvent) {
     if (isDisposed) {
+      return;
+    }
+    if (tabContextMenu.state()) {
+      if (event.key === "Escape") {
+        tabContextMenu.close();
+        event.preventDefault();
+        event.stopPropagation();
+      } else if (!isTabContextMenuEvent(event)) {
+        element.shadowRoot
+          ?.querySelector<HTMLElement>(".tab-context-menu")
+          ?.focus({ preventScroll: true });
+        event.preventDefault();
+        event.stopPropagation();
+      }
       return;
     }
     onRankingInteraction(event);
@@ -1403,6 +1514,7 @@ export function createPopupController(element: HTMLElement) {
   }
 
   function onMouseLeaveCard(event: MouseEvent) {
+    if (tabContextMenu.state()) return;
     if (actionsToolbar.contains(event.relatedTarget)) return;
     clearPointerSelection();
     if (isGroupingBusy || Date.now() < suppressAutoCloseUntil) {
@@ -1428,7 +1540,13 @@ export function createPopupController(element: HTMLElement) {
 
   function resetMouseIdleTimeout() {
     clearMouseIdleTimeout();
-    if (isDisposed || !store.isOpen || isGroupingBusy || isGestureOpening) {
+    if (
+      isDisposed ||
+      !store.isOpen ||
+      isGroupingBusy ||
+      isGestureOpening ||
+      tabContextMenu.state()
+    ) {
       return;
     }
     mouseIdleTimeout = window.setTimeout(() => {
@@ -1506,6 +1624,7 @@ export function createPopupController(element: HTMLElement) {
       !event.isTrusted ||
       event.type !== "mousemove" ||
       !store.isOpen ||
+      Boolean(tabContextMenu.state()) ||
       tabCloseLayout.isHolding()
     )
       return;

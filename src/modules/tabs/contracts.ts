@@ -26,6 +26,35 @@ export interface IWebsiteGroupingResult extends IWebsiteGroupingState {
   error?: string;
 }
 
+export interface ITabContextGroup {
+  id: number;
+  title: string;
+  color: chrome.tabGroups.ColorEnum;
+}
+
+export interface ITabContextResult {
+  status: "ready" | "permission-denied" | "error";
+  hasGroupPermission: boolean;
+  tabId?: number;
+  windowId?: number;
+  groupId?: number;
+  isPinned?: boolean;
+  groups: ITabContextGroup[];
+  error?: string;
+}
+
+export type TabContextAction =
+  | "duplicate"
+  | "new-group"
+  | "add-to-group"
+  | "remove-from-group"
+  | "move-to-window";
+
+export interface ITabContextActionResult {
+  status: "done" | "permission-denied" | "error";
+  error?: string;
+}
+
 export enum TabsMessage {
   SWITCH_TAB = "SWITCH_TAB",
   TogglePinTab = "TogglePinTab",
@@ -34,6 +63,8 @@ export enum TabsMessage {
   GetWebsiteGroupingState = "GetWebsiteGroupingState",
   GroupTabsByWebsite = "GroupTabsByWebsite",
   UndoWebsiteGrouping = "UndoWebsiteGrouping",
+  GetTabContext = "GetTabContext",
+  PerformTabContextAction = "PerformTabContextAction",
 }
 
 export function switchTab(
@@ -71,6 +102,23 @@ export function undoWebsiteGrouping() {
   return { type: TabsMessage.UndoWebsiteGrouping } as const;
 }
 
+export function getTabContext(tabId: number, requestPermission = false) {
+  return { type: TabsMessage.GetTabContext, tabId, requestPermission } as const;
+}
+
+export function performTabContextAction(
+  tabId: number,
+  action: TabContextAction,
+  groupId?: number
+) {
+  return {
+    type: TabsMessage.PerformTabContextAction,
+    tabId,
+    action,
+    ...(groupId === undefined ? {} : { groupId }),
+  } as const;
+}
+
 export interface ITabsMessages {
   [TabsMessage.SWITCH_TAB]: ReturnType<typeof switchTab>;
   [TabsMessage.TogglePinTab]: ReturnType<typeof togglePinTab>;
@@ -81,6 +129,10 @@ export interface ITabsMessages {
   >;
   [TabsMessage.GroupTabsByWebsite]: ReturnType<typeof groupTabsByWebsite>;
   [TabsMessage.UndoWebsiteGrouping]: ReturnType<typeof undoWebsiteGrouping>;
+  [TabsMessage.GetTabContext]: ReturnType<typeof getTabContext>;
+  [TabsMessage.PerformTabContextAction]: ReturnType<
+    typeof performTabContextAction
+  >;
 }
 
 export interface ITabsResponses {
@@ -91,4 +143,6 @@ export interface ITabsResponses {
   [TabsMessage.GetWebsiteGroupingState]: IWebsiteGroupingState;
   [TabsMessage.GroupTabsByWebsite]: IWebsiteGroupingResult;
   [TabsMessage.UndoWebsiteGrouping]: IWebsiteGroupingResult;
+  [TabsMessage.GetTabContext]: ITabContextResult;
+  [TabsMessage.PerformTabContextAction]: ITabContextActionResult;
 }

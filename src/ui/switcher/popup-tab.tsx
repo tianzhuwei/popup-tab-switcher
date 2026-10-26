@@ -7,6 +7,7 @@ interface IProps {
   isSelected: boolean;
   isPointerSelection: boolean;
   isActive: boolean;
+  isContextTarget: boolean;
   isReducedMotion: boolean;
   isPinned: boolean;
   isGroupStart: boolean;
@@ -102,6 +103,7 @@ export function PopupTab(props: IProps) {
       data-tab-id={props.tab.id}
       classList={{
         tab_selected: props.isSelected,
+        tab_contextTarget: props.isContextTarget,
         tab_groupStart: props.isGroupStart,
       }}
       onClick={props.onClick}

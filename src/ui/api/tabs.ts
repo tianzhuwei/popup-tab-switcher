@@ -2,6 +2,9 @@ import * as messages from "../../modules/tabs/contracts";
 import type {
   IWebsiteGroupingResult,
   IWebsiteGroupingState,
+  ITabContextResult,
+  ITabContextActionResult,
+  TabContextAction,
 } from "../../modules/tabs/contracts";
 import type { ISelectionTrace } from "../../modules/activity/trace-contracts";
 import {
@@ -38,4 +41,23 @@ export function groupTabsByWebsite(): Promise<IWebsiteGroupingResult> {
 
 export function undoWebsiteGrouping(): Promise<IWebsiteGroupingResult> {
   return sendMessageAndGetResponse(messages.undoWebsiteGrouping());
+}
+
+export function getTabContext(
+  tabId: number,
+  requestPermission = false
+): Promise<ITabContextResult> {
+  return sendMessageAndGetResponse(
+    messages.getTabContext(tabId, requestPermission)
+  );
+}
+
+export function performTabContextAction(
+  tabId: number,
+  action: TabContextAction,
+  groupId?: number
+): Promise<ITabContextActionResult> {
+  return sendMessageAndGetResponse(
+    messages.performTabContextAction(tabId, action, groupId)
+  );
 }

@@ -3,6 +3,7 @@ import styles from "./popup.scss";
 import { PopupTab } from "./popup-tab";
 import { PopupSelection } from "./popup-selection";
 import { WebsiteGrouping } from "./website-grouping";
+import { TabContextMenu } from "./tab-context-menu-view";
 import { TabPreview } from "../preview/tab-preview";
 import { getThemeClasses } from "../theme/apply-theme";
 import { createPopupController } from "./controller";
@@ -14,6 +15,7 @@ interface IProps {
 export function Popup({ element }: IProps) {
   const {
     store,
+    tabContextMenu,
     isVisible,
     isDark,
     isMotionEnabled,
@@ -109,6 +111,7 @@ export function Popup({ element }: IProps) {
                         index() === store.selectedTabIndex
                       }
                       isActive={store.isOpen}
+                      isContextTarget={tabContextMenu.state()?.tabId === tab.id}
                       isPointerSelection={isPointerSelection()}
                       isReducedMotion={isReducedMotion()}
                       isPinned={isPinned(tab.id!)}
@@ -213,6 +216,15 @@ export function Popup({ element }: IProps) {
               onAction={onGroupingAction}
             />
           </div>
+          <Show when={Boolean(tabContextMenu.state())}>
+            <TabContextMenu
+              menu={tabContextMenu}
+              isDark={isDark()}
+              isEnhanced={store.settings.isVisualEffectsEnabled}
+              isAnimated={isMotionEnabled()}
+              zoomFactor={store.zoomFactor}
+            />
+          </Show>
           <Show when={store.isOpen && store.settings.isTabPreviewEnabled}>
             <TabPreview
               element={element}

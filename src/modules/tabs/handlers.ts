@@ -4,6 +4,7 @@ import type { ITabsMessages, ITabsResponses } from "./contracts";
 import { TabService } from "./service";
 import { activateTab, closeRegistryTab } from "./lifecycle";
 import { websiteGroupingHandlers } from "./grouping-handlers";
+import { tabContextHandlers } from "./context-actions";
 import {
   armDecisionSelection,
   completeDecisionSelection,
@@ -11,6 +12,7 @@ import {
 
 export const tabHandlers: Partial<IHandlers<ITabsMessages, ITabsResponses>> = {
   ...websiteGroupingHandlers,
+  ...tabContextHandlers,
 
   [Message.SWITCH_TAB]: async ({ selectedTab, selectionTrace }, sender) => {
     const action =

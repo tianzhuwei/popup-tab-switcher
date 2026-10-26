@@ -2,7 +2,7 @@ import assert from "assert";
 import { subscribeContextMenuDismissal } from "./context-menu-dismissal";
 import { createOpeningSession } from "../../modules/switcher/opening-policy";
 
-function fixture() {
+function fixture(handleInternal?: (event: Event) => boolean) {
   let listener: EventListener | undefined;
   let active = true;
   let demo = false;
@@ -12,6 +12,7 @@ function fixture() {
   const dispose = subscribeContextMenuDismissal(
     {
       shouldDismiss: () => active && !demo,
+      handleInternal,
       dismiss: () => {
         dismissals++;
         active = false;
@@ -61,6 +62,27 @@ function fixture() {
 }
 
 describe("Context menu popup dismissal", () => {
+  it("handles trusted internal menus without dismissing and preserves native menus elsewhere", () => {
+    let internal = true;
+    let handled = 0;
+    const f = fixture((event) => {
+      handled++;
+      if (!internal) return false;
+      event.preventDefault();
+      event.stopPropagation();
+      return true;
+    });
+    f.emit({ isTrusted: false });
+    assert.strictEqual(handled, 0);
+    f.emit();
+    assert.strictEqual(f.dismissals(), 0);
+    assert.strictEqual(f.blocked(), true);
+    internal = false;
+    f.emit();
+    assert.strictEqual(f.dismissals(), 1);
+    assert.strictEqual(handled, 2);
+    f.dispose();
+  });
   it("dismisses immediately without window blur and leaves the native menu untouched", () => {
     const f = fixture();
     f.emit();
