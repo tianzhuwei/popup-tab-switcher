@@ -91,6 +91,7 @@ export function PopupTab(props: IProps) {
   function handlePreviewClick(e: MouseEvent) {
     e.stopPropagation();
     e.preventDefault();
+    props.onClick();
   }
 
   return (
@@ -126,8 +127,8 @@ export function PopupTab(props: IProps) {
             onMouseLeave={() => props.onPreviewHover(false)}
             onFocus={() => props.onPreviewFocus(true)}
             onBlur={() => props.onPreviewFocus(false)}
-            title="Preview tab screenshot"
-            aria-label="Preview tab screenshot"
+            title="Switch to tab (hover to preview)"
+            aria-label="Switch to tab (hover to preview)"
           >
             <PreviewIcon />
           </button>

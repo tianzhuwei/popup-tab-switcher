@@ -1322,16 +1322,17 @@ export function createPopupController(element: HTMLElement) {
       if (!event.repeat && !actionButton.disabled) actionButton.click();
       return;
     }
-    const isPreviewButton = event
+    const previewButton = event
       .composedPath()
-      .some(
-        (target) =>
-          target instanceof HTMLElement &&
+      .find(
+        (target): target is HTMLButtonElement =>
+          target instanceof HTMLButtonElement &&
           target.classList.contains("tab__previewButton")
       );
-    if (isPreviewButton && (event.key === "Enter" || isPlainSpace)) {
+    if (previewButton && (event.key === "Enter" || isPlainSpace)) {
       event.preventDefault();
       event.stopPropagation();
+      if (!event.repeat && !previewButton.disabled) previewButton.click();
       return;
     }
     const handler = handlers[isPlainSpace ? "Enter" : event.key];
