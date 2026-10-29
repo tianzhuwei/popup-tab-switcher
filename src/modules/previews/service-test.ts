@@ -7,12 +7,10 @@ const USAGE_KEY = "tabPreviewUsage";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
-  let reject!: (reason: Error) => void;
-  const promise = new Promise<T>((yes, no) => {
-    resolve = yes;
-    reject = no;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
   });
-  return { promise, resolve, reject };
+  return { promise, resolve };
 }
 
 describe("Tab preview startup", () => {
@@ -97,67 +95,68 @@ describe("Tab preview startup", () => {
     readSession = async () => ({ ...session });
     containsPermission = async () => permission;
     const event = { addListener: () => {} };
-    Object.defineProperties(globalThis, {
-      PRODUCTION: { configurable: true, writable: true, value: true },
+    const globals = {
+      PRODUCTION: true,
       // Captures are outside startup restoration and must not run in these tests.
-      setTimeout: { configurable: true, writable: true, value: () => 1 },
-      clearTimeout: { configurable: true, writable: true, value: () => {} },
+      setTimeout: () => 1,
+      clearTimeout: () => {},
       chrome: {
-        configurable: true,
-        writable: true,
-        value: {
-          runtime: {
-            onStartup: {
-              addListener: (listener: () => void) => (startup = listener),
-            },
+        runtime: {
+          onStartup: {
+            addListener: (listener: () => void) => (startup = listener),
           },
-          storage: {
-            onChanged: event,
-            local: {
-              setAccessLevel: async () => {},
-              get: async (keys: string | string[]) => {
-                localReads.push(keys);
-                return keys === "settings"
-                  ? readSettings()
-                  : select(local, keys);
-              },
-              set: async (values: Record<string, unknown>) =>
-                Object.assign(local, values),
-              remove: (keys: string[]) => remove(local, keys),
-              getBytesInUse: async () => 0,
+        },
+        storage: {
+          onChanged: event,
+          local: {
+            setAccessLevel: async () => {},
+            get: async (keys: string | string[]) => {
+              localReads.push(keys);
+              return keys === "settings" ? readSettings() : select(local, keys);
             },
-            session: {
-              get: () => {
-                sessionReads += 1;
-                return readSession();
-              },
-              set: async (values: Record<string, unknown>) =>
-                Object.assign(session, values),
-              remove: (keys: string[]) => remove(session, keys),
-            },
+            set: async (values: Record<string, unknown>) =>
+              Object.assign(local, values),
+            remove: (keys: string[]) => remove(local, keys),
+            getBytesInUse: async () => 0,
           },
-          tabs: {
-            onActivated: event,
-            onUpdated: event,
-            onRemoved: event,
-            onReplaced: event,
-            query: async () => {
-              tabQueries += 1;
-              return [tab];
+          session: {
+            get: () => {
+              sessionReads += 1;
+              return readSession();
             },
-            get: async () => tab,
+            set: async (values: Record<string, unknown>) =>
+              Object.assign(session, values),
+            remove: (keys: string[]) => remove(session, keys),
           },
-          windows: { onFocusChanged: event },
-          permissions: {
-            onRemoved: event,
-            contains: () => {
-              permissionReads += 1;
-              return containsPermission();
-            },
+        },
+        tabs: {
+          onActivated: event,
+          onUpdated: event,
+          onRemoved: event,
+          onReplaced: event,
+          query: async () => {
+            tabQueries += 1;
+            return [tab];
+          },
+          get: async () => tab,
+        },
+        windows: { onFocusChanged: event },
+        permissions: {
+          onRemoved: event,
+          contains: () => {
+            permissionReads += 1;
+            return containsPermission();
           },
         },
       },
-    });
+    };
+    for (const name of globalNames) {
+      Object.defineProperty(globalThis, name, {
+        configurable: true,
+        writable: true,
+        value: globals[name],
+      });
+    }
     delete require.cache[require.resolve("./service")];
     service = require("./service");
   });
@@ -183,27 +182,22 @@ describe("Tab preview startup", () => {
     assert.strictEqual(session[USAGE_KEY], undefined);
   }
 
-  it("cleans stale disabled caches without reading screenshots, sessions, tabs or permission", async () => {
-    local.settings = { isTabPreviewEnabled: false };
-    service.initTabPreviews();
-    await idle();
-    assert.deepStrictEqual(localReads, ["settings"]);
-    assert.strictEqual(sessionReads, 0);
-    assert.strictEqual(tabQueries, 0);
-    assert.strictEqual(permissionReads, 0);
-    assertCleared();
-  });
-
-  it("cleans enabled caches without heavy reads when permission is missing", async () => {
-    permission = false;
-    service.initTabPreviews();
-    await idle();
-    assert.deepStrictEqual(localReads, ["settings"]);
-    assert.strictEqual(sessionReads, 0);
-    assert.strictEqual(tabQueries, 0);
-    assert.strictEqual(permissionReads, 1);
-    assertCleared();
-  });
+  for (const [reason, enabled, granted, permissionReadsExpected] of [
+    ["disabled", false, true, 0],
+    ["missing permission", true, false, 1],
+  ] as const) {
+    it(`cleans ${reason} caches without reading screenshots, sessions or tabs`, async () => {
+      local.settings = { isTabPreviewEnabled: enabled };
+      permission = granted;
+      service.initTabPreviews();
+      await idle();
+      assert.deepStrictEqual(localReads, ["settings"]);
+      assert.strictEqual(sessionReads, 0);
+      assert.strictEqual(tabQueries, 0);
+      assert.strictEqual(permissionReads, permissionReadsExpected);
+      assertCleared();
+    });
+  }
 
   it("retains local screenshots and popup tokens on extension reload", async () => {
     service.initTabPreviews();
@@ -264,39 +258,32 @@ describe("Tab preview startup", () => {
     assert.deepStrictEqual(await service.getAvailableTabPreviewIds([tab]), [1]);
   });
 
-  it("retains previews when an enable races with the deferred cache read", async () => {
-    const cache = deferred<Record<string, unknown>>();
-    readSession = () => cache.promise;
-    service.initTabPreviews();
-    await new Promise<void>((resolve) => setImmediate(resolve));
-    await service.setTabPreviewsEnabled(true);
-    cache.resolve({ ...session });
-    assert.deepStrictEqual(await service.getAvailableTabPreviewIds([tab]), [1]);
-  });
-
-  it("does not revive a deferred snapshot after disabling and reenabling", async () => {
-    const cache = deferred<Record<string, unknown>>();
-    readSession = () => cache.promise;
-    service.initTabPreviews();
-    await new Promise<void>((resolve) => setImmediate(resolve));
-    const disabling = service.setTabPreviewsEnabled(false);
-    await service.setTabPreviewsEnabled(true);
-    cache.resolve({ ...session });
-    await disabling;
-    assert.deepStrictEqual(await service.getAvailableTabPreviewIds([tab]), []);
-    assertCleared();
-  });
-
-  it("clears instead of restoring when browser startup races with the cache read", async () => {
-    const cache = deferred<Record<string, unknown>>();
-    readSession = () => cache.promise;
-    service.initTabPreviews();
-    await new Promise<void>((resolve) => setImmediate(resolve));
-    startup();
-    cache.resolve({ ...session });
-    assert.deepStrictEqual(await service.getAvailableTabPreviewIds([tab]), []);
-    assertCleared();
-  });
+  for (const change of ["enable", "disable and reenable", "browser startup"]) {
+    const retainsCache = change === "enable";
+    it(`${change} during a deferred cache read ${
+      retainsCache ? "retains" : "clears"
+    } previews`, async () => {
+      const cache = deferred<Record<string, unknown>>();
+      readSession = () => cache.promise;
+      service.initTabPreviews();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      let disabling: Promise<void> | undefined;
+      if (change === "browser startup") startup();
+      else {
+        if (change === "disable and reenable") {
+          disabling = service.setTabPreviewsEnabled(false);
+        }
+        await service.setTabPreviewsEnabled(true);
+      }
+      cache.resolve({ ...session });
+      await disabling;
+      assert.deepStrictEqual(
+        await service.getAvailableTabPreviewIds([tab]),
+        retainsCache ? [1] : []
+      );
+      if (!retainsCache) assertCleared();
+    });
+  }
 
   it("keeps previews unavailable after a storage read failure", async () => {
     readSession = async () => {

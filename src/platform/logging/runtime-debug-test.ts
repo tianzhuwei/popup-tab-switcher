@@ -62,6 +62,18 @@ function memory(initial: Record<string, unknown> = {}) {
   };
 }
 
+function createStore(
+  local = memory(),
+  session = memory(),
+  update = (_enabled: boolean, _epoch: string) => {}
+) {
+  return new RuntimeDebugStore({
+    local: local.storage,
+    session: session.storage,
+    update,
+  });
+}
+
 describe("Runtime Debug privacy and bounded session storage", () => {
   it("drops unknown fields, unsafe strings and non-extension stack frames", () => {
     const error = new TypeError(
@@ -159,11 +171,7 @@ describe("Runtime Debug privacy and bounded session storage", () => {
   it("does no writes while disabled and batches accepted operations", async () => {
     const local = memory(),
       session = memory();
-    const store = new RuntimeDebugStore({
-      local: local.storage,
-      session: session.storage,
-      update: () => {},
-    });
+    const store = createStore(local, session);
     await store.initialize();
     store.append([fixture()]);
     assert.strictEqual((await store.status()).count, 0);
@@ -181,12 +189,7 @@ describe("Runtime Debug privacy and bounded session storage", () => {
   it("restores persisted records after a worker wake and clears delayed client batches", async () => {
     const local = memory({ [RUNTIME_DEBUG_ENABLED_KEY]: true }),
       session = memory({ [RUNTIME_DEBUG_LOG_KEY]: [fixture()] });
-    const make = () =>
-      new RuntimeDebugStore({
-        local: local.storage,
-        session: session.storage,
-        update: () => {},
-      });
+    const make = () => createStore(local, session);
     const store = make();
     await store.initialize();
     const oldEpoch = (await store.state()).epoch;
@@ -213,11 +216,7 @@ describe("Runtime Debug privacy and bounded session storage", () => {
         [RUNTIME_DEBUG_LOG_KEY]: [fixture()],
         [RUNTIME_DEBUG_EPOCH_KEY]: id,
       });
-    const store = new RuntimeDebugStore({
-      local: local.storage,
-      session: session.storage,
-      update: () => {},
-    });
+    const store = createStore(local, session);
     await store.initialize();
     assert.deepStrictEqual(await store.state(), { enabled: false, epoch: id });
     store.append([fixture(2)], id);
@@ -234,11 +233,7 @@ describe("Runtime Debug privacy and bounded session storage", () => {
 
   it("clears deferred logs without restoring them", async () => {
     const session = memory({ [RUNTIME_DEBUG_LOG_KEY]: [fixture()] });
-    const store = new RuntimeDebugStore({
-      local: memory().storage,
-      session: session.storage,
-      update: () => {},
-    });
+    const store = createStore(memory(), session);
     assert.strictEqual((await store.clear()).count, 0);
     assert.deepStrictEqual(await store.export(), []);
     assert.deepStrictEqual(session.reads, [[RUNTIME_DEBUG_EPOCH_KEY]]);
@@ -248,11 +243,7 @@ describe("Runtime Debug privacy and bounded session storage", () => {
   it("preserves deferred logs when enabling and retries a failed restoration", async () => {
     const local = memory(),
       session = memory({ [RUNTIME_DEBUG_LOG_KEY]: [fixture()] });
-    const store = new RuntimeDebugStore({
-      local: local.storage,
-      session: session.storage,
-      update: () => {},
-    });
+    const store = createStore(local, session);
     await store.initialize();
     const get = session.storage.get;
     session.storage.get = (async () => {
@@ -280,11 +271,9 @@ describe("Runtime Debug privacy and bounded session storage", () => {
       return local.values;
     }) as chrome.storage.StorageArea["get"];
     const updates: string[] = [];
-    const store = new RuntimeDebugStore({
-      local: local.storage,
-      session: session.storage,
-      update: (_enabled, epoch) => updates.push(epoch),
-    });
+    const store = createStore(local, session, (_enabled, epoch) =>
+      updates.push(epoch)
+    );
     await assert.rejects(store.initialize());
     await store.setEnabled(true);
     const first = (await store.state()).epoch;
@@ -302,11 +291,7 @@ describe("Runtime Debug privacy and bounded session storage", () => {
   it("keeps the current client epoch if clearing session storage fails", async () => {
     const local = memory({ [RUNTIME_DEBUG_ENABLED_KEY]: true }),
       session = memory();
-    const store = new RuntimeDebugStore({
-      local: local.storage,
-      session: session.storage,
-      update: () => {},
-    });
+    const store = createStore(local, session);
     await store.initialize();
     const epoch = (await store.state()).epoch;
     const originalSet = session.storage.set;
@@ -341,11 +326,7 @@ describe("Runtime Debug privacy and bounded session storage", () => {
       }
       await originalSet(items);
     }) as chrome.storage.StorageArea["set"];
-    const store = new RuntimeDebugStore({
-      local: local.storage,
-      session: session.storage,
-      update: () => {},
-    });
+    const store = createStore(local, session);
     await store.initialize();
     store.append([fixture()]);
     const flushing = store.flush();

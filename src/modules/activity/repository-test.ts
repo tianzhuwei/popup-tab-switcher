@@ -26,7 +26,7 @@ const versions = {
 
 describe("Activity IndexedDB foundation", () => {
   const repositories: ActivityRepository[] = [];
-  const databaseNames = new WeakMap<ActivityRepository, string>();
+  let databaseName: string;
   let descriptor: PropertyDescriptor | undefined;
   let repository: ActivityRepository;
   let control: IActivityControl;
@@ -54,12 +54,12 @@ describe("Activity IndexedDB foundation", () => {
       now: () => NOW,
       ...options,
     });
-    databaseNames.set(repo, name);
     repositories.push(repo);
     return repo;
   }
   beforeEach(async () => {
-    repository = create();
+    databaseName = `activity-test-${sequence++}`;
+    repository = create({ name: databaseName });
     await repository.initialize();
     control = await repository.setCollectionEnabled(true);
   });
@@ -257,21 +257,12 @@ describe("Activity IndexedDB foundation", () => {
   it("deduplicates retries, accepts late producer sequences and rolls back conflicts atomically", async () => {
     await repository.write(control, { events: [event(2)] });
     assert.deepStrictEqual(
-      (
-        await readProducerState(
-          databaseNames.get(repository)!,
-          "session",
-          "producer"
-        )
-      )?.missingRanges,
+      (await readProducerState(databaseName, "session", "producer"))
+        ?.missingRanges,
       [[0, 1]]
     );
     await repository.write(control, { events: [event(0), event(1)] });
-    const state = await readProducerState(
-      databaseNames.get(repository)!,
-      "session",
-      "producer"
-    );
+    const state = await readProducerState(databaseName, "session", "producer");
     assert.strictEqual(state?.contiguousSeq, 2);
     assert.deepStrictEqual(state?.missingRanges, []);
     const retry = await repository.write(control, { events: [event(2)] });
@@ -590,13 +581,8 @@ describe("Activity IndexedDB foundation", () => {
       receipt(2)
     );
     assert.deepStrictEqual(
-      (
-        await readProducerState(
-          databaseNames.get(repository)!,
-          "session",
-          "ui-producer"
-        )
-      )?.missingRanges,
+      (await readProducerState(databaseName, "session", "ui-producer"))
+        ?.missingRanges,
       [[0, 1]]
     );
     await repository.write(
@@ -610,13 +596,8 @@ describe("Activity IndexedDB foundation", () => {
       receipt(1)
     );
     assert.strictEqual(
-      (
-        await readProducerState(
-          databaseNames.get(repository)!,
-          "session",
-          "ui-producer"
-        )
-      )?.contiguousSeq,
+      (await readProducerState(databaseName, "session", "ui-producer"))
+        ?.contiguousSeq,
       2
     );
     assert.strictEqual(
@@ -637,13 +618,8 @@ describe("Activity IndexedDB foundation", () => {
       )
     );
     assert.strictEqual(
-      (
-        await readProducerState(
-          databaseNames.get(repository)!,
-          "session",
-          "ui-producer"
-        )
-      )?.highestSeq,
+      (await readProducerState(databaseName, "session", "ui-producer"))
+        ?.highestSeq,
       2
     );
   });

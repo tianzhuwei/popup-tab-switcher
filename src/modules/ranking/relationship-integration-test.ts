@@ -126,6 +126,12 @@ describe("smart ranking relationship integration", () => {
     };
   }
 
+  function assertReadiness(expected: Record<string, number>) {
+    const status = ranking.getSmartRankingReadinessStatus();
+    for (const [key, value] of Object.entries(expected))
+      assert.strictEqual(status[key], value, key);
+  }
+
   async function flush() {
     await ranking.getSmartRankingSnapshot(input());
     await new Promise<void>((resolve) => setImmediate(resolve));
@@ -249,39 +255,32 @@ describe("smart ranking relationship integration", () => {
     events.permissions.emit();
     await flush();
 
-    const skipped = ranking.getSmartRankingReadinessStatus();
     assert.strictEqual(timers.length, timerCount);
-    assert.strictEqual(skipped.prefetchScheduled, before.prefetchScheduled);
-    assert.strictEqual(skipped.prefetchDebounced, before.prefetchDebounced);
-    assert.strictEqual(
-      skipped.prefetchSkipped_disabled,
-      before.prefetchSkipped_disabled + 7
-    );
+    assertReadiness({
+      prefetchScheduled: before.prefetchScheduled,
+      prefetchDebounced: before.prefetchDebounced,
+      prefetchSkipped_disabled: before.prefetchSkipped_disabled + 7,
+    });
     assert.strictEqual(requests.length, 0);
 
     const enabled = await ranking.setSmartRankingEnabled(true);
     assert.strictEqual(enabled.config.enabled, true);
     assert.strictEqual(timers.length, timerCount + 1);
-    const resumed = ranking.getSmartRankingReadinessStatus();
-    assert.strictEqual(resumed.prefetchScheduled, before.prefetchScheduled + 1);
-    assert.strictEqual(resumed.prefetchDebounced, before.prefetchDebounced);
+    assertReadiness({
+      prefetchScheduled: before.prefetchScheduled + 1,
+      prefetchDebounced: before.prefetchDebounced,
+    });
     activate(3);
     assert.strictEqual(timers.length, timerCount + 2);
-    assert.strictEqual(
-      ranking.getSmartRankingReadinessStatus().prefetchDebounced,
-      before.prefetchDebounced + 1
-    );
+    assertReadiness({ prefetchDebounced: before.prefetchDebounced + 1 });
     await flush();
   });
 
   it("cancels a pending prefetch when disabled without replacing its timer", async () => {
     const settings = await ranking.getSmartRankingSettings();
     assert.strictEqual(settings.config.enabled, true);
-    assert.strictEqual(
-      ranking.getSmartRankingReadinessStatus().prefetchScheduled,
-      1,
-      "startup still schedules before the saved enabled setting is loaded"
-    );
+    // Startup still schedules before the saved enabled setting is loaded.
+    assertReadiness({ prefetchScheduled: 1 });
     const timerCount = timers.length;
     const pendingTimer = timers[timerCount - 1];
     const originalClearTimeout = globalThis.clearTimeout;
@@ -294,17 +293,11 @@ describe("smart ranking relationship integration", () => {
       await ranking.setSmartRankingEnabled(false);
       assert(canceled.includes(pendingTimer));
       assert.strictEqual(timers.length, timerCount);
-      assert.strictEqual(
-        ranking.getSmartRankingReadinessStatus().prefetchSkipped_disabled,
-        1
-      );
+      assertReadiness({ prefetchSkipped_disabled: 1 });
       await ranking.setSmartRankingEnabled(true);
       assert.strictEqual(timers.length, timerCount + 1);
-      assert.strictEqual(
-        ranking.getSmartRankingReadinessStatus().prefetchDebounced,
-        0,
-        "a canceled timer must not count as a pending debounce"
-      );
+      // A canceled timer must not count as a pending debounce.
+      assertReadiness({ prefetchDebounced: 0 });
     } finally {
       globalThis.clearTimeout = originalClearTimeout;
     }
