@@ -136,7 +136,15 @@ hold-gesture.ts 管理定时器、8 px 移动门限、延迟确认及原始释�
 
 从 20261029.5 起，打开状态的 ProbePopup 还通过 `popup-readiness.ts` 检查实际 card 是否连接、可见状态及非零布局，避免「控制器还活着」被误当成「浮窗已显示」。SELECT_TAB 响应改为 boolean，快捷键与手势均在打开完成后确认已挂载；不把进场动画的暂时零透明度作为失败。检查仅在消息握手发生，不进入鼠标／wheel 热路径或增加轮询。未打开的正常宿主仍可报告就绪。
 
-首次打开前的探活结果区分 true／false／undefined：不确定响应可尝试一次注入并重新确认；已经发出操作后的超时或不确定回复，不自动重放，只有随后明确报告宿主缺失／不健康才沿既有最多两次投递重试。文档版本、焦点与取消条件保持。`opening-diagnostics.ts` 将失败／恢复写入独立 session 键 popupOpeningDiagnostics，串行、尽力而为且不阻塞打开；上限 20 条，只保留 allowlist 阶段、time、tabId 与 durationMs，不存 URL、标题、原始错误、Key，不混入学习数据或模型输入。正常健康打开不写日志；导出步骤见 README，不能将这些排障记录等同于实际 Brave 故障根因已确认。
+首次打开前的探活结果区分 true／false／undefined：不确定响应可尝试一次注入并重新确认；已经发出操作后的超时或不确定回复，不自动重放，只有随后明确报告宿主缺失／不健康才沿既有最多两次投递重试。文档版本、焦点与取消条件保持。20261029.6 保留这套运行判断，先补齐排障证据，不加入未经确认的预览所有权、原生焦点关闭或指针跟踪修复；尚未确认实际 Brave 故障根因。
+
+运行排障统一由 `platform/logging/runtime-debug-contracts.ts`、`runtime-debug.ts` 和 `runtime-debug-store.ts` 负责，替代原 `opening-diagnostics.ts`／20 条 `popupOpeningDiagnostics` 路径。`runtimeDebugEnabled` 是独立的 local 开关，默认 false，用户选择会保留；`runtimeDebugLog` 只在 session 保存，由后台串行批量写入，最多 1,000 条且记录数组序列化后不超过 1 MiB，超限删除最早记录。关闭 Debug 停止采集，已存记录仍可导出；显式 Clear 只清调试日志。扩展重载／更新、浏览器重启会清空 session 日志；末尾尚未提交的批次可能因页面或进程中断丢失。该日志与学习 IndexedDB、决策 JSONL、模型输入、截图缓存和 API 配置分离，不改变既有学习开关。
+
+后台与网页脚本记录 allowlist 语义事件：快捷键／手势请求、探活／注入／投递、模型同步、实际挂载响应、预览模式、焦点／可见性、关闭分支及是否有定位指针。`traceId` 串联单次请求，`popupId` 关联同一次打开；临时 tabId／windowId／documentId 辅助区分页面与文档。只在现有握手点读取挂载状态，不新增鼠标／wheel 流式日志、轮询或输入热路径布局测量。原始异常在被消息传输包装之前转为错误类型、allowlist 类别和本扩展脚本的文件名／行列栈帧，不保存错误原文、URL、标题、页面内容、坐标、Key、认证头或模型请求体。
+
+网页脚本不能直接访问受限的 local／session 存储：经后台读取 Debug 状态，并在用户切换开关时接收同步通知；独立注入的 content／gesture 共用一组排障监听器。仅 Debug 开启时监听扩展自身的未捕获错误和 Promise 拒绝，不接管页面异常或改变事件默认行为。控制、状态统计、导出和清空入口只允许本扩展 Diagnostics 顶层页面，网页侧只能提交经清洗的记录和读取启用状态。`ui/diagnostics/runtime-debug-controls.tsx` 经 `ui/api/runtime-debug.ts` 提供独立面板，即使学习采集关闭或学习存储不可用也可操作，沿用既有浅暗样式。导出为显式本地 JSON 下载，无剪贴板依赖或新增权限。
+
+生产构建可使用 `--env debugMaps` 生成 hidden source maps；对应版本的 map 与构建标识保存在被 Git 忽略的 `debug-maps/<version>/`，不安装到扩展目录，不让浏览器自动请求 map。它们用于将已导出的扩展脚本行列还原到匹配源码。操作步骤见 [README](../README.md#已知边界与反馈)。缺少页面侧记录本身不是页面脚本故障的充分证据，仍需结合后台阶段与时序分析。
 
 `ui/switcher/action-toolbar-layout.ts` 处理纯几何：指针侧优先、空间回退、缩放与窄窗口避让，以及透明间隙区域。`action-toolbar.ts` 按本次打开缓存位置，观察列表／浮栏尺寸，管理间隙和布局通知；不跟随后续鼠标、选择或 Undo 展开重新选边。窗口尺寸或缩放变化只做必要夹取。该状态仅在内容脚本内存中存在，不写用户设置或存储。
 

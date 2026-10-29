@@ -5,11 +5,11 @@
 ## 当前状态
 
 - **历史稳定点**：`stable/20261021.1` → `bf002b2a21eee97e96415bcc8a9977956683b344`，版本 `20261021.1`；标签保持不变。
-- **当前阶段**：S7.7 增加真实挂载确认、不确定宿主恢复与有界 session 排障记录；20261029.5 已编译、安装并提交，待用户在 Brave 反复切换两个既有页面验证。S7.6 的 body 隔离未解决全部反馈；本批仍未复现浏览器实际故障，不宣称已确定 Brave 缺陷或唯一根因。
+- **当前阶段**：S7.8 先完善默认关闭的 Runtime debug，依据请求／挂载／焦点证据定位 Brave 故障；用户明确不需要安排 Chrome／Brave 对照实验。先前未提交的行为修复已撤回，仅保留排障所需改动；不宣称已确认或解决实际故障。
 - **当前工作区**：主目录使用任务分支 `feat/local-history-learning`，起点为 master 的 `45fc328`。原开发 worktree 与旧构建目录保持删除；历史稳定标签、master 和 `refactor/architecture` 引用未移动，没有推送远程。
-- **最近代码提交**：S7.7 为 `314b98a0d1ecd90cf287d7c713cf3e891162684f`（实际挂载确认与宿主恢复），版本 **20261029.5**。
-- **源码与当前安装**：源码、验证产物与原 `/Applications/01-CrhomeExtension/TabPop` 均为 **20261029.5**。25 文件 SHA-256 匹配；仅 background.js、content.js 与 manifest.json 改变，其他 22 文件与 .4 逐字节保持。manifest 仅版本变化，原 ID、名称、图标、权限、快捷键、界面与 Key／配置保持。
-- **本批代码验证（S7.7）**：源码／测试 TypeScript、50 项针对性测试、production、七 JS 入口语法、8 个 HTML 资源引用、格式／diff 与安装哈希核对通过。实际 Solid 客户端 controller／store 在模拟 DOM 中通过 20 轮快捷键／手势 hide→return、增强开关、错误与迟到响应验证；不等于真实 Brave／完整 JSX 布局复现。不运行完整／压力测试，不操作浏览器、不读取私人 Claude 会话、配置／Key 或调用模型。
+- **最近代码提交**：S7.8 为 `6c12e8071cdf74f89eca14909e81ae979fe558fd`（默认关闭的运行日志与独立导出），版本 **20261029.6**。
+- **源码与当前安装**：源码、验证产物与原 `/Applications/01-CrhomeExtension/TabPop` 均为 **20261029.6**，25 文件 SHA-256 匹配；更新七个 JS 入口与 manifest，其余 17 文件保持。manifest 仅版本变化，原 ID、名称、图标、权限、快捷键、业务界面及 Key／配置保留；本批仅新增 Diagnostics 排障面板。
+- **本批代码验证（S7.8）**：60 项针对性测试、源码／测试 TypeScript、production、七 JS 入口语法、8 个 HTML 资源引用、代码格式／diff 与安装哈希核对通过。未运行完整或压力测试；浏览器复现与人工验收由用户完成，不操作 Chrome／Brave，不读取私人页面、配置／Key 或调用模型。
 
 本节是**当前版本、代码提交与人工验收状态的统一记录**；下方批次是当时的执行证据。其他文档通过链接引用本节，不再分别维护一份“当前交付版本”。[README](../README.md) 负责使用与开发入口，[架构与数据契约](architecture-and-data-contracts.md) 负责现行模块和数据边界，[idea.md](../idea.md) 保留研究假设，[E1 使用说明](ranking-evaluation.md) 负责导出步骤、离线命令与指标限制。历史方案与尚未实施的实验不作为当前功能承诺。
 
@@ -55,6 +55,7 @@
 | S7.5 | 简化快捷键名称 | 开发完成待验收 | Open tab switcher 显示名称，运行逻辑保持 | 8a675f4；20261029.3，仅 manifest 改变，已更新原 TabPop |
 | S7.6 | 隔离网页 body 对宿主的影响 | 开发完成待验收 | 根节点挂载、不依赖 body、移除 body 观察、原生命周期保持 | a448478；20261029.4，21 项针对性测试通过，已更新原 TabPop |
 | S7.7 | 呼出确认、宿主恢复与排障 | 开发完成待验收 | 显式挂载响应、不确定探活前置修复、20 条 session 记录、禁止不确定重放 | 314b98a；20261029.5，50 项针对性测试通过，已更新原 TabPop |
+| S7.8 | 可选运行日志与本地导出 | 开发完成待验收 | 默认关闭、请求关联、有界脱敏日志、独立导出／清空；先采集后定因 | 6c12e80；20261029.6，60 项针对性测试通过，已更新原 TabPop |
 | G2  | 基础设施合入与工作区清理 | 已完成         | master 快进合入 16 个提交；移除开发 worktree；原路径调试产物与稳定标签保留           | 合入 43bc385；类型与文件哈希核对通过，未操作 Chrome   |
 | G3  | 调试产物清理             | 已完成         | 用户确认已移除调试扩展；删除原开发目录和主目录旧 build-dev，共 40 个生成文件       | 稳定安装与其余旧构建哈希不变，未操作 Chrome          |
 | G4  | 主版本重新编译交付       | 开发完成待验收 | 20261022.5 production 构建；原稳定身份与路径保留；22 个部署文件哈希匹配             | bfe2817；未单独登记验收，交付已由 G5 替代           |
@@ -726,4 +727,16 @@ Chrome 手动验收：待用户／用户反馈／已通过
 - opening-diagnostics.ts 串行、异步记录独立 session 键 popupOpeningDiagnostics，最多 20 条 allowlist 阶段码、time、临时 tabId 与 durationMs；没有标题、URL、原始异常或 Key。首次创建宿主也会产生恢复阶段，健康宿主正常打开不写入。存储失败不影响呼出；不写入学习库／模型输入、不新增权限或 UI。README 提供 service worker Console 的 copy 导出命令，明确与 Diagnostics JSONL 不同，重载／更新插件或重启浏览器会清空。
 - 集成后 50 项针对性测试与源码／测试 TypeScript 通过：实际客户端 Solid 模拟连续 20 轮快捷键／手势 hide→return、增强开关、模型错误与跨隐藏迟到响应；缺失／隐藏／零尺寸 card 拒绝；不确定初始探活修复、单次注入失败停止、禁止超时重放、明确缺失的有界重试、导航所有权、严格 SELECT 响应、日志限额／清洗／存储失败。子进程隔离客户端 Solid 映射，避免污染其他测试。没有真实浏览器、完整 JSX 渲染、完整或压力测试。
 - 代码提交 `314b98a0d1ecd90cf287d7c713cf3e891162684f`。验证产物 `/private/tmp/tabpop-open-recovery-20261029.5.31h6969b/extension` 已直接更新原 TabPop；25 文件哈希匹配，仅 background.js、content.js、manifest.json 更新，其余 22 文件不变，七入口语法／8 个 HTML 资源及格式／diff 通过。manifest 仅版本变化，原 ID `meonejnmljcnoodabklmloagmnmcmlam`、名称、图标、权限、快捷键和 Key／配置保持；未合并或推送。
-- [ ] 用户重载 .5 后先不刷新网页，在两个既有页面间反复切换，分别测试快捷键与手势；图标仍打开快捷设置。若再次失败，先按 README 导出 popupOpeningDiagnostics，再刷新／重载，记录故障时刻与 Brave 版本。用阶段证据区分未收到请求、探活、注入、UI 挂载或拒绝条件，再决定下一步，不能把本批恢复加固当作已证明解决真实故障。
+- [ ] 本批当时待验收：重载 .5 后在两个既有页面间反复切换，分别测试快捷键与手势；图标仍打开快捷设置。用户后续已提供 popupOpeningDiagnostics 并反馈仍有故障，继续由 S7.8 跟踪；当前导出步骤改用 Runtime debug，不再沿用此批 Console 命令。本批恢复加固不代表真实故障已解决。
+
+## S7.8：可选运行日志与本地导出（2026-10-29，开发完成待验收）
+
+- .5 后用户提供的记录显示：部分投递在 3–10 ms 内失败／拒绝，随后重建与投递约在 25–39 ms 内恢复；既有阶段日志没有异常来源、栈或 UI 状态，不能据此判断具体原因。用户同时报告可见浮窗失去焦点仍残留，首次位置偶尔居中、再次正常。上述问题由用户确认是在迁入 Brave 后出现，但没有执行真实浏览器复现或认定已知 Brave 缺陷。
+- 用户要求先找根因，避免针对症状不断叠加修复；随后授权实施可选日志，并明确跳过 Chrome／Brave 对照实验。撤回先前未提交的预览 lease、后台原生焦点取消、指针共用追踪等行为改动，保留 .5 的打开／关闭／定位判断。曾以合成用例发现的设置预览竞态只作为待调查线索，不当作真实 Brave 故障已复现。
+- 新增 Diagnostics 的 Runtime debug 独立面板，沿用现有浅暗主题：Enable runtime debug、Refresh debug status、Export debug log、Clear debug log。默认关闭，开关独立保存到 local；日志限于 session 的 `runtimeDebugLog`，最多 1,000 条或 1 MiB，后台有界批量写入。关闭停止采集、已有日志仍可导出；清空仅影响调试记录。替代 .5 的 20 条 `popupOpeningDiagnostics`，不再要求 Console 或 `copy()`。
+- 记录经过 allowlist 清洗的语义操作、临时关联身份、状态和耗时，覆盖请求到 UI 握手与焦点／关闭分支；原始错误被传输包装前保留类型、类别及扩展脚本文件／行列栈帧。没有页面标题／URL／正文、鼠标坐标、连续 pointer／wheel 事件、原始错误文字、Key、认证头或模型请求体。网页脚本通过后台握手／通知同步 Debug，不降低存储访问级别；Debug 开启时才注册扩展异常监听，不阻止默认处理或保持 worker 常驻。
+- 当前重点线索是设置预览模式抑制退出、宿主重新注入后尚无指针位置、快捷设置断连关闭当时活跃标签。先通过 traceId／popupId／文档身份确认实际路径，再决定最小修复；本批不新增相应行为补丁，也不改变 Smart ranking、手势、主题、动画或 API 配置。
+- 可选 hidden source maps 保存在被忽略的 `debug-maps/20261029.6/`，与构建标识对应，不部署到 TabPop。普通运行不开 Debug 不写操作日志；日志为尽力采集，页面／进程中断可能丢失尾部批次，内容脚本没有运行时也不会有页面记录，需要结合后台时序解释。
+- 代码提交 `6c12e8071cdf74f89eca14909e81ae979fe558fd`。集成后 60 项针对性测试通过：日志默认关闭、字段／栈清洗、双限额、worker 恢复、清空与失败重试、状态通知顺序、监听释放、Debug 开／关下的控制器切换、原有快捷键／手势／投递与消息兼容。源码／测试 TypeScript、代码格式及 diff 检查通过；保留历史 Markdown 排版，未做整篇格式重排。
+- 生产产物 `/private/tmp/tabpop-runtime-debug-20261029.6.uvlke0mh/extension` 已直接更新原 TabPop，25 文件 SHA-256 一致，更新八文件、其余 17 文件不变；七 JS 语法与 8 个 HTML 资源引用通过。manifest 仅版本变化，原 ID `meonejnmljcnoodabklmloagmnmcmlam` 保持。七份匹配 source map 与包含构建哈希／代码提交的 build-info.json 留在本地 debug-maps/20261029.6，未部署；显式关闭 CSS 内嵌 map，产物不包含源码 map 内容或自动加载 map 的尾注。未推送或操作浏览器。
+- [ ] 用户手动刷新扩展至 .6，在 All settings → Data & diagnostics → Open diagnostics 开启 Runtime debug，等待开启成功，再按原习惯使用／复现；问题出现后在重载扩展或重启浏览器前 Export debug log，提供 JSON 与大致故障时间，再关闭 Debug。优先分析同一请求在后台／页面侧的首个异常分支，依据证据决定下一次修复。

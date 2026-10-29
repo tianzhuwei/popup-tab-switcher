@@ -304,16 +304,17 @@ C1 的独立 IndexedDB 底座已接入 C2 决策记录闭环：后台负责采�
 - 智能排序依赖服务商响应；没有 Key、没有可用预测或请求失败时，基础切换仍可使用。
 - 浮窗退出不只依赖动画完成事件；分组与菜单请求有等待上限，关闭后忽略迟到结果。消息超时或退出动画兜底触发时，会在页面控制台输出 `[Popup Tab Switcher]` 告警，仅含操作类型，不记录标题、网址或 Key；这些告警不持久保存，也不属于 Diagnostics 的决策导出。若再次出现卡住，请同时记录页面是否仍可交互、Escape 是否有效，以及是否刚执行过分组。
 
-如果切换标签后出现快捷键和手势都无法呼出，可在扩展管理页打开本扩展的 **Service worker／服务工作线程 → Inspect**，在其 Console 执行下列命令复制呼出排障记录：
+如果出现无法呼出、浮窗残留或位置异常，可先打开 **All settings → Data & diagnostics → Open diagnostics**，在 **Runtime debug** 中采集一次排障记录：
 
-```js
-chrome.storage.session.get("popupOpeningDiagnostics").then(
-  ({ popupOpeningDiagnostics = [] }) =>
-    copy(JSON.stringify(popupOpeningDiagnostics, null, 2))
-);
-```
+1. 开启 **Enable runtime debug**，等待页面提示已开启，再重复出现问题的操作。
+2. 问题出现后，先点击 **Export debug log** 下载 JSON；记录大致故障时间，以及当时是否刚切换标签、打开快捷设置或执行分组。
+3. 导出完成后关闭 Debug。需要清理时点击 **Clear debug log**；**Refresh debug status** 可更新当前记录数量和占用。
 
-这些记录独立于 Diagnostics 的学习数据导出，最多保留最近 20 条失败／恢复阶段（包含首次创建宿主的恢复过程），只有阶段码、时间、临时 tabId 和耗时，没有标题、网址、原始错误或 Key；正常已就绪宿主成功呼出不写入。记录只在扩展 session 内保存，重载／更新扩展、关闭浏览器会清空，因此请在重载插件前导出。`copy()` 是 DevTools Console 的复制命令，不用于网页脚本。
+Runtime debug 默认关闭，只有开启后才记录扩展操作和错误。开关偏好保存在本地；日志只保留在当前扩展 session，最多 1,000 条或 1 MiB，达到上限时移除较早记录。重载／更新扩展或重启浏览器会清空日志，**请在刷新扩展之前导出**。关闭开关停止新增记录，已保存记录仍可导出；清空调试日志不会清除学习数据、配置或 API Key。
+
+记录包含呼出请求、探活／注入、模型同步、挂载确认、设置预览、焦点／可见性、关闭和定位分支，以及用于串联这些步骤的临时身份。错误只保留类别、错误类型和扩展脚本的文件名／行列位置；不保存原始错误文字、页面标题／网址／正文、鼠标坐标、连续 wheel 事件、Key、认证信息或模型请求内容。该 JSON 独立于 Smart ranking 决策分析使用的 Diagnostics JSONL；不需要在 Console 运行复制命令。
+
+日志采用有界批量写入，页面导航、进程中断或扩展重载可能丢失最后一小批尚未提交的记录。页面脚本没有运行时，也不会凭空出现页面侧记录；需结合后台投递和缺失响应判断，不能仅凭某一条日志确认浏览器缺陷。
 
 欢迎通过 [Issues](https://github.com/tianzhuwei/popup-tab-switcher/issues) 反馈或提交 Pull Request。描述问题时，请附 Chrome／系统版本、扩展版本、相关设置与复现步骤；涉及页面时可以提供脱敏后的地址。不要提交 API Key、截图缓存或包含私人标题的完整日志。
 
