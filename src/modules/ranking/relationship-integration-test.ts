@@ -229,6 +229,88 @@ describe("smart ranking relationship integration", () => {
     delete require.cache[require.resolve("./service")];
   });
 
+  it("skips disabled event timers after initialization and resumes when enabled", async () => {
+    local.smartRankingConfig = {
+      ...defaultSmartRankingConfig,
+      enabled: false,
+      apiKey: "test-key",
+    };
+    const settings = await ranking.getSmartRankingSettings();
+    assert.strictEqual(settings.config.enabled, false);
+    const before = ranking.getSmartRankingReadinessStatus();
+    const timerCount = timers.length;
+
+    events.created.emit(tabs[1]);
+    activate(2);
+    events.updated.emit(2, { status: "complete" }, tabs[1]);
+    events.removed.emit(3);
+    events.replaced.emit(2, 3);
+    events.focus.emit();
+    events.permissions.emit();
+    await flush();
+
+    const skipped = ranking.getSmartRankingReadinessStatus();
+    assert.strictEqual(timers.length, timerCount);
+    assert.strictEqual(skipped.prefetchScheduled, before.prefetchScheduled);
+    assert.strictEqual(skipped.prefetchDebounced, before.prefetchDebounced);
+    assert.strictEqual(
+      skipped.prefetchSkipped_disabled,
+      before.prefetchSkipped_disabled + 7
+    );
+    assert.strictEqual(requests.length, 0);
+
+    const enabled = await ranking.setSmartRankingEnabled(true);
+    assert.strictEqual(enabled.config.enabled, true);
+    assert.strictEqual(timers.length, timerCount + 1);
+    const resumed = ranking.getSmartRankingReadinessStatus();
+    assert.strictEqual(resumed.prefetchScheduled, before.prefetchScheduled + 1);
+    assert.strictEqual(resumed.prefetchDebounced, before.prefetchDebounced);
+    activate(3);
+    assert.strictEqual(timers.length, timerCount + 2);
+    assert.strictEqual(
+      ranking.getSmartRankingReadinessStatus().prefetchDebounced,
+      before.prefetchDebounced + 1
+    );
+    await flush();
+  });
+
+  it("cancels a pending prefetch when disabled without replacing its timer", async () => {
+    const settings = await ranking.getSmartRankingSettings();
+    assert.strictEqual(settings.config.enabled, true);
+    assert.strictEqual(
+      ranking.getSmartRankingReadinessStatus().prefetchScheduled,
+      1,
+      "startup still schedules before the saved enabled setting is loaded"
+    );
+    const timerCount = timers.length;
+    const pendingTimer = timers[timerCount - 1];
+    const originalClearTimeout = globalThis.clearTimeout;
+    const canceled: ReturnType<typeof setTimeout>[] = [];
+    globalThis.clearTimeout = ((handle: ReturnType<typeof setTimeout>) => {
+      canceled.push(handle);
+      originalClearTimeout(handle);
+    }) as typeof clearTimeout;
+    try {
+      await ranking.setSmartRankingEnabled(false);
+      assert(canceled.includes(pendingTimer));
+      assert.strictEqual(timers.length, timerCount);
+      assert.strictEqual(
+        ranking.getSmartRankingReadinessStatus().prefetchSkipped_disabled,
+        1
+      );
+      await ranking.setSmartRankingEnabled(true);
+      assert.strictEqual(timers.length, timerCount + 1);
+      assert.strictEqual(
+        ranking.getSmartRankingReadinessStatus().prefetchDebounced,
+        0,
+        "a canceled timer must not count as a pending debounce"
+      );
+    } finally {
+      globalThis.clearTimeout = originalClearTimeout;
+    }
+    await flush();
+  });
+
   it("suppresses checkpoint-only startup requests while retaining normal activation prefetch", async () => {
     await flush();
     const originalSettings = SettingsService.getSettings;

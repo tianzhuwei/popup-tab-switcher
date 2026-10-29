@@ -3,6 +3,7 @@ import { webcrypto } from "crypto";
 import "fake-indexeddb/auto";
 import { openDB } from "idb";
 import { ActivityRepository } from "./repository";
+import { readProducerState } from "./repository-test-helpers";
 import { ACTIVITY_DATABASE_VERSION, ActivityStorageError } from "./database";
 import type {
   IActivityControl,
@@ -25,6 +26,7 @@ const versions = {
 
 describe("Activity IndexedDB foundation", () => {
   const repositories: ActivityRepository[] = [];
+  const databaseNames = new WeakMap<ActivityRepository, string>();
   let descriptor: PropertyDescriptor | undefined;
   let repository: ActivityRepository;
   let control: IActivityControl;
@@ -46,11 +48,13 @@ describe("Activity IndexedDB foundation", () => {
   function create(
     options: ConstructorParameters<typeof ActivityRepository>[0] = {}
   ) {
+    const name = options.name || `activity-test-${sequence++}`;
     const repo = new ActivityRepository({
-      name: `activity-test-${sequence++}`,
+      name,
       now: () => NOW,
       ...options,
     });
+    databaseNames.set(repo, name);
     repositories.push(repo);
     return repo;
   }
@@ -253,11 +257,21 @@ describe("Activity IndexedDB foundation", () => {
   it("deduplicates retries, accepts late producer sequences and rolls back conflicts atomically", async () => {
     await repository.write(control, { events: [event(2)] });
     assert.deepStrictEqual(
-      (await repository.getProducerState("session", "producer"))?.missingRanges,
+      (
+        await readProducerState(
+          databaseNames.get(repository)!,
+          "session",
+          "producer"
+        )
+      )?.missingRanges,
       [[0, 1]]
     );
     await repository.write(control, { events: [event(0), event(1)] });
-    const state = await repository.getProducerState("session", "producer");
+    const state = await readProducerState(
+      databaseNames.get(repository)!,
+      "session",
+      "producer"
+    );
     assert.strictEqual(state?.contiguousSeq, 2);
     assert.deepStrictEqual(state?.missingRanges, []);
     const retry = await repository.write(control, { events: [event(2)] });
@@ -321,7 +335,7 @@ describe("Activity IndexedDB foundation", () => {
       (await repository.get("decisions", "decision"))?.missingReasons,
       ["unconfirmed"]
     );
-    const pending = await repository.getPending(Number.NaN);
+    const pending = await repository.getPendingPage({ limit: Number.NaN });
     assert.strictEqual(pending.decisions[0].state, "open");
     assert.strictEqual(pending.predictions[0].status, "pending");
     await repository.updateDecision(control, "decision", {
@@ -576,8 +590,13 @@ describe("Activity IndexedDB foundation", () => {
       receipt(2)
     );
     assert.deepStrictEqual(
-      (await repository.getProducerState("session", "ui-producer"))
-        ?.missingRanges,
+      (
+        await readProducerState(
+          databaseNames.get(repository)!,
+          "session",
+          "ui-producer"
+        )
+      )?.missingRanges,
       [[0, 1]]
     );
     await repository.write(
@@ -591,8 +610,13 @@ describe("Activity IndexedDB foundation", () => {
       receipt(1)
     );
     assert.strictEqual(
-      (await repository.getProducerState("session", "ui-producer"))
-        ?.contiguousSeq,
+      (
+        await readProducerState(
+          databaseNames.get(repository)!,
+          "session",
+          "ui-producer"
+        )
+      )?.contiguousSeq,
       2
     );
     assert.strictEqual(
@@ -613,7 +637,13 @@ describe("Activity IndexedDB foundation", () => {
       )
     );
     assert.strictEqual(
-      (await repository.getProducerState("session", "ui-producer"))?.highestSeq,
+      (
+        await readProducerState(
+          databaseNames.get(repository)!,
+          "session",
+          "ui-producer"
+        )
+      )?.highestSeq,
       2
     );
   });
@@ -711,9 +741,9 @@ describe("Activity IndexedDB foundation", () => {
     );
     assert.notStrictEqual(result.receiptDuplicate, true);
     assert(
-      (await repo.getProducerState("session", "ui-producer"))?.receiptIds?.some(
-        (item) => item.seq === 50
-      )
+      (
+        await readProducerState(name, "session", "ui-producer")
+      )?.receiptIds?.some((item) => item.seq === 50)
     );
   });
 

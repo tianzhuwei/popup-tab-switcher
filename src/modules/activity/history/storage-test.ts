@@ -40,6 +40,11 @@ describe("Source-separated browser history persistence", () => {
     control = await repository.setCollectionEnabled(true);
   });
   afterEach(() => repository.close());
+  async function summaryFor(pageKey: string, asOf = now) {
+    const summaries = await repository.getHistorySummaries(20, asOf);
+    return summaries.find((summary) => summary.pageKey === pageKey) || null;
+  }
+
   function page(
     overrides: Partial<IHistoryPageImport> = {}
   ): IHistoryPageImport {
@@ -91,7 +96,7 @@ describe("Source-separated browser history persistence", () => {
   it("replaces complete windows idempotently and calculates versioned daily priors", async () => {
     assert(await repository.replaceHistoryPage(control, page()));
     assert(await repository.replaceHistoryPage(control, page()));
-    const summary = await repository.getHistorySummary("1:page");
+    const summary = await summaryFor("1:page");
     if (!summary) throw new Error("Expected history summary");
     assert.strictEqual(summary.visits7d, 1);
     assert.strictEqual(summary.visits30d, 2);
@@ -106,10 +111,7 @@ describe("Source-separated browser history persistence", () => {
       (await repository.getDiagnosticStatus()).usage!.counts.events,
       0
     );
-    assert.strictEqual(
-      await repository.getHistorySummary("1:page", NOW - 1),
-      null
-    );
+    assert.strictEqual(await summaryFor("1:page", NOW - 1), null);
   });
 
   it("snapshots the collection token and page before waiting for storage", async () => {
@@ -125,7 +127,7 @@ describe("Source-separated browser history persistence", () => {
     });
     input.title = "Changed later";
     assert.strictEqual(await pending, true);
-    const summary = (await repository.getHistorySummary("1:page"))!;
+    const summary = (await summaryFor("1:page"))!;
     assert.strictEqual(summary.title, "Example");
     assert.strictEqual(summary.visits30d, 2);
     const stored = (await repository.get("historyVisits", "chrome_history:1"))!;
@@ -138,15 +140,12 @@ describe("Source-separated browser history persistence", () => {
     now = NOW + 31 * HISTORY_DAY;
     await repository.runMaintenance();
     assert.strictEqual((await repository.getHistoryStatus()).visits, 0);
-    assert.strictEqual(
-      (await repository.getHistorySummary("1:page"))!.dailyVisits.length,
-      2
-    );
+    assert.strictEqual((await summaryFor("1:page"))!.dailyVisits.length, 2);
     // Reimporting the same authoritative window cannot add the counts a second time.
     await repository.replaceHistoryPage(control, page({ importedAt: now }));
     assert.strictEqual((await repository.getHistoryStatus()).visits, 0);
     assert.strictEqual(
-      (await repository.getHistorySummary("1:page"))!.dailyVisits.reduce(
+      (await summaryFor("1:page"))!.dailyVisits.reduce(
         (s, b) => s + b.count,
         0
       ),
@@ -168,7 +167,7 @@ describe("Source-separated browser history persistence", () => {
         ],
       })
     );
-    const summary = (await repository.getHistorySummary("1:page"))!;
+    const summary = (await summaryFor("1:page"))!;
     assert.strictEqual(
       summary.dailyVisits.reduce((s, b) => s + b.count, 0),
       3
@@ -260,7 +259,7 @@ describe("Source-separated browser history persistence", () => {
     assert(before > 0);
     control = await repository.setCollectionEnabled(false);
     assert(await repository.deleteHistoryPages(control, ["1:page"]));
-    assert.strictEqual(await repository.getHistorySummary("1:page"), null);
+    assert.strictEqual(await summaryFor("1:page"), null);
     assert(await repository.clearHistoryData(control));
     assert.strictEqual(await repository.getHistoryState(), null);
     assert.strictEqual(
@@ -288,11 +287,8 @@ describe("Source-separated browser history persistence", () => {
       ],
     });
     assert(await repository.replaceHistoryPage(control, next));
-    assert.strictEqual(await repository.getHistorySummary("1:page"), null);
-    assert.strictEqual(
-      (await repository.getHistorySummary("1:other"))!.visits30d,
-      2
-    );
+    assert.strictEqual(await summaryFor("1:page"), null);
+    assert.strictEqual((await summaryFor("1:other"))!.visits30d, 2);
     const first = await repository.getHistoryStatus();
     assert.strictEqual(first.visits, 2);
     assert.strictEqual(first.summaries, 1);
@@ -301,10 +297,7 @@ describe("Source-separated browser history persistence", () => {
       undefined
     );
     assert(await repository.replaceHistoryPage(control, next));
-    assert.strictEqual(
-      (await repository.getHistorySummary("1:other"))!.visits30d,
-      2
-    );
+    assert.strictEqual((await summaryFor("1:other"))!.visits30d, 2);
     assert.strictEqual((await repository.getHistoryStatus()).visits, 2);
     const usage = (await repository.getDiagnosticStatus()).usage!;
     assert.strictEqual(usage.evicted.historyVisits_count, 2);
@@ -338,10 +331,7 @@ describe("Source-separated browser history persistence", () => {
         })
       )
     );
-    assert.strictEqual(
-      (await repository.getHistorySummary("1:other"))!.visits30d,
-      1
-    );
+    assert.strictEqual((await summaryFor("1:other"))!.visits30d, 1);
     const status = await repository.getDiagnosticStatus();
     assert(status.usage!.logicalBytes <= 1_000);
     assert(status.usage!.evicted.history_bytes > 0);

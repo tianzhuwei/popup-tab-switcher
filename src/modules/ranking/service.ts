@@ -199,6 +199,7 @@ let status: ISmartRankingStatus = {
   message: "Smart ranking is off.",
 };
 let initialization: Promise<void> | undefined;
+let initialized = false;
 let settingsReloadRequired = false;
 let timer: ReturnType<typeof setTimeout> | undefined;
 let controller: AbortController | undefined;
@@ -434,6 +435,7 @@ function initialize(): Promise<void> {
               message: "Waiting for a prediction for the active tab.",
             }
           : { state: "off", message: "Smart ranking is off." };
+      initialized = true;
     })().catch(() => {
       initialization = undefined;
       settingsReloadRequired = true;
@@ -529,6 +531,7 @@ function updateSmartRankingConfig(
       revision += 1;
       controller?.abort();
       if (timer !== undefined) clearTimeout(timer);
+      timer = undefined;
       cache.clear();
       lastObserved = undefined;
       if (apiChanged) {
@@ -817,6 +820,11 @@ function getCachedPrediction(
 }
 
 export function scheduleSmartRanking(allow?: () => boolean): void {
+  // Keep startup prefetch while saved settings load; defaults may still be off.
+  if (initialized && !config.enabled) {
+    countPrefetchSkip("disabled");
+    return;
+  }
   readiness.prefetchScheduled++;
   if (timer !== undefined) {
     readiness.prefetchDebounced++;

@@ -327,23 +327,18 @@ async function loadState(): Promise<void> {
     await chrome.storage.local.setAccessLevel({
       accessLevel: "TRUSTED_CONTEXTS",
     });
-    const [storedSession, live, local, granted] = await Promise.all([
-      chrome.storage.session.get([CACHE_KEY, SESSIONS_KEY, USAGE_KEY]),
-      chrome.tabs.query({}),
-      chrome.storage.local.get(["settings", CACHE_KEY, USAGE_KEY]),
-      hasPermission(),
-    ]);
+    const settings = await chrome.storage.local.get("settings");
     let loadRevision = revision;
-    let loadDesired = local.settings?.isTabPreviewEnabled === true;
-    let loadGranted = granted;
+    let loadDesired = settings.settings?.isTabPreviewEnabled === true;
     // A pending enable must not be mistaken for an explicit disable at startup.
     // Recheck permissions too: the initial snapshot may predate a new grant.
-    while (loadRevision !== settingsRevision) {
-      loadRevision = settingsRevision;
-      loadDesired = requestedEnabled;
-      loadGranted = loadDesired && (await hasPermission());
-    }
-    enabled = loadDesired && loadGranted;
+    do {
+      if (loadRevision !== settingsRevision) {
+        loadRevision = settingsRevision;
+        loadDesired = requestedEnabled;
+      }
+      enabled = loadDesired && (await hasPermission());
+    } while (loadRevision !== settingsRevision);
     available = true;
     if (!enabled) {
       await clearStoredPreviews();
@@ -351,6 +346,19 @@ async function loadState(): Promise<void> {
     }
     // onStartup has queued a reset behind initialization; do not restore old images.
     if (clearingOnStartup) return;
+    const loadEpoch = epoch;
+    const [storedSession, live, local] = await Promise.all([
+      chrome.storage.session.get([CACHE_KEY, SESSIONS_KEY, USAGE_KEY]),
+      chrome.tabs.query({}),
+      chrome.storage.local.get([CACHE_KEY, USAGE_KEY]),
+    ]);
+    while (loadRevision !== settingsRevision) {
+      loadRevision = settingsRevision;
+      loadDesired = requestedEnabled;
+      enabled = loadDesired && (await hasPermission());
+    }
+    // A disable or browser startup queued a clear while these reads were pending.
+    if (!enabled || loadEpoch !== epoch || clearingOnStartup) return;
     // Migrate any surviving legacy session cache without replacing a local cache.
     const storedPreviews = local[CACHE_KEY] ?? storedSession[CACHE_KEY] ?? [];
     const storedUsage = local[USAGE_KEY] ?? storedSession[USAGE_KEY];
@@ -402,6 +410,10 @@ async function loadState(): Promise<void> {
         if (ownerIsCurrent !== false) return session;
       })
     );
+    if (!enabled || loadEpoch !== epoch || clearingOnStartup) {
+      clearCachedPreviews();
+      return;
+    }
     for (const session of restoredSessions) {
       if (session) {
         sessions.set(session.token, session);

@@ -1410,37 +1410,6 @@ export class ActivityRepository {
     }
   }
 
-  /** Read-only recovery candidates. Ownership verification belongs to C2. */
-  async getPending(limit = 100): Promise<{
-    decisions: IDecisionRecord[];
-    predictions: IInferenceRecord[];
-  }> {
-    const db = await this.connection();
-    const bounded = Number.isFinite(limit)
-      ? Math.max(0, Math.min(100, Math.floor(limit)))
-      : 100;
-    if (!bounded) return { decisions: [], predictions: [] };
-    const tx = db.transaction(["decisions", "predictions"]);
-    void tx.done.catch(() => {});
-    const decisions: IDecisionRecord[] = [];
-    for (const state of ["attempted", "open", "finishing"]) {
-      if (decisions.length >= bounded) break;
-      const records = await tx
-        .objectStore("decisions")
-        .index("state")
-        .getAll(state, bounded - decisions.length);
-      decisions.push(...records.map(({ __bytes, ...record }) => record));
-    }
-    const predictions = (
-      await tx
-        .objectStore("predictions")
-        .index("status")
-        .getAll("pending", bounded)
-    ).map(({ __bytes, ...record }) => record);
-    await tx.done;
-    return { decisions, predictions };
-  }
-
   /** Primary-key checkpoints bound scans even when most retained records ended. */
   async getPendingPage(
     options: {
@@ -1654,16 +1623,6 @@ export class ActivityRepository {
     }
   }
 
-  async getProducerState(
-    runtimeSessionId: string,
-    producerId: string
-  ): Promise<IProducerState | undefined> {
-    const db = await this.connection();
-    return (await db.get("meta", producerKey(runtimeSessionId, producerId))) as
-      | IProducerState
-      | undefined;
-  }
-
   async replaceHistoryPage(
     token: ICollectionToken,
     page: IHistoryPageImport
@@ -1741,15 +1700,6 @@ export class ActivityRepository {
       this.now(),
       token,
       null
-    );
-  }
-
-  async getHistorySummary(pageKey: string, asOf = this.now()) {
-    return historyStorage.getHistorySummary(
-      await this.connection(),
-      this.limits,
-      pageKey,
-      asOf
     );
   }
 

@@ -1,6 +1,7 @@
 import assert from "assert";
 import {
   RUNTIME_DEBUG_ENABLED_KEY,
+  RUNTIME_DEBUG_EPOCH_KEY,
   RUNTIME_DEBUG_LOG_KEY,
   RUNTIME_DEBUG_MAX_BYTES,
   RUNTIME_DEBUG_MAX_RECORDS,
@@ -34,11 +35,22 @@ const fixture = (time = 1): IRuntimeDebugRecord => ({
 function memory(initial: Record<string, unknown> = {}) {
   const values = { ...initial };
   const writes: Record<string, unknown>[] = [];
+  const reads: string[][] = [];
   return {
     values,
     writes,
+    reads,
     storage: {
-      get: async () => ({ ...values }),
+      get: async (key?: string | string[]) => {
+        const keys =
+          typeof key === "string" ? [key] : key || Object.keys(values);
+        reads.push(keys);
+        return Object.fromEntries(
+          keys
+            .filter((name) => name in values)
+            .map((name) => [name, values[name]])
+        );
+      },
       set: async (items: Record<string, unknown>) => {
         writes.push(items);
         Object.assign(values, items);
@@ -193,6 +205,67 @@ describe("Runtime Debug privacy and bounded session storage", () => {
       (await restored.state()).epoch,
       (await store.state()).epoch
     );
+  });
+
+  it("defers disabled log reads until diagnostics needs the saved records", async () => {
+    const local = memory(),
+      session = memory({
+        [RUNTIME_DEBUG_LOG_KEY]: [fixture()],
+        [RUNTIME_DEBUG_EPOCH_KEY]: id,
+      });
+    const store = new RuntimeDebugStore({
+      local: local.storage,
+      session: session.storage,
+      update: () => {},
+    });
+    await store.initialize();
+    assert.deepStrictEqual(await store.state(), { enabled: false, epoch: id });
+    store.append([fixture(2)], id);
+    await store.flush();
+    assert.deepStrictEqual(session.reads, [[RUNTIME_DEBUG_EPOCH_KEY]]);
+    assert.deepStrictEqual(await store.export(), [fixture()]);
+    assert.strictEqual((await store.status()).count, 1);
+    assert.deepStrictEqual(session.reads, [
+      [RUNTIME_DEBUG_EPOCH_KEY],
+      [RUNTIME_DEBUG_LOG_KEY],
+    ]);
+    assert.strictEqual(session.writes.length, 0);
+  });
+
+  it("clears deferred logs without restoring them", async () => {
+    const session = memory({ [RUNTIME_DEBUG_LOG_KEY]: [fixture()] });
+    const store = new RuntimeDebugStore({
+      local: memory().storage,
+      session: session.storage,
+      update: () => {},
+    });
+    assert.strictEqual((await store.clear()).count, 0);
+    assert.deepStrictEqual(await store.export(), []);
+    assert.deepStrictEqual(session.reads, [[RUNTIME_DEBUG_EPOCH_KEY]]);
+    assert.deepStrictEqual(session.values[RUNTIME_DEBUG_LOG_KEY], []);
+  });
+
+  it("preserves deferred logs when enabling and retries a failed restoration", async () => {
+    const local = memory(),
+      session = memory({ [RUNTIME_DEBUG_LOG_KEY]: [fixture()] });
+    const store = new RuntimeDebugStore({
+      local: local.storage,
+      session: session.storage,
+      update: () => {},
+    });
+    await store.initialize();
+    const get = session.storage.get;
+    session.storage.get = (async () => {
+      throw new Error("unavailable");
+    }) as chrome.storage.StorageArea["get"];
+    await assert.rejects(store.setEnabled(true));
+    assert.strictEqual((await store.state()).enabled, false);
+    assert.strictEqual(local.writes.length, 0);
+    session.storage.get = get;
+    await store.setEnabled(true);
+    store.append([fixture(2)], (await store.state()).epoch);
+    await store.flush();
+    assert.deepStrictEqual(await store.export(), [fixture(), fixture(2)]);
   });
 
   it("rotates the client epoch across disable/re-enable and retries failed initialization", async () => {

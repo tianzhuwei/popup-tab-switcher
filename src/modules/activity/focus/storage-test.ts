@@ -3,6 +3,7 @@ import { webcrypto } from "crypto";
 import "fake-indexeddb/auto";
 import { openDB } from "idb";
 import { ActivityRepository } from "../repository";
+import { readProducerState } from "../repository-test-helpers";
 import { ACTIVITY_DATABASE_VERSION, IActivityDatabase } from "../database";
 import type { IActivityControl } from "../contracts";
 import type { IFocusTarget } from "./contracts";
@@ -87,7 +88,8 @@ describe("Durable focused-time storage", () => {
     assert.strictEqual(usage.counts.events, 1);
     assert(usage.logicalBytes > stored[0].__bytes);
     assert.strictEqual(
-      (await repository.getProducerState(
+      (await readProducerState(
+        name,
         stored[0].runtimeSessionId,
         stored[0].producerId
       ))!.highestSeq,

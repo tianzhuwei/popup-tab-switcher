@@ -34,6 +34,7 @@ interface IStoreDependencies {
 export class RuntimeDebugStore {
   private enabled = false;
   private records: IRuntimeDebugRecord[] = [];
+  private recordsLoaded = false;
   private pending: IRuntimeDebugRecord[] = [];
   private generation = 0;
   private epoch = crypto.randomUUID();
@@ -47,15 +48,10 @@ export class RuntimeDebugStore {
       const initialized = this.run(async () => {
         const [settings, saved] = await Promise.all([
           this.dependencies.local.get(RUNTIME_DEBUG_ENABLED_KEY),
-          this.dependencies.session.get([
-            RUNTIME_DEBUG_LOG_KEY,
-            RUNTIME_DEBUG_EPOCH_KEY,
-          ]),
+          this.dependencies.session.get(RUNTIME_DEBUG_EPOCH_KEY),
         ]);
         this.enabled = settings[RUNTIME_DEBUG_ENABLED_KEY] === true;
-        this.records = sanitizeRuntimeDebugRecords(
-          saved[RUNTIME_DEBUG_LOG_KEY]
-        );
+        if (this.enabled) await this.loadRecords();
         const epoch = saved[RUNTIME_DEBUG_EPOCH_KEY];
         if (typeof epoch === "string" && /^[a-f\d-]{36}$/i.test(epoch))
           this.epoch = epoch;
@@ -67,6 +63,13 @@ export class RuntimeDebugStore {
       });
     }
     return this.initialized;
+  }
+  // Called within the serial queue; disabled worker wakes need only the epoch.
+  private async loadRecords(): Promise<void> {
+    if (this.recordsLoaded) return;
+    const saved = await this.dependencies.session.get(RUNTIME_DEBUG_LOG_KEY);
+    this.records = sanitizeRuntimeDebugRecords(saved[RUNTIME_DEBUG_LOG_KEY]);
+    this.recordsLoaded = true;
   }
   private run<T>(operation: () => Promise<T>): Promise<T> {
     const result = this.serial.then(operation);
@@ -110,7 +113,7 @@ export class RuntimeDebugStore {
   async status(): Promise<IRuntimeDebugStatus> {
     await this.initialize();
     await this.flush();
-    await this.serial;
+    await this.run(() => this.loadRecords());
     return {
       enabled: this.enabled,
       count: this.records.length,
@@ -128,6 +131,7 @@ export class RuntimeDebugStore {
     await this.initialize();
     if (!enabled) this.cancelPending();
     await this.run(async () => {
+      if (enabled) await this.loadRecords();
       const epoch = enabled === this.enabled ? this.epoch : crypto.randomUUID();
       await this.dependencies.session.set({ [RUNTIME_DEBUG_EPOCH_KEY]: epoch });
       await this.dependencies.local.set({
@@ -153,6 +157,7 @@ export class RuntimeDebugStore {
       this.epoch = nextEpoch;
       this.dependencies.update(this.enabled, this.epoch);
       this.records = [];
+      this.recordsLoaded = true;
       await this.removeLegacyTrace();
     });
     return this.status();

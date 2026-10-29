@@ -59,9 +59,11 @@ describe("Activity storage assembly", () => {
       (await services.repository.getControl()).collectionEnabled,
       false
     );
-    assert.deepStrictEqual(await services.repository.getPending(), {
+    assert.deepStrictEqual(await services.repository.getPendingPage(), {
       decisions: [],
       predictions: [],
+      nextDecision: null,
+      nextPrediction: null,
     });
     assert.deepStrictEqual(Object.keys(session), ["activityRuntime"]);
     assert.deepStrictEqual(getActivityStorageStatus(), {
