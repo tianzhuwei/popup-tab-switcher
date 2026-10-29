@@ -80,6 +80,7 @@ async function switchToPreviousTab() {
 }
 
 export async function handleCommand(command: string) {
+  if (command !== Command.NEXT) return;
   const activeTab = await getActiveTab();
   if (!activeTab) {
     return;
@@ -106,7 +107,7 @@ export async function handleCommand(command: string) {
       if (!isCurrent()) return false;
       await sendTabMessageAndGetResponse(
         active.id,
-        selectTab(command === Command.NEXT ? 1 : -1),
+        selectTab(1),
         target,
         POPUP_MESSAGE_TIMEOUT
       );

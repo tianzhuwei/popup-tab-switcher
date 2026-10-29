@@ -1,9 +1,14 @@
 import assert from "assert";
 import { defaultSettings } from "../settings/config";
+import { Command } from "../../platform/chrome/constants";
 import { SettingsService } from "../settings/service";
 import { TabService } from "../tabs/service";
 import * as previews from "../previews/service";
-import { openGesturePopup, popupDocumentRevisions } from "./service";
+import {
+  handleCommand,
+  openGesturePopup,
+  popupDocumentRevisions,
+} from "./service";
 import { pageGestureSettings } from "./gesture-settings";
 import type { PopupGesture } from "./contracts";
 
@@ -50,17 +55,23 @@ describe("Page gesture opening authorization", () => {
         value: {
           runtime: { id: "extension" },
           permissions: { contains: async () => allowed },
-          windows: { getLastFocused: async () => ({ focused }) },
+          windows: {
+            getLastFocused: async () => ({ focused }),
+            update: async () => ({}),
+          },
           tabs: {
             query: async () => [owner],
+            update: async () => owner,
             sendMessage: (
               _id: number,
               message: typeof messages[number],
-              options: { documentId?: string },
+              options: { documentId?: string; frameId?: number },
               reply: (result: boolean) => void
             ) => {
               messages.push(message);
-              assert.strictEqual(options.documentId, sender.documentId);
+              assert.strictEqual(options.frameId, 0);
+              if (message.type === "ShowPopupFromGesture")
+                assert.strictEqual(options.documentId, sender.documentId);
               if (message.type === "ProbePopup") beforeProbeReply();
               reply(true);
             },
@@ -99,6 +110,24 @@ describe("Page gesture opening authorization", () => {
       gesture
     );
   }
+
+  it("ignores removed and unknown commands before querying tabs", async () => {
+    chrome.tabs.query = () => {
+      throw new Error("Unrelated commands must not query or switch tabs");
+    };
+    for (const command of ["previous", "next", "unknown", ""])
+      await handleCommand(command);
+    assert.deepStrictEqual(messages, []);
+  });
+
+  it("routes the action shortcut to the switcher rather than settings", async () => {
+    await handleCommand(Command.NEXT);
+    assert.deepStrictEqual(
+      messages.map((message) => message.type),
+      ["ProbePopup", "SELECT_TAB", "ProbePopup"]
+    );
+    assert.strictEqual((messages[1] as { increment?: number }).increment, 1);
+  });
 
   it("opens hold independently of pinch and preserves the source/document through delivery", async () => {
     assert.strictEqual(await open("hold"), true);

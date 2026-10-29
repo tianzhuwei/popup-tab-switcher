@@ -1,4 +1,4 @@
-import { Port } from "../platform/chrome/constants";
+import { Command, Port } from "../platform/chrome/constants";
 import {
   createBackgroundMessageHandlers,
   createBackgroundMessageListener,
@@ -112,7 +112,12 @@ function initListeners() {
     );
   });
   chrome.runtime.onConnect.addListener(handleConnection);
-  chrome.commands.onCommand.addListener(handleCommand);
+  // Reserved action shortcuts dispatch onClicked, never commands.onCommand.
+  chrome.action.onClicked.addListener(() => {
+    void handleCommand(Command.NEXT).catch((error) =>
+      log("[Tab switcher action failed]", error)
+    );
+  });
   chrome.runtime.onMessage.addListener(
     createBackgroundMessageListener(createBackgroundMessageHandlers())
   );

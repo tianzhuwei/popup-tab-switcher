@@ -1,6 +1,6 @@
 {
   "manifest_version": 3,
-  "version": "20261026.4",
+  "version": "20261029.1",
   "name": "Popup Tab Switcher",
   "description": "Makes switching between tabs more convenient.",
   "permissions": [
@@ -42,21 +42,15 @@
       "48": "images/icon48.png",
       "128": "images/icon128.png"
     },
-    "default_title": "Popup tab switcher: Settings",
-    "default_popup": "settings/index.html"
+    "default_title": "Popup tab switcher: Open tab switcher"
   },
   "commands": {
-    "next": {
+    "_execute_action": {
       "suggested_key": {
-        "default": "Alt+Y"
+        "default": "Alt+Y",
+        "mac": "Alt+Space"
       },
-      "description": "Open recent tabs list. Select next"
-    },
-    "previous": {
-      "suggested_key": {
-        "default": "Alt+Shift+Y"
-      },
-      "description": "Open recent tabs list. Select previous"
+      "description": "Open tab switcher / select next tab"
     }
   },
   "icons": {
