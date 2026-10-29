@@ -27,10 +27,7 @@ import {
 } from "../modules/switcher/service";
 import { attachSettingsPreview } from "../modules/switcher/settings-preview";
 import { initPageGestures } from "../modules/switcher/pinch-registration";
-import {
-  initTabPreviews,
-  setTabPreviewsEnabled,
-} from "../modules/previews/service";
+import { initTabPreviews } from "../modules/previews/service";
 import {
   initSmartRanking,
   getSmartRankingSettings,
@@ -134,20 +131,6 @@ function initListeners() {
   chrome.runtime.onMessage.addListener(
     createBackgroundMessageListener(createBackgroundMessageHandlers())
   );
-  chrome.permissions.onRemoved.addListener(() => {
-    void chrome.permissions
-      .contains({ origins: ["<all_urls>"] })
-      .then(async (granted) => {
-        if (!granted) {
-          const settings = await SettingsService.getSettings();
-          if (settings.isTabPreviewEnabled) {
-            await settings.update({ isTabPreviewEnabled: false });
-          }
-          await setTabPreviewsEnabled(false);
-        }
-      })
-      .catch((error) => log("[Tab preview permission update failed]", error));
-  });
   chrome.runtime.onInstalled.addListener(() => {
     installCloseTabMenu();
     removeLegacyBlankCloseGesture().catch((error) =>

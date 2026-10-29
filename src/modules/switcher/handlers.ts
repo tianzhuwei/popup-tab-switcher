@@ -20,12 +20,12 @@ import {
   getSmartRankingSnapshot,
   freezeRankingPlanForActivity,
 } from "../ranking/service";
+import { createRankingInput } from "../ranking/policy";
 import { captureDecisionContext } from "../activity/decision-recorder";
 import {
   popupDocumentRevisions,
   popupSnapshots,
   openGesturePopup,
-  getPopupRankingInput,
   getRankingFingerprint,
   getTabVisitRanks,
   preparePopupRankingUpdate,
@@ -113,7 +113,11 @@ export const switcherHandlers: Partial<
     const settings = await SettingsService.getSettings();
     const registry = await TabService.getTabRegistry();
     const senderWindowId = sender.tab?.windowId;
-    const input = getPopupRankingInput(registry, settings, senderWindowId);
+    const input = createRankingInput(
+      registry,
+      settings.isShowingTabsFromAllWindows,
+      senderWindowId
+    );
     const ranked = await getSmartRankingSnapshot(input);
     if (!isCurrentPreview()) return;
     const tabVisitRanks = getTabVisitRanks(ranked.tabs, input);

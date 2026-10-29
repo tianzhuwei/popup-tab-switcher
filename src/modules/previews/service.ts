@@ -1,5 +1,6 @@
 import { log } from "../../platform/logging/logger";
 import { probePopupHost } from "../switcher/popup-host";
+import { SettingsService } from "../settings/service";
 
 const CACHE_KEY = "tabPreviewCache";
 const SESSIONS_KEY = "tabPreviewSessions";
@@ -101,9 +102,19 @@ export function initTabPreviews(): void {
     if (windowId !== chrome.windows.WINDOW_ID_NONE) scheduleCapture(windowId);
   });
   chrome.permissions.onRemoved.addListener(() => {
-    void hasPermission().then((granted) => {
-      if (!granted) void setTabPreviewsEnabled(false);
-    });
+    void hasPermission()
+      .then(async (granted) => {
+        if (granted) return;
+        // Stop immediately, even if saving the disabled setting fails.
+        await Promise.all([
+          setTabPreviewsEnabled(false),
+          SettingsService.getSettings().then((settings) => {
+            if (settings.isTabPreviewEnabled)
+              return settings.update({ isTabPreviewEnabled: false });
+          }),
+        ]);
+      })
+      .catch((error) => log("[Tab preview permission update failed]", error));
   });
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area === "local" && changes.settings) {

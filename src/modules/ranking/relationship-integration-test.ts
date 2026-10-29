@@ -207,6 +207,7 @@ describe("smart ranking relationship integration", () => {
           answers: {
             next_tab: {
               type: "choice",
+              confidence: 0.7,
               probabilities: Object.fromEntries(
                 ids.map((id) => [id, 1 / ids.length])
               ),
@@ -795,6 +796,7 @@ describe("smart ranking relationship integration", () => {
     );
     assert.strictEqual(inferenceFinishes[0][0], inferenceId);
     assert.strictEqual(inferenceFinishes[0][1].status, "succeeded");
+    assert.strictEqual(inferenceFinishes[0][1].result?.confidence, 0.7);
     assert.strictEqual(first.rankingTrace?.inferenceId, inferenceId);
     const cached = await ranking.getSmartRankingSnapshot(input());
     assert.strictEqual(cached.rankingTrace?.inferenceId, inferenceId);
@@ -875,7 +877,7 @@ describe("smart ranking relationship integration", () => {
     assert.strictEqual(inferenceFinishes[0][1].status, "succeeded");
   });
 
-  it("keeps valid cached predictions usable when their optional inference identity is missing or invalid", async () => {
+  it("restores cached predictions without confidence or a valid inference identity", async () => {
     await flush();
     const first = await ranking.requestSmartRankingSnapshot(input());
     assert(first);
@@ -884,6 +886,7 @@ describe("smart ranking relationship integration", () => {
       string,
       { inferenceId?: unknown; signature: string }
     ][];
+    assert(!Object.prototype.hasOwnProperty.call(entries[0][1], "confidence"));
     entries[0][1].inferenceId = { secret: "not trace metadata" };
     // Restore rebuilds lineage's revision; use its matching cache context here.
     const restored = new TabRelations();

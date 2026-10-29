@@ -25,8 +25,6 @@ import {
 import { requestSmartRankingSnapshot } from "../ranking/service";
 import { createRankingInput } from "../ranking/policy";
 import type { IRankingInput } from "../ranking/policy";
-import type { ISettings } from "../settings/contracts";
-import type TabRegistry from "../tabs/tab-registry";
 import { recordDecisionInference } from "../activity/decision-recorder";
 import {
   createRuntimeDebugTraceId,
@@ -243,18 +241,6 @@ export async function openGesturePopup(
   }
 }
 
-export function getPopupRankingInput(
-  registry: TabRegistry,
-  settings: ISettings,
-  windowId?: number
-): IRankingInput {
-  return createRankingInput(
-    registry,
-    settings.isShowingTabsFromAllWindows,
-    windowId
-  );
-}
-
 export function getRankingFingerprint(input: IRankingInput): string {
   return JSON.stringify([
     input.scope,
@@ -326,7 +312,11 @@ export async function preparePopupRankingUpdate(
       : owner.url !== snapshot.ownerUrl) ||
     popupSnapshots.get(ownerId) !== snapshot ||
     getRankingFingerprint(
-      getPopupRankingInput(registry, settings, owner.windowId)
+      createRankingInput(
+        registry,
+        settings.isShowingTabsFromAllWindows,
+        owner.windowId
+      )
     ) !== snapshot.rankingFingerprint
   ) {
     notApplied("context_changed");

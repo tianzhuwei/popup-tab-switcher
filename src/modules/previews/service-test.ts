@@ -1,5 +1,6 @@
 import assert from "assert";
 import type * as PreviewService from "./service";
+import { SettingsService } from "../settings/service";
 
 const CACHE_KEY = "tabPreviewCache";
 const SESSIONS_KEY = "tabPreviewSessions";
@@ -33,6 +34,7 @@ describe("Tab preview startup", () => {
   let readSession: () => Promise<Record<string, unknown>>;
   let containsPermission: () => Promise<boolean>;
   let startup: () => void;
+  let permissionRemoved: () => void;
   const tab = {
     id: 1,
     windowId: 1,
@@ -142,7 +144,10 @@ describe("Tab preview startup", () => {
         },
         windows: { onFocusChanged: event },
         permissions: {
-          onRemoved: event,
+          onRemoved: {
+            addListener: (listener: () => void) =>
+              (permissionRemoved = listener),
+          },
           contains: () => {
             permissionReads += 1;
             return containsPermission();
@@ -216,6 +221,41 @@ describe("Tab preview startup", () => {
     );
     assert.strictEqual(session[CACHE_KEY], undefined);
   });
+
+  for (const saveFails of [false, true]) {
+    it(`clears revoked previews when saving settings ${
+      saveFails ? "fails" : "succeeds"
+    }`, async () => {
+      const getSettings = SettingsService.getSettings;
+      SettingsService.getSettings = async () =>
+        ({
+          isTabPreviewEnabled: true,
+          update: async (changes) => {
+            if (saveFails) throw new Error("storage unavailable");
+            local.settings = changes;
+          },
+        } as Awaited<ReturnType<typeof getSettings>>);
+      try {
+        service.initTabPreviews();
+        assert.deepStrictEqual(await service.getAvailableTabPreviewIds([tab]), [
+          1,
+        ]);
+        permission = false;
+        permissionRemoved();
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        assert.deepStrictEqual(
+          await service.getAvailableTabPreviewIds([tab]),
+          []
+        );
+        assertCleared();
+        assert.deepStrictEqual(local.settings, {
+          isTabPreviewEnabled: saveFails,
+        });
+      } finally {
+        SettingsService.getSettings = getSettings;
+      }
+    });
+  }
 
   it("migrates legacy session screenshots when no local cache exists", async () => {
     delete local[CACHE_KEY];

@@ -157,7 +157,6 @@ interface ICachedRanking {
   endpoint: string;
   signature: string;
   probabilities: Record<string, number>;
-  confidence: number;
   createdAt: number;
 }
 
@@ -393,9 +392,6 @@ function initialize(): Promise<void> {
             typeof value.signature === "string" &&
             value.createdAt <= Date.now() &&
             Date.now() - value.createdAt < CACHE_DURATION &&
-            Number.isFinite(value.confidence) &&
-            value.confidence >= 0 &&
-            value.confidence <= 1 &&
             value.probabilities &&
             typeof value.probabilities === "object" &&
             Object.keys(value.probabilities).length >= 1 &&
@@ -1151,7 +1147,6 @@ async function runPrediction(
       endpoint: requestConfig.endpoint,
       signature: plan.signature,
       probabilities: result.probabilities,
-      confidence: result.confidence,
       ...(inferenceId ? { inferenceId } : {}),
       createdAt: Date.now(),
     };

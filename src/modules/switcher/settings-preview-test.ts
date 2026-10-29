@@ -11,6 +11,7 @@ import * as service from "./service";
 import * as host from "./popup-host";
 import * as previews from "../previews/service";
 import * as ranking from "../ranking/service";
+import * as rankingPolicy from "../ranking/policy";
 import { switcherHandlers } from "./handlers";
 import { SwitcherMessage } from "./contracts";
 import type { ITab } from "../tabs/contracts";
@@ -140,7 +141,7 @@ describe("Settings preview port ownership", () => {
         send: (target: object, current: () => boolean) => Promise<boolean>
       ) => send({ frameId: 0 }, () => true)
     );
-    replace(service, "getPopupRankingInput", () => ({
+    replace(rankingPolicy, "createRankingInput", () => ({
       recentTabs: [],
       visibleTabs: [],
       pinnedTabIds: [],
