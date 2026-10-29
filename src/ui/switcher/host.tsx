@@ -70,7 +70,6 @@ class PopupTabSwitcherElement extends HTMLElement {
     if (document.documentElement) {
       observer.observe(document.documentElement, { childList: true });
     }
-    if (document.body) observer.observe(document.body, { childList: true });
 
     return () => {
       observer.disconnect();
@@ -79,7 +78,8 @@ class PopupTabSwitcherElement extends HTMLElement {
 }
 
 export function initPopupTabSwitcher(): void {
-  if (!document.body) throw new Error("Popup document body is not ready");
+  const root = document.documentElement;
+  if (!root) throw new Error("Popup document root is not ready");
   const id = "popup-tab-switcher";
   const existingEl = document.getElementById(id);
   if (existingEl) {
@@ -93,5 +93,6 @@ export function initPopupTabSwitcher(): void {
   customElements.define(name, PopupTabSwitcherElement);
   const tabSwitcherElement = document.createElement(name);
   tabSwitcherElement.id = id;
-  document.body.append(tabSwitcherElement);
+  // Body transforms, containment and replacement must not hide the overlay.
+  root.append(tabSwitcherElement);
 }
