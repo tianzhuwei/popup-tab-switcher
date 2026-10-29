@@ -1,6 +1,7 @@
 import { log } from "../../platform/logging/logger";
 import { probePopupHost } from "../switcher/popup-host";
 import { SettingsService } from "../settings/service";
+import type { IPreviewImage } from "./contracts";
 
 const CACHE_KEY = "tabPreviewCache";
 const SESSIONS_KEY = "tabPreviewSessions";
@@ -14,14 +15,7 @@ const CAPTURE_INTERVAL = 1100;
 const SAME_PAGE_INTERVAL = 10_000;
 const SESSION_DURATION = 30 * 60 * 1000;
 
-export interface ITabPreview {
-  dataUrl: string;
-  width: number;
-  height: number;
-  capturedAt: number;
-}
-
-interface ICachedPreview extends ITabPreview {
+interface ICachedPreview extends IPreviewImage {
   tabId: number;
   url: string;
   lastUsed: number;
@@ -245,7 +239,7 @@ export function readTabPreview(
   token: string,
   tabId: number,
   ownerTabId: number
-): Promise<ITabPreview | undefined> {
+): Promise<IPreviewImage | undefined> {
   return serialize(async () => {
     const session = sessions.get(token);
     if (
@@ -709,7 +703,7 @@ function hasPermission(): Promise<boolean> {
 
 async function resizeScreenshot(
   dataUrl: string
-): Promise<Omit<ITabPreview, "capturedAt">> {
+): Promise<Omit<IPreviewImage, "capturedAt">> {
   const blob = await (await fetch(dataUrl)).blob();
   const bitmap = await createImageBitmap(blob);
   try {

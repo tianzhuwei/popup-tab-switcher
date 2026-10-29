@@ -12,6 +12,7 @@ import {
 import { createDiagnosticPackage } from "../../modules/activity/diagnostics/export";
 import type { ThemeMode } from "../../modules/settings/contracts";
 import { sendMessageAndGetResponse } from "../../platform/messaging/transport";
+import { downloadBlob } from "./download";
 
 async function request<T>(message: unknown): Promise<T> {
   const response = await sendMessageAndGetResponse<DiagnosticResponse<T>>(
@@ -193,18 +194,11 @@ export async function downloadDiagnostics(
     throw new Error(
       "Export is too large. Narrow the time range and try again."
     );
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement("a");
-  anchor.href = url;
-  anchor.download = `tab-switcher-${options.mode}-${new Date(startedAt)
-    .toISOString()
-    .replace(/[:.]/g, "-")}.${options.decisionId ? "json" : "jsonl"}`;
-  document.body.appendChild(anchor);
-  try {
-    anchor.click();
-  } finally {
-    anchor.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-  }
+  downloadBlob(
+    blob,
+    `tab-switcher-${options.mode}-${new Date(startedAt)
+      .toISOString()
+      .replace(/[:.]/g, "-")}.${options.decisionId ? "json" : "jsonl"}`
+  );
   return { count, truncated };
 }

@@ -8,6 +8,7 @@ import type {
   RuntimeDebugResponse,
 } from "../../platform/logging/runtime-debug-contracts";
 import { sendMessageAndGetResponse } from "../../platform/messaging/transport";
+import { downloadBlob } from "./download";
 
 async function request<T>(message: unknown): Promise<T> {
   let response: RuntimeDebugResponse<T>;
@@ -64,19 +65,9 @@ export async function downloadRuntimeDebugLog(): Promise<number> {
     ],
     { type: "application/json" }
   );
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement("a");
-  try {
-    anchor.href = url;
-    anchor.download = `tab-switcher-runtime-debug-${exportedAt.replace(
-      /[:.]/g,
-      "-"
-    )}.json`;
-    document.body.appendChild(anchor);
-    anchor.click();
-  } finally {
-    anchor.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-  }
+  downloadBlob(
+    blob,
+    `tab-switcher-runtime-debug-${exportedAt.replace(/[:.]/g, "-")}.json`
+  );
   return records.length;
 }
