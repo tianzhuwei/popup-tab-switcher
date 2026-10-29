@@ -42,9 +42,10 @@ export enum SwitcherMessage {
   GET_MODEL = "GET_MODEL",
 }
 
-export function demoSettings(traceId?: string) {
+export function demoSettings(previewId: string, traceId?: string) {
   return {
     type: SwitcherMessage.DEMO_SETTINGS,
+    previewId,
     ...(traceId ? { traceId } : {}),
   } as const;
 }
@@ -98,8 +99,11 @@ export function setPageGestureSettings(settings: IPageGestureSettings) {
   return { type: SwitcherMessage.SetPageGestureSettings, settings } as const;
 }
 
-export function closePopup() {
-  return { type: SwitcherMessage.CLOSE_POPUP } as const;
+export function closePopup(previewId?: string) {
+  return {
+    type: SwitcherMessage.CLOSE_POPUP,
+    ...(previewId ? { previewId } : {}),
+  } as const;
 }
 
 export function contentScriptStarted() {
@@ -110,8 +114,12 @@ export function contentScriptStopped() {
   return { type: SwitcherMessage.ContentScriptStopped } as const;
 }
 
-export function getModel(popupId?: string) {
-  return { type: SwitcherMessage.GET_MODEL, popupId } as const;
+export function getModel(popupId?: string, previewId?: string) {
+  return {
+    type: SwitcherMessage.GET_MODEL,
+    popupId,
+    ...(previewId ? { previewId } : {}),
+  } as const;
 }
 
 export interface ISwitcherMessages {
@@ -151,5 +159,5 @@ export interface ISwitcherResponses {
   [SwitcherMessage.CLOSE_POPUP]: void;
   [SwitcherMessage.ContentScriptStarted]: void;
   [SwitcherMessage.ContentScriptStopped]: void;
-  [SwitcherMessage.GET_MODEL]: IPopupModel;
+  [SwitcherMessage.GET_MODEL]: IPopupModel | undefined;
 }

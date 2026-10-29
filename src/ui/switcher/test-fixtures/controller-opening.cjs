@@ -88,6 +88,7 @@ Object.assign(element, {
 let model;
 let failModel = false;
 let deferModel;
+const activePreviews = new Set();
 global.chrome = {
   runtime: {
     id: "synthetic",
@@ -116,9 +117,16 @@ global.chrome = {
       }
       if (m.type === "GET_MODEL") {
         if (failModel) throw Error("synthetic model failure");
-        response = model;
+        response =
+          m.previewId && !activePreviews.has(m.previewId) ? undefined : model;
         if (deferModel) {
-          deferModel(() => cb(response));
+          deferModel(() =>
+            cb(
+              m.previewId && !activePreviews.has(m.previewId)
+                ? undefined
+                : response
+            )
+          );
           return;
         }
       } else if (m.type === "BeginDecision") response = null;
@@ -254,12 +262,112 @@ function hide() {
       await flush();
     }
   }
+  activePreviews.add("preview-a");
+  await send({ type: "DEMO_SETTINGS", previewId: "preview-a" });
+  assert.equal(api.store.isOpen, true);
+  assert.equal(api.isSettingsDemo(), true);
+  win.__popupTabSwitcherPinchRequest = "gesture-over-preview";
+  await send({
+    type: "ShowPopupFromGesture",
+    point: { x: 200, y: 200 },
+    requestId: "gesture-over-preview",
+    gesture: "pinch",
+  });
+  for (const listener of [...listeners])
+    listener({ type: "CLOSE_POPUP", previewId: "preview-a" }, {}, () => {});
+  assert.equal(api.store.isOpen, false);
+  await send({ type: "DEMO_SETTINGS", previewId: "preview-a" });
+  let finishPreviewRefresh;
+  deferModel = (done) => {
+    finishPreviewRefresh = done;
+  };
+  const refreshingPreview = send({
+    type: "DEMO_SETTINGS",
+    previewId: "preview-a",
+  });
+  await flush();
+  activePreviews.delete("preview-a");
+  deferModel = undefined;
+  finishPreviewRefresh();
+  await refreshingPreview;
+  // A declined refresh must retain ownership until the delayed close arrives.
+  for (const listener of [...listeners])
+    listener({ type: "CLOSE_POPUP", previewId: "preview-a" }, {}, () => {});
+  assert.equal(api.store.isOpen, false);
+  activePreviews.add("preview-a");
+  await send({ type: "DEMO_SETTINGS", previewId: "preview-a" });
+  await send({ type: "SELECT_TAB", increment: 1 });
+  // Closing old settings must not dismiss a newer shortcut popup.
+  for (const listener of [...listeners])
+    listener({ type: "CLOSE_POPUP", previewId: "preview-a" }, {}, () => {});
+  assert.equal(api.store.isOpen, true);
+  assert.equal(api.isSettingsDemo(), false);
+  hide();
+  await flush();
+  show();
+
+  // An inactive session cannot reopen after its close arrived first.
+  for (const listener of [...listeners])
+    listener(
+      { type: "CLOSE_POPUP", previewId: "retired-preview" },
+      {},
+      () => {}
+    );
+  await send({ type: "DEMO_SETTINGS", previewId: "retired-preview" });
+  assert.equal(api.store.isOpen, false);
+  await send({ type: "SELECT_TAB", increment: 1 });
+  await send({ type: "DEMO_SETTINGS", previewId: "retired-preview" });
+  for (const listener of [...listeners])
+    listener(
+      { type: "CLOSE_POPUP", previewId: "retired-preview" },
+      {},
+      () => {}
+    );
+  assert.equal(api.store.isOpen, true);
+  assert.equal(api.isSettingsDemo(), false);
+  hide();
+  await flush();
+  show();
+
+  activePreviews.add("preview-pending");
+  let releasePreview;
+  deferModel = (done) => {
+    releasePreview = done;
+  };
+  const pendingPreview = send({
+    type: "DEMO_SETTINGS",
+    previewId: "preview-pending",
+  });
+  await flush();
+  activePreviews.delete("preview-pending");
+  for (const listener of [...listeners])
+    listener(
+      { type: "CLOSE_POPUP", previewId: "preview-pending" },
+      {},
+      () => {}
+    );
+  deferModel = undefined;
+  releasePreview();
+  await pendingPreview;
+  assert.equal(api.store.isOpen, false);
+  assert.equal(api.isSettingsDemo(), false);
+
+  activePreviews.add("preview-failed-shortcut");
+  await send({ type: "DEMO_SETTINGS", previewId: "preview-failed-shortcut" });
   failModel = true;
   const failureTraceId = "22222222-2222-4222-8222-222222222222";
   await assert.rejects(
     send({ type: "SELECT_TAB", increment: 1, traceId: failureTraceId }),
     /synthetic/
   );
+  assert.equal(api.isSettingsDemo(), false);
+  for (const listener of [...listeners])
+    listener(
+      { type: "CLOSE_POPUP", previewId: "preview-failed-shortcut" },
+      {},
+      () => {}
+    );
+  assert.equal(api.store.isOpen, true);
   failModel = false;
   await send({ type: "SELECT_TAB", increment: 1 });
   assert.equal(api.store.isOpen, true);

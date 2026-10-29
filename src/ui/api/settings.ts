@@ -1,14 +1,10 @@
 import * as messages from "../../modules/settings/contracts";
-import { demoSettings } from "../../modules/switcher/contracts";
 import type {
   ISettings,
   ISettingsClient,
   ISetSettingsResult,
 } from "../../modules/settings/contracts";
-import {
-  sendMessage,
-  sendMessageAndGetResponse,
-} from "../../platform/messaging/transport";
+import { sendMessageAndGetResponse } from "../../platform/messaging/transport";
 import areShortcutsSet from "../../platform/chrome/shortcuts";
 
 export { areShortcutsSet };
@@ -26,19 +22,12 @@ export async function setSettings(
   if (result?.error) throw new Error(result.error);
 }
 
-export function refreshSettingsPreview(): void {
-  void sendMessage(demoSettings()).catch((error) => {
-    console.warn("Could not refresh the settings preview", error);
-  });
-}
-
 export const settingsClient: ISettingsClient = {
   update: setSettings,
   reset: setSettings,
   async getSettingsObject() {
     return getSettings();
   },
-  preview: refreshSettingsPreview,
   subscribe(listener) {
     const onChanged = (
       changes: { [key: string]: chrome.storage.StorageChange },

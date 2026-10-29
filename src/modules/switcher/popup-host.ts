@@ -13,6 +13,51 @@ export interface IPopupMessageTarget extends chrome.tabs.MessageSendOptions {
 
 const POPUP_PROBE_TIMEOUT = 1000;
 
+/** Other extension listeners can close a probe channel before the lazy host exists. */
+async function isPopupHostMissing(
+  tabId: number,
+  target: IPopupMessageTarget
+): Promise<boolean | undefined> {
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  const injectionTarget: chrome.scripting.InjectionTarget & {
+    documentIds?: string[];
+  } = {
+    tabId,
+    ...(target.documentId
+      ? { documentIds: [target.documentId] }
+      : { frameIds: [target.frameId ?? 0] }),
+  };
+  try {
+    return await Promise.race([
+      chrome.scripting
+        .executeScript({
+          target: injectionTarget,
+          world: "ISOLATED",
+          injectImmediately: true,
+          func: () => document.getElementById("popup-tab-switcher") === null,
+        })
+        .then((results) => {
+          const result: typeof results[number] & { documentId?: string } =
+            results[0];
+          if (
+            results.length === 1 &&
+            result.frameId === (target.frameId ?? 0) &&
+            (!target.documentId || result.documentId === target.documentId) &&
+            typeof result.result === "boolean"
+          )
+            return result.result;
+        }),
+      new Promise<undefined>((resolve) => {
+        timeout = setTimeout(() => resolve(undefined), POPUP_PROBE_TIMEOUT);
+      }),
+    ]);
+  } catch {
+    return undefined;
+  } finally {
+    if (timeout !== undefined) clearTimeout(timeout);
+  }
+}
+
 /** Missing and busy documents must stay distinct when recovering popup state. */
 export async function probePopupHost(
   tabId: number,
@@ -41,12 +86,14 @@ export async function probePopupHost(
     );
     return response === false ? false : undefined;
   } catch (error) {
-    if (
+    const missing =
       error instanceof Error &&
-      /Receiving end does not exist|message port closed before a response|message channel closed before a response/i.test(
-        error.message
-      )
-    ) {
+      (/Receiving end does not exist/i.test(error.message) ||
+        (/message (?:port|channel) closed before a response/i.test(
+          error.message
+        ) &&
+          (await isPopupHostMissing(tabId, target)) === true));
+    if (missing) {
       recordRuntimeError("probe_missing", error, {
         tabId,
         traceId,

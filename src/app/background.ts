@@ -22,10 +22,10 @@ import {
 } from "../modules/tabs/lifecycle";
 import {
   handleCommand,
-  closeSwitcherInActiveTab,
   invalidatePopupOnUpdate,
   invalidatePopupOnRemove,
 } from "../modules/switcher/service";
+import { attachSettingsPreview } from "../modules/switcher/settings-preview";
 import { initPageGestures } from "../modules/switcher/pinch-registration";
 import {
   initTabPreviews,
@@ -205,11 +205,5 @@ async function removeLegacyBlankCloseGesture(): Promise<void> {
 }
 
 function handleConnection(port: IPort) {
-  if (Port.POPUP_SCRIPT === port.name) {
-    recordRuntimeDebug("settings_connected");
-    port.onDisconnect.addListener(() => {
-      recordRuntimeDebug("settings_disconnected");
-    });
-    port.onDisconnect.addListener(closeSwitcherInActiveTab);
-  }
+  if (Port.POPUP_SCRIPT === port.name) attachSettingsPreview(port);
 }

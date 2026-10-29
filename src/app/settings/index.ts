@@ -1,13 +1,13 @@
 import { initializeRuntimeDebug } from "../../platform/logging/runtime-debug";
 import { renderSettingsPage } from "../../ui/settings/settings";
-import { Port } from "../../platform/chrome/constants";
-import { refreshSettingsPreview, settingsClient } from "../../ui/api/settings";
+import { settingsClient } from "../../ui/api/settings";
+import { createSettingsPreviewClient } from "../../ui/api/settings-preview";
 
 document.addEventListener("DOMContentLoaded", () => {
-  // The connection is necessary for tracking settings popup closing (https://stackoverflow.com/q/15798516/3167855)
-  chrome.runtime.connect({ name: Port.POPUP_SCRIPT });
-  refreshSettingsPreview();
-  renderSettingsPage(settingsClient);
+  const preview = createSettingsPreviewClient();
+  window.addEventListener("pagehide", preview.dispose, { once: true });
+  preview.refresh();
+  renderSettingsPage({ ...settingsClient, preview: preview.refresh });
 });
 
 const disposeRuntimeDebug = initializeRuntimeDebug("settings");

@@ -5,19 +5,11 @@ import * as previews from "../previews/contracts";
 import { pageGestureSettings } from "./gesture-settings";
 import { SettingsService } from "../settings/service";
 import { TabService } from "../tabs/service";
-import { getActiveTab } from "../tabs/get-active-tab";
 import { checkTab } from "../tabs/check-tab";
-import { activateTab } from "../tabs/lifecycle";
-import isCodeExecutionForbidden from "../../platform/chrome/is-code-execution-forbidden";
 import { log } from "../../platform/logging/logger";
-import {
-  createRuntimeDebugTraceId,
-  recordRuntimeDebug,
-} from "../../platform/logging/runtime-debug";
+import { recordRuntimeDebug } from "../../platform/logging/runtime-debug";
 import { popupHost, probePopupHost } from "./popup-host";
 import { PINCH_GESTURE_ORIGINS } from "../../platform/chrome/gesture-permissions";
-import { demoSettings } from "./contracts";
-import { sendTabMessageAndGetResponse } from "../../platform/messaging/transport";
 import {
   getAvailableTabPreviewIds,
   notifyPreviewPopupShown,
@@ -32,17 +24,15 @@ import { captureDecisionContext } from "../activity/decision-recorder";
 import {
   popupDocumentRevisions,
   popupSnapshots,
-  POPUP_MESSAGE_TIMEOUT,
   openGesturePopup,
-  deliverPopupRequest,
   getPopupRankingInput,
   getRankingFingerprint,
   getTabVisitRanks,
   preparePopupRankingUpdate,
 } from "./service";
 import type { IPopupSnapshot } from "./service";
+import { isSettingsPreviewActive } from "./settings-preview";
 
-type ChromeTab = chrome.tabs.Tab;
 const Message = {
   ...switcher.SwitcherMessage,
   ...ranking.RankingMessage,
@@ -92,49 +82,10 @@ export const switcherHandlers: Partial<
     { point, requestId, gesture },
     sender
   ) => openGesturePopup(point, requestId, sender, gesture),
-  [Message.DEMO_SETTINGS]: async () => {
-    const traceId = createRuntimeDebugTraceId();
-    recordRuntimeDebug("settings_preview_received", {
-      traceId,
-      trigger: "settings",
-    });
-    const settings = await SettingsService.getSettings();
-    const registry = await TabService.getTabRegistry();
-    registry.setNumberOfTabsToShow(settings.numberOfTabsToShow);
-    const activeTab = await getActiveTab();
-    if (!activeTab) {
-      return;
-    }
-    const active = checkTab(activeTab);
-    if (isCodeExecutionForbidden(active)) {
-      const previousNormalTab = registry.findBackward(
-        (tab) => !isCodeExecutionForbidden(tab)
-      );
-      if (previousNormalTab) {
-        await activateTab(previousNormalTab as ChromeTab);
-      }
-      return;
-    }
-    notifyPreviewPopupShown(active.id);
-    const delivered = await deliverPopupRequest(
-      active,
-      async (target) => {
-        await sendTabMessageAndGetResponse(
-          active.id,
-          demoSettings(traceId),
-          target,
-          POPUP_MESSAGE_TIMEOUT
-        );
-        return (await probePopupHost(active.id, target, traceId)) === true;
-      },
-      { frameId: 0 },
-      traceId
-    );
-    if (!delivered) {
-      notifyPreviewPopupHidden(active.id);
-    }
-  },
-  [Message.GET_MODEL]: async ({ popupId }, sender) => {
+  [Message.GET_MODEL]: async ({ popupId, previewId }, sender) => {
+    const isCurrentPreview = () =>
+      previewId === undefined || isSettingsPreviewActive(previewId, sender);
+    if (!isCurrentPreview()) return;
     recordRuntimeDebug("model_requested", {
       popupId,
       tabId: sender.tab?.id,
@@ -164,6 +115,7 @@ export const switcherHandlers: Partial<
     const senderWindowId = sender.tab?.windowId;
     const input = getPopupRankingInput(registry, settings, senderWindowId);
     const ranked = await getSmartRankingSnapshot(input);
+    if (!isCurrentPreview()) return;
     const tabVisitRanks = getTabVisitRanks(ranked.tabs, input);
     if (validPopupId) {
       captureDecisionContext(validPopupId, sender, {
@@ -192,6 +144,15 @@ export const switcherHandlers: Partial<
         snapshot.rankingFingerprint = getRankingFingerprint(input);
       }
     }
+    const tabPreviewIds =
+      settings.isTabPreviewEnabled && !settings.isTabPreviewAutoEnabled
+        ? await getAvailableTabPreviewIds(ranked.tabs)
+        : [];
+    const zoomFactor =
+      sender.tab?.id !== undefined
+        ? await chrome.tabs.getZoom(sender.tab.id)
+        : await chrome.tabs.getZoom();
+    if (!isCurrentPreview()) return;
     recordRuntimeDebug("model_ready", {
       popupId,
       tabId: ownerId,
@@ -203,15 +164,9 @@ export const switcherHandlers: Partial<
       tabProbabilities: ranked.tabProbabilities,
       rankingPending: ranked.pending,
       rankingTrace: ranked.rankingTrace,
-      tabPreviewIds:
-        settings.isTabPreviewEnabled && !settings.isTabPreviewAutoEnabled
-          ? await getAvailableTabPreviewIds(ranked.tabs)
-          : [],
+      tabPreviewIds,
       settings,
-      zoomFactor:
-        sender.tab?.id !== undefined
-          ? await chrome.tabs.getZoom(sender.tab.id)
-          : await chrome.tabs.getZoom(),
+      zoomFactor,
       pinnedTabIds: registry.getPinnedTabIds(),
       activeTabId: input.activeTabId,
       previousTabId: input.previousTabId,

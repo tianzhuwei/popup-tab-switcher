@@ -82,6 +82,7 @@ export function createPopupController(element: HTMLElement) {
   const tabOrder = createMemo(() => store.tabs.map((tab) => tab.id).join(","));
   // Settings previews stay open when focus moves back to the settings panel.
   let isSettingsDemo = false;
+  let settingsPreviewId: string | undefined;
   let isGestureOpening = false;
   const decisionTrace = createDecisionTrace({
     begin: beginDecisionTrace,
@@ -894,6 +895,7 @@ export function createPopupController(element: HTMLElement) {
     tabCloseLayout.reset();
     isRankingHoverSuppressed = false;
     isSettingsDemo = false;
+    settingsPreviewId = undefined;
     isGestureOpening = false;
     hasDeferredBlur = false;
     clearFocusLossTimeout();
@@ -1020,7 +1022,8 @@ export function createPopupController(element: HTMLElement) {
     gesturePoint?: IPopupPoint,
     gestureRequestId?: string,
     gestureKind: PopupGesture = "pinch",
-    traceId?: string
+    traceId?: string,
+    previewId?: string
   ) {
     if (isRuntimeDebugEnabled()) debugTraceId = traceId || gestureRequestId;
     const trigger = gesturePoint
@@ -1045,6 +1048,8 @@ export function createPopupController(element: HTMLElement) {
       });
       return Promise.resolve();
     }
+    settingsPreviewId = previewId;
+    if (previewId === undefined) isSettingsDemo = false;
     if (increment !== undefined && store.isOpen && isGestureOpening) {
       // A real shortcut immediately resumes its usual modifier-release behavior.
       isGestureOpening = false;
@@ -1065,6 +1070,7 @@ export function createPopupController(element: HTMLElement) {
       !document.hidden &&
       generation === openingSession.generation &&
       openingSession.opening === opening &&
+      (previewId === undefined || settingsPreviewId === previewId) &&
       (!isGesture ||
         pinchWindow.__popupTabSwitcherPinchRequest === gestureRequestId);
     // Preserve every repeat in arrival order, rather than replacing earlier requests.
@@ -1078,15 +1084,24 @@ export function createPopupController(element: HTMLElement) {
         });
         return;
       }
-      isSettingsDemo = increment === undefined && !isGesture;
       const wasOpen = store.isOpen;
       debugPopup("model_requested", {
         traceId: traceId || gestureRequestId,
         popupId: opening.id,
         trigger,
       });
-      const model = await syncStoreWithBackground(isCurrent, opening.id);
+      const model = await syncStoreWithBackground(
+        isCurrent,
+        opening.id,
+        previewId
+      );
       if (!model || !isCurrent()) {
+        if (
+          previewId !== undefined &&
+          settingsPreviewId === previewId &&
+          !isSettingsDemo
+        )
+          settingsPreviewId = undefined;
         debugPopup("request_ignored", {
           traceId: traceId || gestureRequestId,
           popupId: opening.id,
@@ -1095,6 +1110,8 @@ export function createPopupController(element: HTMLElement) {
         });
         return;
       }
+      isSettingsDemo = previewId !== undefined;
+      settingsPreviewId = previewId;
       debugPopup("model_ready", {
         traceId: traceId || gestureRequestId,
         popupId: opening.id,
@@ -1304,14 +1321,35 @@ export function createPopupController(element: HTMLElement) {
         });
         return ready;
       },
-      demo: (traceId) => {
+      demo: (previewId, traceId) => {
+        if (
+          typeof previewId !== "string" ||
+          !previewId ||
+          previewId.length > 128
+        )
+          return;
         debugPopup("settings_preview_received", {
           traceId,
           trigger: "settings",
         });
-        return requestPopup(undefined, undefined, undefined, "pinch", traceId);
+        return requestPopup(
+          undefined,
+          undefined,
+          undefined,
+          "pinch",
+          traceId,
+          previewId
+        );
       },
-      close: () => closePopup("unknown", "interrupted"),
+      close: (previewId) => {
+        if (previewId !== undefined) {
+          if (settingsPreviewId !== previewId) return;
+          settingsPreviewId = undefined;
+          // Cancelling a pending preview must not dismiss an existing normal popup.
+          if (store.isOpen && !isSettingsDemo) return;
+        }
+        closePopup("unknown", "interrupted");
+      },
       select: async (increment, traceId) => {
         debugPopup("select_received", { traceId, trigger: "shortcut" });
         await requestPopup(increment, undefined, undefined, "pinch", traceId);

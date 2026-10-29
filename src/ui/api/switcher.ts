@@ -18,8 +18,11 @@ import {
   PermissionCallback,
 } from "../../platform/chrome/permissions";
 
-export function getPopupModel(popupId?: string): Promise<IPopupModel> {
-  return sendMessageAndGetResponse(messages.getModel(popupId), 5000);
+export function getPopupModel(
+  popupId?: string,
+  previewId?: string
+): Promise<IPopupModel | undefined> {
+  return sendMessageAndGetResponse(messages.getModel(popupId, previewId), 5000);
 }
 
 export function getPageGestureSettings(): Promise<IPageGestureSettings> {
@@ -51,8 +54,8 @@ export function requestPinchPermission(callback: PermissionCallback): void {
 
 interface IPopupCommands {
   probe: (traceId?: string) => Promise<boolean>;
-  demo: (traceId?: string) => void | Promise<void>;
-  close: () => void;
+  demo: (previewId: string, traceId?: string) => void | Promise<void>;
+  close: (previewId?: string) => void;
   select: (increment: number, traceId?: string) => Promise<boolean>;
   showGesture: (
     point: IPopupPoint,
@@ -69,9 +72,10 @@ export function subscribePopupCommands(commands: IPopupCommands) {
     {
       [messages.SwitcherMessage.ProbePopup]: ({ traceId }) =>
         commands.probe(traceId),
-      [messages.SwitcherMessage.DEMO_SETTINGS]: ({ traceId }) =>
-        commands.demo(traceId),
-      [messages.SwitcherMessage.CLOSE_POPUP]: commands.close,
+      [messages.SwitcherMessage.DEMO_SETTINGS]: ({ previewId, traceId }) =>
+        commands.demo(previewId, traceId),
+      [messages.SwitcherMessage.CLOSE_POPUP]: ({ previewId }) =>
+        commands.close(previewId),
       // The lightweight gesture script handles the same notification.
       [messages.SwitcherMessage.SetPageGestureSettings]: () => {},
       [messages.SwitcherMessage.SELECT_TAB]: ({ increment, traceId }) =>

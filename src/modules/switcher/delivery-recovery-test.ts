@@ -27,9 +27,13 @@ describe("Bounded popup delivery recovery", () => {
   let selectionReply: unknown;
   let beforeInjection: () => void;
   let saved: Record<string, unknown>;
+  let hostPresent: boolean;
+  let presenceChecks: number;
+  let presenceError: Error | undefined;
+  let presenceDocumentId: string;
 
   beforeEach(() => {
-    globals = ["chrome", "self", "PRODUCTION"].map((key) =>
+    globals = ["chrome", "self", "PRODUCTION", "document"].map((key) =>
       Object.getOwnPropertyDescriptor(globalThis, key)
     );
     originals = [
@@ -42,9 +46,22 @@ describe("Bounded popup delivery recovery", () => {
     selectionReply = true;
     beforeInjection = () => {};
     saved = {};
+    hostPresent = true;
+    presenceChecks = 0;
+    presenceError = undefined;
+    presenceDocumentId = "current-document";
     Object.defineProperties(globalThis, {
       PRODUCTION: { configurable: true, value: true },
       self: { configurable: true, value: { setTimeout } },
+      document: {
+        configurable: true,
+        value: {
+          getElementById: (id: string) => {
+            assert.strictEqual(id, "popup-tab-switcher");
+            return hostPresent ? {} : null;
+          },
+        },
+      },
       chrome: {
         configurable: true,
         value: {
@@ -81,9 +98,35 @@ describe("Bounded popup delivery recovery", () => {
             },
           },
           scripting: {
-            executeScript: async () => {
+            executeScript: async (options: {
+              func?: () => boolean;
+              world?: string;
+              target: {
+                tabId: number;
+                frameIds?: number[];
+                documentIds?: string[];
+              };
+            }) => {
+              if (options.func) {
+                presenceChecks++;
+                assert.strictEqual(options.world, "ISOLATED");
+                assert.strictEqual(options.target.tabId, tab.id);
+                assert.deepStrictEqual(
+                  options.target.documentIds || options.target.frameIds,
+                  options.target.documentIds ? ["current-document"] : [0]
+                );
+                if (presenceError) throw presenceError;
+                return [
+                  {
+                    frameId: 0,
+                    documentId: presenceDocumentId,
+                    result: options.func(),
+                  },
+                ];
+              }
               injections++;
               beforeInjection();
+              hostPresent = true;
               popupHost.addToInitialized(tab);
               return [];
             },
@@ -113,7 +156,7 @@ describe("Bounded popup delivery recovery", () => {
       notifyPreviewPopupShown: originals[1],
       notifyPreviewPopupHidden: originals[2],
     });
-    ["chrome", "self", "PRODUCTION"].forEach((key, index) => {
+    ["chrome", "self", "PRODUCTION", "document"].forEach((key, index) => {
       const descriptor = globals[index];
       if (descriptor) Object.defineProperty(globalThis, key, descriptor);
       else Reflect.deleteProperty(globalThis, key);
@@ -174,6 +217,93 @@ describe("Bounded popup delivery recovery", () => {
     }
     assert.strictEqual(injections, 2);
     assert.strictEqual(sends, 2);
+  });
+
+  it("preserves lazy cold start when lightweight listeners close the probe channel", async () => {
+    for (const message of [
+      "The message port closed before a response was received.",
+      "A listener indicated an asynchronous response by returning true, but the message channel closed before a response was received",
+    ]) {
+      hostPresent = false;
+      probes = [new Error(message), true];
+      assert.strictEqual(
+        await deliverPopupRequest(tab, async () => {
+          sends++;
+          return true;
+        }),
+        true
+      );
+    }
+    assert.strictEqual(presenceChecks, 2);
+    assert.strictEqual(injections, 2);
+    assert.strictEqual(sends, 2);
+  });
+
+  it("does not replace a present host or replay an action after an ambiguous channel closure", async () => {
+    const closed = new Error(
+      "The message port closed before a response was received."
+    );
+    probes = [closed];
+    assert.strictEqual(await deliverPopupRequest(tab, async () => true), false);
+    probes = [true, closed];
+    let deliveries = 0;
+    assert.strictEqual(
+      await deliverPopupRequest(tab, async () => {
+        deliveries++;
+        throw closed;
+      }),
+      false
+    );
+    assert.strictEqual(deliveries, 1);
+    assert.strictEqual(presenceChecks, 2);
+    assert.strictEqual(injections, 0);
+  });
+
+  it("keeps failed or mismatched presence checks uncertain", async () => {
+    hostPresent = false;
+    const closed = new Error(
+      "The message channel closed before a response was received."
+    );
+    presenceError = new Error("Cannot access contents of this page.");
+    probes = [closed];
+    assert.strictEqual(await probePopupHost(tab.id), undefined);
+    presenceError = undefined;
+    presenceDocumentId = "another-document";
+    probes = [closed];
+    assert.strictEqual(
+      await probePopupHost(tab.id, {
+        frameId: 0,
+        documentId: "current-document",
+      }),
+      undefined
+    );
+    presenceDocumentId = "current-document";
+    probes = [closed];
+    assert.strictEqual(
+      await probePopupHost(tab.id, {
+        frameId: 0,
+        documentId: "current-document",
+      }),
+      false
+    );
+    assert.strictEqual(injections, 0);
+  });
+
+  it("bounds a presence check that never responds", async function () {
+    this.timeout(3000);
+    const executeScript = chrome.scripting.executeScript;
+    Object.assign(chrome.scripting, {
+      executeScript: () => new Promise(() => {}),
+    });
+    try {
+      probes = [
+        new Error("The message port closed before a response was received."),
+      ];
+      assert.strictEqual(await probePopupHost(tab.id), undefined);
+      assert.strictEqual(injections, 0);
+    } finally {
+      Object.assign(chrome.scripting, { executeScript });
+    }
   });
 
   it("preserves an uncertain host after waiting for an existing initialization", async () => {
@@ -277,8 +407,32 @@ describe("Bounded popup delivery recovery", () => {
       await handleCommand(Command.NEXT);
     }
     assert.strictEqual(sends, 2);
-    assert.strictEqual(previousLookups, 2);
+    assert.strictEqual(previousLookups, 0);
     assert.strictEqual(injections, 0);
+  });
+
+  it("does not switch tabs after an uncertain probe or delayed opening response", async () => {
+    probes = [new Error("Extension message timed out.")];
+    await handleCommand(Command.NEXT);
+    probes = [true, true];
+    selectionReply = new Error("Extension message timed out.");
+    await handleCommand(Command.NEXT);
+    assert.strictEqual(previousLookups, 0);
+    assert.strictEqual(injections, 0);
+    assert.strictEqual(sends, 1);
+  });
+
+  it("preserves the previous-tab fallback for explicitly restricted pages", async () => {
+    const originalUrl = tab.url;
+    try {
+      tab.url = "chrome://extensions";
+      await handleCommand(Command.NEXT);
+      assert.strictEqual(previousLookups, 1);
+      assert.strictEqual(injections, 0);
+      assert.strictEqual(sends, 0);
+    } finally {
+      tab.url = originalUrl;
+    }
   });
 
   it("does not write diagnostics for an ordinary successful opening", async () => {

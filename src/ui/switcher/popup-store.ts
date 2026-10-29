@@ -52,10 +52,11 @@ export function createPopupStore() {
 
   const syncStoreWithBackground = async (
     isCurrent = () => true,
-    popupId?: string
+    popupId?: string,
+    previewId?: string
   ) => {
-    const model = await getPopupModel(popupId);
-    if (!isCurrent()) {
+    const model = await getPopupModel(popupId, previewId);
+    if (!model || !isCurrent()) {
       return;
     }
     log(`[syncStoreWithBackground model]`, model);

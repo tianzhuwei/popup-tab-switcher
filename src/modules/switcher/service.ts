@@ -1,7 +1,7 @@
 import { isGestureEnabled } from "./gesture-settings";
 import type { PopupGesture } from "./contracts";
 import { Command } from "../../platform/chrome/constants";
-import { closePopup, selectTab, showPopupFromGesture } from "./contracts";
+import { selectTab, showPopupFromGesture } from "./contracts";
 import type { IPopupPoint } from "./contracts";
 import type { IPopupRankingUpdate } from "../ranking/contracts";
 import { sendTabMessageAndGetResponse } from "../../platform/messaging/transport";
@@ -143,22 +143,6 @@ export async function handleCommand(command: string) {
   );
   if (!delivered) {
     notifyPreviewPopupHidden(active.id);
-    // Tab initialization may fail due to different reasons:
-    // - the page is not loaded,
-    // - the initialization timeout passed.
-    // If this happens we are switching to the previous tab
-    const [current, isFocused] = await Promise.all([
-      getActiveTab(),
-      isBrowserFocused(),
-    ]);
-    if (current?.id === active.id && isFocused) {
-      recordRuntimeDebug("delivery_rejected", {
-        traceId,
-        tabId: active.id,
-        reason: "fallback_previous",
-      });
-      await switchToPreviousTab();
-    }
   }
 }
 
@@ -514,20 +498,4 @@ export async function deliverPopupRequest(
     });
   }
   return false;
-}
-
-export async function closeSwitcherInActiveTab() {
-  const currentTab = await getActiveTab();
-  if (currentTab?.id !== undefined) {
-    recordRuntimeDebug("close_received", {
-      tabId: currentTab.id,
-      reason: "settings_disconnect",
-    });
-    await sendTabMessageAndGetResponse(
-      currentTab.id,
-      closePopup(),
-      { frameId: 0 },
-      POPUP_MESSAGE_TIMEOUT
-    ).catch((error) => log("[Popup close unavailable]", error));
-  }
 }

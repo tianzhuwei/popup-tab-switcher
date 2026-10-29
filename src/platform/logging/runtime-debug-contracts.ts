@@ -101,8 +101,6 @@ export const RUNTIME_DEBUG_REASONS = [
   "inactive_document",
   "permission_or_setting",
   "context_changed",
-  "fallback_previous",
-  "settings_disconnect",
   "duplicate",
   "invalid_request",
 ] as const;
