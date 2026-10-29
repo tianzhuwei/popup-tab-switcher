@@ -5,11 +5,11 @@
 ## 当前状态
 
 - **历史稳定点**：`stable/20261021.1` → `bf002b2a21eee97e96415bcc8a9977956683b344`，版本 `20261021.1`；标签保持不变。
-- **当前阶段**：S7.4 按用户最新澄清恢复「快捷键呼出浮窗、点击图标打开快捷设置」；20261029.2 已编译、安装并提交，待人工验收。S7.3 的单入口改法被本批替代，不作为当前行为；S7.2 的偶发残留修复仍待真实使用确认。
+- **当前阶段**：S7.5 将快捷键名称简化为 Open tab switcher；20261029.3 已编译、安装并提交，待用户刷新。S7.4 的快捷键／图标分工保持，浏览器行为仍由用户人工验收。
 - **当前工作区**：主目录使用任务分支 `feat/local-history-learning`，起点为 master 的 `45fc328`。原开发 worktree 与旧构建目录保持删除；历史稳定标签、master 和 `refactor/architecture` 引用未移动，没有推送远程。
-- **最近代码提交**：S7.4 为 `349b6c010db20f0ea9459dfe4ad45575bda519ea`（恢复图标快捷设置与独立切换命令），版本 **20261029.2**。
-- **源码与当前安装**：源码、已验证 production 产物与原 `/Applications/01-CrhomeExtension/TabPop` 均为 **20261029.2**。25 文件 SHA-256 全部匹配；相比 .1 更新 background.js、settings/index.js、options/index.js、diagnostics/index.js 与 manifest.json，其余 20 文件不变。页面 bundle 变化来自共享命令常量／检查及压缩变量，没有改变页面 UI。ID、名称、图标、权限、Key 与配置保持。
-- **本批代码验证（S7.4）**：源码／测试 TypeScript、15 项针对性合成测试、production 编译、七入口语法、8 个 HTML 资源引用、格式／diff、manifest 与安装哈希核对通过。next 进入原 SELECT_TAB 路径，浏览器 action 与旧 previous 不触发切换；可用性只检查 next，避免 action 绑定被当作切换键。未运行完整／压力测试，未操作 Chrome／Brave 或访问真实浏览数据、Key、模型。
+- **最近代码提交**：S7.5 为 `8a675f4025937f3c8c4ecab140cc6dfe6084cf8e`（简化快捷键名称），版本 **20261029.3**。
+- **源码与当前安装**：源码、验证产物及原 `/Applications/01-CrhomeExtension/TabPop` 均为 **20261029.3**。25 文件哈希匹配，仅 manifest.json 的版本与 next.description 改变；其余 24 文件与 .2 逐字节相同。ID、权限、Key、配置及快捷键行为保持。
+- **本批代码验证（S7.5）**：production 编译、JSON 精确差异、格式／diff 及全部安装哈希核对通过。仅修改显示文本，不新增或重复运行运行逻辑测试；沿用 S7.4 的 15 项针对性测试与类型检查证据，未操作 Chrome／Brave。
 
 本节是**当前版本、代码提交与人工验收状态的统一记录**；下方批次是当时的执行证据。其他文档通过链接引用本节，不再分别维护一份“当前交付版本”。[README](../README.md) 负责使用与开发入口，[架构与数据契约](architecture-and-data-contracts.md) 负责现行模块和数据边界，[idea.md](../idea.md) 保留研究假设，[E1 使用说明](ranking-evaluation.md) 负责导出步骤、离线命令与指标限制。历史方案与尚未实施的实验不作为当前功能承诺。
 
@@ -698,3 +698,9 @@ Chrome 手动验收：待用户／用户反馈／已通过
 - 快捷键可用性只匹配 next；handler 忽略 `_execute_action`、previous 与未知命令。15 项针对性测试、源码／测试类型、production、七入口语法、8 个 HTML 资源、格式／diff 及 manifest 精确差异检查通过，未增加大批或真实浏览器测试。
 - 代码提交 `349b6c010db20f0ea9459dfe4ad45575bda519ea`。验证产物 `/private/tmp/tabpop-toolbar-settings-20261029.2.n2m3znua/extension` 已更新原 TabPop；25 文件哈希一致，五文件更新，其他 20 文件逐字节保持。原 ID `meonejnmljcnoodabklmloagmnmcmlam`、身份 key、名称、图标、权限与保存配置／API Key 保留。未操作 Chrome／Brave、调用模型或合并／推送。
 - [ ] 用户重载 20261029.2：点击图标打开原 Quick settings，All settings 进入完整页面；检查快捷键只分配给 Open tab switcher / select next tab，Activate the extension 保持未分配。普通网页验证 Option+Space 呼出、连续选择、Space／Enter 确认及原手势、分组与浅／暗模式。
+
+## S7.5：简化快捷键名称（2026-10-29，开发完成待验收）
+
+- 按用户要求，将 next.description 从 Open tab switcher / select next tab 简化为 **Open tab switcher**，不改变命令 ID、Option+Space 默认键或图标打开设置行为。README 同步名称，历史批次保留当时记录。
+- 版本 **20261029.3**，代码提交 `8a675f4025937f3c8c4ecab140cc6dfe6084cf8e`。production 编译及精确差异核对通过，已更新原 TabPop；25 文件哈希一致，仅 manifest.json 改变，其他 24 文件逐字节保持。不新增运行逻辑测试，不操作 Chrome／Brave，不读取或修改 Key／配置。
+- [ ] 用户刷新扩展后，快捷键页的切换命令显示 Open tab switcher。
