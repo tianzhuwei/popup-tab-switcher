@@ -28,7 +28,11 @@ import type { IRankingInput } from "../ranking/policy";
 import type { ISettings } from "../settings/contracts";
 import type TabRegistry from "../tabs/tab-registry";
 import { recordDecisionInference } from "../activity/decision-recorder";
-import { recordPopupOpeningDiagnostic } from "./opening-diagnostics";
+import {
+  createRuntimeDebugTraceId,
+  recordRuntimeDebug,
+  recordRuntimeError,
+} from "../../platform/logging/runtime-debug";
 
 type ChromeTab = chrome.tabs.Tab;
 
@@ -82,13 +86,24 @@ async function switchToPreviousTab() {
 
 export async function handleCommand(command: string) {
   if (command !== Command.NEXT) return;
+  const traceId = createRuntimeDebugTraceId();
+  recordRuntimeDebug("command_received", { traceId, trigger: "shortcut" });
   const activeTab = await getActiveTab();
   if (!activeTab) {
+    recordRuntimeDebug("delivery_rejected", {
+      traceId,
+      reason: "no_active_tab",
+    });
     return;
   }
   log(`[handleCommand]`, activeTab.id, activeTab.title);
   const active = checkTab(activeTab);
   if (isCodeExecutionForbidden(active)) {
+    recordRuntimeDebug("delivery_rejected", {
+      traceId,
+      tabId: active.id,
+      reason: "forbidden_page",
+    });
     // If the content script can't be initialized then switch to the previous tab.
     // TODO: Create popup window in the center of a screen and show PTS in it.
     await switchToPreviousTab();
@@ -102,19 +117,29 @@ export async function handleCommand(command: string) {
         getActiveTab(),
         isBrowserFocused(),
       ]);
-      if (!isCurrent() || current?.id !== active.id || !isFocused) return false;
+      if (!isCurrent() || current?.id !== active.id || !isFocused) {
+        recordRuntimeDebug("delivery_rejected", {
+          traceId,
+          tabId: active.id,
+          reason: "inactive_document",
+          hasFocus: isFocused,
+        });
+        return false;
+      }
       // PDF documents need this activation before their focus check.
       await activateTab(activeTab as ChromeTab);
       if (!isCurrent()) return false;
       return (
         (await sendTabMessageAndGetResponse<boolean>(
           active.id,
-          selectTab(1),
+          selectTab(1, traceId),
           target,
           POPUP_MESSAGE_TIMEOUT
         )) === true
       );
-    }
+    },
+    { frameId: 0 },
+    traceId
   );
   if (!delivered) {
     notifyPreviewPopupHidden(active.id);
@@ -126,7 +151,14 @@ export async function handleCommand(command: string) {
       getActiveTab(),
       isBrowserFocused(),
     ]);
-    if (current?.id === active.id && isFocused) await switchToPreviousTab();
+    if (current?.id === active.id && isFocused) {
+      recordRuntimeDebug("delivery_rejected", {
+        traceId,
+        tabId: active.id,
+        reason: "fallback_previous",
+      });
+      await switchToPreviousTab();
+    }
   }
 }
 
@@ -149,22 +181,40 @@ export async function openGesturePopup(
     gesturePopupRequests.has(tabId)
   )
     return false;
+  recordRuntimeDebug("gesture_requested", {
+    traceId: requestId,
+    tabId,
+    documentId: sender.documentId,
+    trigger: gesture,
+  });
   gesturePopupRequests.add(tabId);
   try {
     const settings = await SettingsService.getSettings();
     if (
       !isGestureEnabled(settings, gesture) ||
       !(await chrome.permissions.contains({ origins: PINCH_GESTURE_ORIGINS }))
-    )
+    ) {
+      recordRuntimeDebug("delivery_rejected", {
+        traceId: requestId,
+        tabId,
+        reason: "permission_or_setting",
+      });
       return false;
+    }
     const activeTab = await getActiveTab();
     // SPA history updates can change the URL without changing the target document.
     if (
       activeTab?.id !== tabId ||
       (!sender.documentId && activeTab.url !== sender.url) ||
       isCodeExecutionForbidden(checkTab(activeTab))
-    )
+    ) {
+      recordRuntimeDebug("delivery_rejected", {
+        traceId: requestId,
+        tabId,
+        reason: "inactive_document",
+      });
       return false;
+    }
     notifyPreviewPopupShown(tabId);
     // Do not deliver a delayed gesture to a document reached by navigation.
     const target: IPopupMessageTarget = {
@@ -191,7 +241,8 @@ export async function openGesturePopup(
           )) === true
         );
       },
-      target
+      target,
+      requestId
     );
     if (shown !== true) {
       notifyPreviewPopupHidden(tabId);
@@ -201,6 +252,7 @@ export async function openGesturePopup(
   } catch (error) {
     notifyPreviewPopupHidden(tabId);
     log("[Pinch popup unavailable]", error);
+    recordRuntimeError("delivery_failed", error, { traceId: requestId, tabId });
     return false;
   } finally {
     gesturePopupRequests.delete(tabId);
@@ -333,7 +385,8 @@ function getPopupDocumentRevision(tabId: number): number {
 
 function initializeContentScript(
   tab: ITab,
-  target: IPopupMessageTarget = { frameId: 0 }
+  target: IPopupMessageTarget = { frameId: 0 },
+  traceId?: string
 ): Promise<boolean> {
   const startedAt = Date.now();
   const revision = getPopupDocumentRevision(tab.id);
@@ -344,7 +397,7 @@ function initializeContentScript(
     await TabService.getTabRegistry();
     if (!isCurrent()) return false;
     // The page may have replaced the host, or the worker may have restarted.
-    const existingHost = await probePopupHost(tab.id, target);
+    const existingHost = await probePopupHost(tab.id, target, traceId);
     if (existingHost === true) {
       if (!isCurrent()) return false;
       popupHost.addToInitialized(tab);
@@ -356,7 +409,7 @@ function initializeContentScript(
       // An injection from the previous document still has its own short deadline.
       await initialization.promise;
       if (!isCurrent()) return false;
-      const pendingHost = await probePopupHost(tab.id, target);
+      const pendingHost = await probePopupHost(tab.id, target, traceId);
       if (pendingHost === true) {
         if (!isCurrent()) return false;
         popupHost.addToInitialized(tab);
@@ -365,30 +418,29 @@ function initializeContentScript(
       if (!isCurrent()) return false;
     }
     // No opening action has been sent: one reinjection can repair an uncertain host.
-    void recordPopupOpeningDiagnostic(
-      "initialization_recovery",
-      tab.id,
-      Date.now() - startedAt
-    );
-    await popupHost.startInitialization(tab).promise;
+    recordRuntimeDebug("initialization_recovery", {
+      tabId: tab.id,
+      traceId,
+      durationMs: Date.now() - startedAt,
+    });
+    await popupHost.startInitialization(tab, traceId).promise;
     // Started can arrive late from an older document. Only the live host counts.
-    const ready = await probePopupHost(tab.id, target);
+    const ready = await probePopupHost(tab.id, target, traceId);
     if (!isCurrent()) return false;
     if (ready === true) popupHost.addToInitialized(tab);
-    void recordPopupOpeningDiagnostic(
+    recordRuntimeDebug(
       ready === true ? "initialization_ready" : "initialization_failed",
-      tab.id,
-      Date.now() - startedAt
+      { tabId: tab.id, traceId, durationMs: Date.now() - startedAt }
     );
     return ready === true;
   })()
     .catch((error) => {
       log("[Popup initialization failed]", tab.id, error);
-      void recordPopupOpeningDiagnostic(
-        "initialization_failed",
-        tab.id,
-        Date.now() - startedAt
-      );
+      recordRuntimeError("initialization_failed", error, {
+        tabId: tab.id,
+        traceId,
+        durationMs: Date.now() - startedAt,
+      });
       return false;
     })
     .finally(() => {
@@ -405,46 +457,63 @@ export async function deliverPopupRequest(
     target: IPopupMessageTarget,
     isCurrent: () => boolean
   ) => Promise<boolean>,
-  target: IPopupMessageTarget = { frameId: 0 }
+  target: IPopupMessageTarget = { frameId: 0 },
+  traceId?: string
 ): Promise<boolean> {
   const startedAt = Date.now();
   const revision = getPopupDocumentRevision(tab.id);
   const isCurrent = () => revision === popupDocumentRevisions.get(tab.id);
+  recordRuntimeDebug("delivery_started", {
+    tabId: tab.id,
+    windowId: tab.windowId,
+    documentId: target.documentId,
+    traceId,
+    revision,
+  });
   for (let attempt = 0; attempt < 2 && isCurrent(); attempt += 1) {
-    if (!(await initializeContentScript(tab, target)) || !isCurrent())
+    if (!(await initializeContentScript(tab, target, traceId)) || !isCurrent())
       return false;
     try {
       if ((await send(target, isCurrent)) && isCurrent()) {
+        recordRuntimeDebug("delivery_succeeded", {
+          tabId: tab.id,
+          traceId,
+          attempt,
+          durationMs: Date.now() - startedAt,
+        });
         if (attempt)
-          void recordPopupOpeningDiagnostic(
-            "delivery_recovered",
-            tab.id,
-            Date.now() - startedAt
-          );
+          recordRuntimeDebug("delivery_recovered", {
+            tabId: tab.id,
+            traceId,
+            durationMs: Date.now() - startedAt,
+          });
         return true;
       }
-      void recordPopupOpeningDiagnostic(
-        "delivery_rejected",
-        tab.id,
-        Date.now() - startedAt
-      );
+      recordRuntimeDebug("delivery_rejected", {
+        tabId: tab.id,
+        traceId,
+        durationMs: Date.now() - startedAt,
+      });
     } catch (error) {
       log("[Popup request failed]", tab.id, error);
-      void recordPopupOpeningDiagnostic(
-        "delivery_failed",
-        tab.id,
-        Date.now() - startedAt
-      );
+      recordRuntimeError("delivery_failed", error, {
+        tabId: tab.id,
+        traceId,
+        durationMs: Date.now() - startedAt,
+      });
     }
     // Never replay a timed-out operation while its original live host can finish.
-    if (!isCurrent() || (await probePopupHost(tab.id, target)) !== false)
+    if (
+      !isCurrent() ||
+      (await probePopupHost(tab.id, target, traceId)) !== false
+    )
       return false;
     if (attempt === 1 || !isCurrent()) return false;
-    void recordPopupOpeningDiagnostic(
-      "delivery_retry",
-      tab.id,
-      Date.now() - startedAt
-    );
+    recordRuntimeDebug("delivery_retry", {
+      tabId: tab.id,
+      traceId,
+      durationMs: Date.now() - startedAt,
+    });
   }
   return false;
 }
@@ -452,6 +521,10 @@ export async function deliverPopupRequest(
 export async function closeSwitcherInActiveTab() {
   const currentTab = await getActiveTab();
   if (currentTab?.id !== undefined) {
+    recordRuntimeDebug("close_received", {
+      tabId: currentTab.id,
+      reason: "settings_disconnect",
+    });
     await sendTabMessageAndGetResponse(
       currentTab.id,
       closePopup(),

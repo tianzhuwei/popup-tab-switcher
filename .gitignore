@@ -3,3 +3,6 @@ node_modules/
 build*/
 **/.DS_Store
 .eslintcache
+
+# Matching production source maps; kept locally, never installed as extension assets.
+debug-maps/

@@ -1,4 +1,5 @@
 import { log } from "../logging/logger";
+import { recordRuntimeError } from "../logging/runtime-debug";
 import { hasOwnProperty } from "./transport";
 
 type MessageSender = chrome.runtime.MessageSender;
@@ -74,6 +75,21 @@ export function handleMessage<
     };
     const respondWithError = (error: unknown) => {
       log("[Message handler failed]", message.type, error);
+      // Preserve safe provenance at the throwing side before transport wraps the error.
+      // Never inspect message payloads containing settings or credentials.
+      if (!message.type.startsWith("RuntimeDebug")) {
+        const identity = message as {
+          traceId?: string;
+          requestId?: string;
+          popupId?: string;
+        };
+        recordRuntimeError("handler_failed", error, {
+          traceId: identity.traceId || identity.requestId,
+          popupId: identity.popupId,
+          tabId: sender.tab?.id,
+          documentId: sender.documentId,
+        });
+      }
       respond({
         __popupTabSwitcherError:
           error instanceof Error ? error.message : String(error),

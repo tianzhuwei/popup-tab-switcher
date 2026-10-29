@@ -1,3 +1,5 @@
+import * as runtimeDebug from "../platform/logging/runtime-debug-contracts";
+import { createRuntimeDebugHandlers } from "../platform/logging/runtime-debug-store";
 import * as switcher from "../modules/switcher/contracts";
 import * as tabs from "../modules/tabs/contracts";
 import * as ranking from "../modules/ranking/contracts";
@@ -31,6 +33,7 @@ export const Message = {
   ...diagnostics.DiagnosticsMessage,
   ...learning.LearningMessage,
   ...statistics.StatisticsMessage,
+  ...runtimeDebug.RuntimeDebugMessage,
 };
 
 type IBackgroundMessages = switcher.ISwitcherMessages &
@@ -41,7 +44,8 @@ type IBackgroundMessages = switcher.ISwitcherMessages &
   activity.IActivityMessages &
   diagnostics.IDiagnosticsMessages &
   learning.ILearningMessages &
-  statistics.IStatisticsMessages;
+  statistics.IStatisticsMessages &
+  runtimeDebug.IRuntimeDebugMessages;
 type IBackgroundResponses = switcher.ISwitcherResponses &
   tabs.ITabsResponses &
   ranking.IRankingResponses &
@@ -50,33 +54,53 @@ type IBackgroundResponses = switcher.ISwitcherResponses &
   activity.IActivityResponses &
   diagnostics.IDiagnosticsResponses &
   learning.ILearningResponses &
-  statistics.IStatisticsResponses;
+  statistics.IStatisticsResponses &
+  runtimeDebug.IRuntimeDebugResponses;
 type IBackgroundHandlers = IHandlers<IBackgroundMessages, IBackgroundResponses>;
 
 export function createBackgroundMessageListener(
   handlers: Partial<IBackgroundHandlers>
 ) {
-  return handleMessage<IBackgroundMessages, IBackgroundResponses>(handlers, {
-    messageTypes: Object.values(Message),
-    quietTypes: [
-      Message.GetTabPreview,
-      Message.GetSmartRankingSettings,
-      Message.SetSmartRankingConfig,
-      Message.SetSmartRankingEnabled,
-      Message.TestSmartRankingConfig,
-      Message.SWITCH_TAB,
-      Message.BeginDecision,
-      Message.RecordDecision,
-      Message.ProbeDecision,
-      ...Object.values(diagnostics.DiagnosticsMessage),
-      ...Object.values(learning.LearningMessage),
-      ...Object.values(statistics.StatisticsMessage),
-    ],
-  });
+  const dispatch = handleMessage<IBackgroundMessages, IBackgroundResponses>(
+    handlers,
+    {
+      messageTypes: Object.values(Message),
+      quietTypes: [
+        Message.GetTabPreview,
+        Message.GetSmartRankingSettings,
+        Message.SetSmartRankingConfig,
+        Message.SetSmartRankingEnabled,
+        Message.TestSmartRankingConfig,
+        Message.SWITCH_TAB,
+        Message.BeginDecision,
+        Message.RecordDecision,
+        Message.ProbeDecision,
+        ...Object.values(diagnostics.DiagnosticsMessage),
+        ...Object.values(learning.LearningMessage),
+        ...Object.values(statistics.StatisticsMessage),
+        ...Object.values(runtimeDebug.RuntimeDebugMessage),
+      ],
+    }
+  );
+  return (
+    message: unknown,
+    sender: chrome.runtime.MessageSender,
+    sendResponse: (response?: unknown) => void
+  ) => {
+    if (
+      message &&
+      typeof message === "object" &&
+      (message as { type?: unknown }).type ===
+        runtimeDebug.RuntimeDebugMessage.RuntimeDebugStateChanged
+    )
+      return;
+    return dispatch(message, sender, sendResponse);
+  };
 }
 
 export function createBackgroundMessageHandlers(): Partial<IBackgroundHandlers> {
   return {
+    ...createRuntimeDebugHandlers(),
     ...tabHandlers,
     ...switcherHandlers,
     ...previewHandlers,

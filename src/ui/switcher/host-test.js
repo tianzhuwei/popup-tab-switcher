@@ -24,6 +24,7 @@ function createHostEnvironment() {
   let disposals = 0;
   let disconnections = 0;
   let nextId = 0;
+  let debugUsers = 0;
   class Element {
     attachShadow() {
       this.shadowRoot = {};
@@ -82,6 +83,15 @@ function createHostEnvironment() {
       if (name === "./popup") return { Popup: () => {} };
       if (name === "../../platform/uuid") return () => `test-${++nextId}`;
       if (name === "../../platform/logging/logger") return { log: () => {} };
+      if (name === "../../platform/logging/runtime-debug")
+        return {
+          initializeRuntimeDebug: () => {
+            debugUsers++;
+            return () => debugUsers--;
+          },
+          recordRuntimeDebug() {},
+          recordRuntimeError() {},
+        };
       throw new Error(`Unexpected dependency: ${name}`);
     },
   });
@@ -91,6 +101,7 @@ function createHostEnvironment() {
     observed,
     initialize: exports.initPopupTabSwitcher,
     counts: () => ({ renders, disposals, disconnections }),
+    debugUsers: () => debugUsers,
   };
 }
 
@@ -120,6 +131,7 @@ describe("Popup document attachment", () => {
     const first = env.root.children[0];
     env.initialize();
     assert.strictEqual(first.isConnected, false);
+    assert.strictEqual(env.debugUsers(), 1);
     assert.strictEqual(env.root.children.length, 1);
     assert.notStrictEqual(env.root.children[0], first);
     assert.deepStrictEqual(env.counts(), {
@@ -135,7 +147,9 @@ describe("Popup document attachment", () => {
     const host = env.root.children[0];
     host.remove();
     host.disconnectedCallback();
+    assert.strictEqual(env.debugUsers(), 0);
     env.root.append(host);
+    assert.strictEqual(env.debugUsers(), 1);
     assert.deepStrictEqual(env.counts(), {
       renders: 2,
       disposals: 1,

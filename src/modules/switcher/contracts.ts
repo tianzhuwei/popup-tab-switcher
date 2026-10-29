@@ -42,14 +42,18 @@ export enum SwitcherMessage {
   GET_MODEL = "GET_MODEL",
 }
 
-export function demoSettings() {
-  return { type: SwitcherMessage.DEMO_SETTINGS } as const;
+export function demoSettings(traceId?: string) {
+  return {
+    type: SwitcherMessage.DEMO_SETTINGS,
+    ...(traceId ? { traceId } : {}),
+  } as const;
 }
 
-export function selectTab(increment: number) {
+export function selectTab(increment: number, traceId?: string) {
   return {
     type: SwitcherMessage.SELECT_TAB,
     increment,
+    ...(traceId ? { traceId } : {}),
   } as const;
 }
 
@@ -79,8 +83,11 @@ export function showPopupFromGesture(
   } as const;
 }
 
-export function probePopup() {
-  return { type: SwitcherMessage.ProbePopup } as const;
+export function probePopup(traceId?: string) {
+  return {
+    type: SwitcherMessage.ProbePopup,
+    ...(traceId ? { traceId } : {}),
+  } as const;
 }
 
 export function getPageGestureSettings() {

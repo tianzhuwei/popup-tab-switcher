@@ -6,6 +6,7 @@ import {
   on,
   onCleanup,
   onMount,
+  untrack,
 } from "solid-js";
 import {
   notifyContentScriptStarted,
@@ -20,6 +21,15 @@ import type {
   PopupGesture,
 } from "../../modules/switcher/contracts";
 import { log } from "../../platform/logging/logger";
+import {
+  isRuntimeDebugEnabled,
+  recordRuntimeDebug,
+  recordRuntimeError,
+} from "../../platform/logging/runtime-debug";
+import type {
+  IRuntimeDebugFields,
+  RuntimeDebugEvent,
+} from "../../platform/logging/runtime-debug-contracts";
 import { createPopupStore } from "./popup-store";
 import { createTabCloseLayout } from "./tab-close-layout";
 import { createActionToolbar } from "./action-toolbar";
@@ -133,6 +143,7 @@ export function createPopupController(element: HTMLElement) {
     | { opening: IRankingOpening; reason: IPresentationRecord["reason"] }
     | undefined;
   let openingRequestFailed = false;
+  let debugTraceId: string | undefined;
 
   // Mouse hover state tracking
   let isMouseOverCard = false;
@@ -210,6 +221,7 @@ export function createPopupController(element: HTMLElement) {
   onMount(() => {
     log(`[start switcher]`);
     cleanUpListeners = setUpListeners();
+    debugPopup("content_started");
     pinchWindow.__popupTabSwitcherPinchPopup = pinchPopup;
     reducedMotion.addEventListener("change", onMotionPreferenceChange);
     notifyLifecycle(notifyContentScriptStarted);
@@ -218,6 +230,7 @@ export function createPopupController(element: HTMLElement) {
   onCleanup(() => {
     log(`[stop switcher]`);
     isDisposed = true;
+    debugPopup("content_stopped", { reason: "disposed" });
     tabContextMenu.close();
     if (pinchWindow.__popupTabSwitcherPinchPopup === pinchPopup)
       delete pinchWindow.__popupTabSwitcherPinchPopup;
@@ -332,6 +345,33 @@ export function createPopupController(element: HTMLElement) {
       // A replaced extension's isolated world can outlive its runtime context.
       log("[Popup lifecycle notification unavailable]", error);
     }
+  }
+
+  function debugPopup(
+    event: RuntimeDebugEvent,
+    fields: IRuntimeDebugFields = {}
+  ) {
+    if (!isRuntimeDebugEnabled()) return;
+    // Diagnostics must not add reactive dependencies or perform layout reads.
+    untrack(() =>
+      recordRuntimeDebug(event, {
+        traceId: debugTraceId,
+        popupId: openingSession.opening?.id,
+        generation: openingSession.generation,
+        isConnected: element.isConnected,
+        isOpen: store.isOpen,
+        isVisible: isVisible(),
+        isSettingsDemo,
+        isDisposed,
+        hasFocus: document.hasFocus(),
+        isHidden: document.hidden,
+        hasPointer: Boolean(mousePosition),
+        isGroupingBusy,
+        hasDeferredBlur,
+        gesturePending: Boolean(pinchWindow.__popupTabSwitcherPinchRequest),
+        ...fields,
+      })
+    );
   }
 
   function isPopupReady(): boolean {
@@ -493,6 +533,14 @@ export function createPopupController(element: HTMLElement) {
           : undefined;
       popupAnchor =
         store.settings.popupPosition === "mouse" ? openingPointer : undefined;
+      debugPopup("position_resolved", {
+        position: popupAnchor ? "mouse" : "center",
+        reason:
+          store.settings.popupPosition === "mouse" && !openingPointer
+            ? "no_pointer"
+            : "requested",
+        hasPointer: Boolean(openingPointer),
+      });
       actionsToolbar.reset(openingPointer);
       cardPosition = undefined;
       isHoverSelectionReady = !popupAnchor;
@@ -778,6 +826,7 @@ export function createPopupController(element: HTMLElement) {
 
   function hideOverlay() {
     element.style.display = "none";
+    debugPopup("popup_closed", { reason: "closed" });
     try {
       cancelPopupAnimation();
     } finally {
@@ -815,6 +864,16 @@ export function createPopupController(element: HTMLElement) {
     reason: IDecisionOutcome["reason"] = "unknown",
     outcome: "cancelled" | "interrupted" = "cancelled"
   ) {
+    debugPopup("close_received", {
+      reason:
+        reason === "blur" ||
+        reason === "hidden" ||
+        reason === "outside" ||
+        reason === "escape" ||
+        reason === "pagehide"
+          ? reason
+          : "requested",
+    });
     tabContextMenu.close();
     busyActionSources.clear();
     isGroupingBusy = false;
@@ -961,12 +1020,32 @@ export function createPopupController(element: HTMLElement) {
     increment?: number,
     gesturePoint?: IPopupPoint,
     gestureRequestId?: string,
-    gestureKind: PopupGesture = "pinch"
+    gestureKind: PopupGesture = "pinch",
+    traceId?: string
   ) {
-    if (!isPopupReady() || document.hidden) return Promise.resolve();
+    if (isRuntimeDebugEnabled()) debugTraceId = traceId || gestureRequestId;
+    const trigger = gesturePoint
+      ? gestureKind
+      : increment === undefined
+      ? "settings"
+      : "shortcut";
+    if (!isPopupReady() || document.hidden) {
+      debugPopup("request_ignored", {
+        reason: document.hidden ? "hidden" : "disposed",
+        trigger,
+      });
+      return Promise.resolve();
+    }
     tabContextMenu.close();
     const isGesture = gesturePoint !== undefined;
-    if (isGesture && store.isOpen) return Promise.resolve();
+    if (isGesture && store.isOpen) {
+      debugPopup("gesture_result", {
+        traceId: gestureRequestId,
+        trigger,
+        reason: "opened",
+      });
+      return Promise.resolve();
+    }
     if (increment !== undefined && store.isOpen && isGestureOpening) {
       // A real shortcut immediately resumes its usual modifier-release behavior.
       isGestureOpening = false;
@@ -992,14 +1071,36 @@ export function createPopupController(element: HTMLElement) {
     // Preserve every repeat in arrival order, rather than replacing earlier requests.
     const request = openingSession.enqueue(async () => {
       if (!isCurrent() || (isGesture && store.isOpen)) {
+        debugPopup("request_ignored", {
+          traceId: traceId || gestureRequestId,
+          popupId: opening.id,
+          trigger,
+          reason: "stale",
+        });
         return;
       }
       isSettingsDemo = increment === undefined && !isGesture;
       const wasOpen = store.isOpen;
+      debugPopup("model_requested", {
+        traceId: traceId || gestureRequestId,
+        popupId: opening.id,
+        trigger,
+      });
       const model = await syncStoreWithBackground(isCurrent, opening.id);
       if (!model || !isCurrent()) {
+        debugPopup("request_ignored", {
+          traceId: traceId || gestureRequestId,
+          popupId: opening.id,
+          trigger,
+          reason: model ? "stale" : "missing",
+        });
         return;
       }
+      debugPopup("model_ready", {
+        traceId: traceId || gestureRequestId,
+        popupId: opening.id,
+        trigger,
+      });
       openingRequestFailed = false;
       if (
         isGesture &&
@@ -1007,8 +1108,15 @@ export function createPopupController(element: HTMLElement) {
           ? model.settings.isHoldGestureEnabled
           : model.settings.isPinchGestureEnabled) ||
           !document.hasFocus())
-      )
+      ) {
+        debugPopup("gesture_result", {
+          traceId: gestureRequestId,
+          popupId: opening.id,
+          trigger,
+          reason: document.hasFocus() ? "disabled" : "blur",
+        });
         return;
+      }
       const wasGestureOpening = isGestureOpening;
       isGestureOpening = isGesture;
       if (gesturePoint) {
@@ -1043,13 +1151,23 @@ export function createPopupController(element: HTMLElement) {
       }
       if (!wasOpen) ignoreRankingLayoutScroll(opening);
       openPopup();
+      debugPopup("popup_opened", {
+        traceId: traceId || gestureRequestId,
+        popupId: opening.id,
+        trigger,
+      });
       if (!wasOpen && !isSettingsDemo) queuePresentation("initial");
       if (isGesture) clearMouseIdleTimeout();
       else if (wasGestureOpening && isMouseOverCard) resetMouseIdleTimeout();
       if (!wasOpen && !isSettingsDemo && model.rankingPending)
         requestRankingUpdate(opening);
     });
-    void request.catch(() => {
+    void request.catch((error) => {
+      recordRuntimeError("model_failed", error, {
+        traceId: traceId || gestureRequestId,
+        popupId: opening.id,
+        trigger,
+      });
       if (openingSession.opening === opening && !store.isOpen)
         openingRequestFailed = true;
     });
@@ -1094,6 +1212,7 @@ export function createPopupController(element: HTMLElement) {
     const nextBusy = busyActionSources.size > 0;
     if (isGroupingBusy === nextBusy) return;
     isGroupingBusy = nextBusy;
+    debugPopup("grouping_changed", { reason: "grouping" });
     clearMouseIdleTimeout();
     clearFocusLossTimeout();
     if (nextBusy) hasDeferredBlur = false;
@@ -1181,28 +1300,67 @@ export function createPopupController(element: HTMLElement) {
     window.addEventListener("pagehide", dismissInactivePopup);
 
     const disposeMessageListener = subscribePopupCommands({
-      probe: async () =>
-        isPopupReady() &&
-        (!store.isOpen || isPopupMounted(element, isVisible())),
-      demo: () => requestPopup(),
+      probe: async (traceId) => {
+        const ready =
+          isPopupReady() &&
+          (!store.isOpen || isPopupMounted(element, isVisible()));
+        debugPopup(ready ? "probe_ready" : "probe_unhealthy", {
+          traceId,
+          reason: ready ? "opened" : "not_mounted",
+        });
+        return ready;
+      },
+      demo: (traceId) => {
+        debugPopup("settings_preview_received", {
+          traceId,
+          trigger: "settings",
+        });
+        return requestPopup(undefined, undefined, undefined, "pinch", traceId);
+      },
       close: () => closePopup("unknown", "interrupted"),
-      select: async (increment) => {
-        await requestPopup(increment);
-        return (
-          isPopupReady() && store.isOpen && isPopupMounted(element, isVisible())
-        );
+      select: async (increment, traceId) => {
+        debugPopup("select_received", { traceId, trigger: "shortcut" });
+        await requestPopup(increment, undefined, undefined, "pinch", traceId);
+        const mounted =
+          isPopupReady() &&
+          store.isOpen &&
+          isPopupMounted(element, isVisible());
+        debugPopup(mounted ? "delivery_succeeded" : "delivery_rejected", {
+          traceId,
+          isMounted: mounted,
+          trigger: "shortcut",
+        });
+        return mounted;
       },
       showGesture: async (point, requestId, gestureKind) => {
+        debugPopup("gesture_received", {
+          traceId: requestId,
+          trigger: gestureKind,
+        });
         if (
           !isPopupReady() ||
           typeof requestId !== "string" ||
           pinchWindow.__popupTabSwitcherPinchRequest !== requestId
-        )
+        ) {
+          debugPopup("gesture_result", {
+            traceId: requestId,
+            trigger: gestureKind,
+            reason: "stale",
+          });
           return false;
+        }
         await requestPopup(undefined, point, requestId, gestureKind);
-        return (
-          isPopupReady() && store.isOpen && isPopupMounted(element, isVisible())
-        );
+        const mounted =
+          isPopupReady() &&
+          store.isOpen &&
+          isPopupMounted(element, isVisible());
+        debugPopup("gesture_result", {
+          traceId: requestId,
+          trigger: gestureKind,
+          isMounted: mounted,
+          reason: mounted ? "opened" : "not_mounted",
+        });
+        return mounted;
       },
     });
     const disposeDecisionProbe = subscribeDecisionProbe(() => ({
@@ -1341,6 +1499,9 @@ export function createPopupController(element: HTMLElement) {
   }
 
   function onVisibilityChange() {
+    debugPopup("visibility_changed", {
+      reason: document.hidden ? "hidden" : "visibility",
+    });
     clearMousePosition();
     if (document.hidden) dismissInactivePopup("hidden");
   }
@@ -1526,6 +1687,7 @@ export function createPopupController(element: HTMLElement) {
     if (event.target !== window) {
       return;
     }
+    debugPopup("window_blur", { reason: "blur" });
     clearMousePosition();
     const generation = openingSession.generation;
     // Let focus settle before distinguishing page loss from an iframe transfer.
@@ -1535,13 +1697,25 @@ export function createPopupController(element: HTMLElement) {
         generation !== openingSession.generation ||
         isSettingsDemo ||
         document.hasFocus()
-      )
+      ) {
+        debugPopup("close_ignored", {
+          reason: isDisposed
+            ? "disposed"
+            : generation !== openingSession.generation
+            ? "stale"
+            : isSettingsDemo
+            ? "settings"
+            : "focus",
+        });
         return;
+      }
       if (isGroupingBusy) {
         hasDeferredBlur = true;
+        debugPopup("close_deferred", { reason: "grouping" });
         return;
       }
       if (focusLossTimeout === undefined) dismissInactivePopup();
+      else debugPopup("close_deferred", { reason: "pending" });
     });
   }
 

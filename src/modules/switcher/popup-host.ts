@@ -2,7 +2,10 @@ import type { ITab } from "../tabs/contracts";
 import { log } from "../../platform/logging/logger";
 import { probePopup } from "./contracts";
 import { sendTabMessageAndGetResponse } from "../../platform/messaging/transport";
-import { recordPopupOpeningDiagnostic } from "./opening-diagnostics";
+import {
+  recordRuntimeDebug,
+  recordRuntimeError,
+} from "../../platform/logging/runtime-debug";
 
 export interface IPopupMessageTarget extends chrome.tabs.MessageSendOptions {
   documentId?: string;
@@ -13,21 +16,28 @@ const POPUP_PROBE_TIMEOUT = 1000;
 /** Missing and busy documents must stay distinct when recovering popup state. */
 export async function probePopupHost(
   tabId: number,
-  target: IPopupMessageTarget = { frameId: 0 }
+  target: IPopupMessageTarget = { frameId: 0 },
+  traceId?: string
 ): Promise<boolean | undefined> {
   const startedAt = Date.now();
   try {
     const response = await sendTabMessageAndGetResponse<boolean | undefined>(
       tabId,
-      probePopup(),
+      probePopup(traceId),
       target,
       POPUP_PROBE_TIMEOUT
     );
-    if (response === true) return true;
-    void recordPopupOpeningDiagnostic(
+    if (response === true) {
+      recordRuntimeDebug("probe_ready", {
+        tabId,
+        traceId,
+        durationMs: Date.now() - startedAt,
+      });
+      return true;
+    }
+    recordRuntimeDebug(
       response === false ? "probe_unhealthy" : "probe_uncertain",
-      tabId,
-      Date.now() - startedAt
+      { tabId, traceId, durationMs: Date.now() - startedAt }
     );
     return response === false ? false : undefined;
   } catch (error) {
@@ -37,18 +47,18 @@ export async function probePopupHost(
         error.message
       )
     ) {
-      void recordPopupOpeningDiagnostic(
-        "probe_missing",
+      recordRuntimeError("probe_missing", error, {
         tabId,
-        Date.now() - startedAt
-      );
+        traceId,
+        durationMs: Date.now() - startedAt,
+      });
       return false;
     }
-    void recordPopupOpeningDiagnostic(
-      "probe_uncertain",
+    recordRuntimeError("probe_uncertain", error, {
       tabId,
-      Date.now() - startedAt
-    );
+      traceId,
+      durationMs: Date.now() - startedAt,
+    });
     return undefined;
   }
 }
@@ -74,7 +84,8 @@ export class PopupHost {
     }
   }
 
-  startInitialization(tab: ITab): ITabInitialization {
+  startInitialization(tab: ITab, traceId?: string): ITabInitialization {
+    recordRuntimeDebug("injection_started", { tabId: tab.id, traceId });
     const startedAt = Date.now();
     let promiseResolve: (status: boolean) => void = () => {};
     const promise = new Promise<boolean>((resolve) => {
@@ -83,11 +94,11 @@ export class PopupHost {
     const tabSwitchingTimeoutMs = 400;
     const timeout = self.setTimeout(() => {
       log(`[tab initialization failed due to timeout]`, tab);
-      void recordPopupOpeningDiagnostic(
-        "injection_failed",
-        tab.id,
-        Date.now() - startedAt
-      );
+      recordRuntimeDebug("injection_failed", {
+        tabId: tab.id,
+        traceId,
+        durationMs: Date.now() - startedAt,
+      });
       result.resolver(false);
     }, tabSwitchingTimeoutMs);
     const result: ITabInitialization = {
@@ -105,11 +116,11 @@ export class PopupHost {
     this.tabInitializations.set(tab.id, result);
     const onInjectionError = (e: unknown) => {
       log(`[tab initialization failed due to executeScript()]`, tab, e);
-      void recordPopupOpeningDiagnostic(
-        "injection_failed",
-        tab.id,
-        Date.now() - startedAt
-      );
+      recordRuntimeError("injection_failed", e, {
+        tabId: tab.id,
+        traceId,
+        durationMs: Date.now() - startedAt,
+      });
       result.resolver(false);
     };
     try {

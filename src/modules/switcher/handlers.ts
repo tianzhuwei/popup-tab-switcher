@@ -10,6 +10,10 @@ import { checkTab } from "../tabs/check-tab";
 import { activateTab } from "../tabs/lifecycle";
 import isCodeExecutionForbidden from "../../platform/chrome/is-code-execution-forbidden";
 import { log } from "../../platform/logging/logger";
+import {
+  createRuntimeDebugTraceId,
+  recordRuntimeDebug,
+} from "../../platform/logging/runtime-debug";
 import { popupHost, probePopupHost } from "./popup-host";
 import { PINCH_GESTURE_ORIGINS } from "../../platform/chrome/gesture-permissions";
 import { demoSettings } from "./contracts";
@@ -89,6 +93,11 @@ export const switcherHandlers: Partial<
     sender
   ) => openGesturePopup(point, requestId, sender, gesture),
   [Message.DEMO_SETTINGS]: async () => {
+    const traceId = createRuntimeDebugTraceId();
+    recordRuntimeDebug("settings_preview_received", {
+      traceId,
+      trigger: "settings",
+    });
     const settings = await SettingsService.getSettings();
     const registry = await TabService.getTabRegistry();
     registry.setNumberOfTabsToShow(settings.numberOfTabsToShow);
@@ -107,20 +116,30 @@ export const switcherHandlers: Partial<
       return;
     }
     notifyPreviewPopupShown(active.id);
-    const delivered = await deliverPopupRequest(active, async (target) => {
-      await sendTabMessageAndGetResponse(
-        active.id,
-        demoSettings(),
-        target,
-        POPUP_MESSAGE_TIMEOUT
-      );
-      return (await probePopupHost(active.id, target)) === true;
-    });
+    const delivered = await deliverPopupRequest(
+      active,
+      async (target) => {
+        await sendTabMessageAndGetResponse(
+          active.id,
+          demoSettings(traceId),
+          target,
+          POPUP_MESSAGE_TIMEOUT
+        );
+        return (await probePopupHost(active.id, target, traceId)) === true;
+      },
+      { frameId: 0 },
+      traceId
+    );
     if (!delivered) {
       notifyPreviewPopupHidden(active.id);
     }
   },
   [Message.GET_MODEL]: async ({ popupId }, sender) => {
+    recordRuntimeDebug("model_requested", {
+      popupId,
+      tabId: sender.tab?.id,
+      documentId: sender.documentId,
+    });
     const ownerId = sender.frameId === 0 ? sender.tab?.id : undefined;
     const validPopupId =
       typeof popupId === "string" && popupId.length > 0 && popupId.length <= 128
@@ -173,6 +192,11 @@ export const switcherHandlers: Partial<
         snapshot.rankingFingerprint = getRankingFingerprint(input);
       }
     }
+    recordRuntimeDebug("model_ready", {
+      popupId,
+      tabId: ownerId,
+      documentId: sender.documentId,
+    });
     return {
       tabs: ranked.tabs as chrome.tabs.Tab[],
       tabVisitRanks,

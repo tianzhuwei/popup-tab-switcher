@@ -6,6 +6,11 @@ import {
 } from "../../modules/switcher/contracts";
 import { createPinchGesture } from "../../modules/switcher/pinch-gesture";
 import uuid from "../../platform/uuid";
+import {
+  initializeRuntimeDebug,
+  recordRuntimeDebug,
+  recordRuntimeError,
+} from "../../platform/logging/runtime-debug";
 import type {
   IPageGestureSettings,
   IPopupPoint,
@@ -34,6 +39,7 @@ const ZOOM_TARGETS = [
 ].join(",");
 
 export function initializePinchGesture(): void {
+  const disposeDebug = initializeRuntimeDebug("gesture");
   const pinchWindow = window as IPinchWindow;
   pinchWindow.__popupTabSwitcherPinchCleanup?.();
   const gesture = createPinchGesture();
@@ -69,7 +75,8 @@ export function initializePinchGesture(): void {
     window.addEventListener("pageshow", onPageShow);
     document.addEventListener("visibilitychange", onVisibilityChange);
     syncState();
-  } catch {
+  } catch (error) {
+    recordRuntimeError("handler_failed", error, { reason: "failed" });
     dispose();
   }
 
@@ -91,9 +98,13 @@ export function initializePinchGesture(): void {
           throw new Error("Page gesture settings are unavailable");
         }
         setGestureSettings(value);
+        recordRuntimeDebug("gesture_settings", {
+          reason: enabled ? "enabled" : "disabled",
+        });
         publishReady();
       } catch (error) {
         if (disposed || revision !== settingsRevision) return;
+        recordRuntimeError("handler_failed", error, { reason: "settings" });
         if (isInvalidated(error)) {
           dispose();
         } else if (canRetry) {
@@ -123,7 +134,15 @@ export function initializePinchGesture(): void {
     }
   }
 
-  function onResume(): void {
+  function onResume(event?: Event): void {
+    recordRuntimeDebug(
+      event?.type === "focus" ? "window_focus" : "visibility_changed",
+      {
+        hasFocus: document.hasFocus(),
+        isHidden: document.hidden,
+        gesturePending: Boolean(pinchWindow.__popupTabSwitcherPinchRequest),
+      }
+    );
     reset();
     delete pinchWindow.__popupTabSwitcherPinchRequest;
     if (document.hidden || disposed) return;
@@ -217,6 +236,11 @@ export function initializePinchGesture(): void {
   }
 
   function onBlur(): void {
+    recordRuntimeDebug("window_blur", {
+      hasFocus: document.hasFocus(),
+      isHidden: document.hidden,
+      gesturePending: Boolean(pinchWindow.__popupTabSwitcherPinchRequest),
+    });
     reset();
     delete pinchWindow.__popupTabSwitcherPinchRequest;
   }
@@ -300,6 +324,12 @@ export function initializePinchGesture(): void {
     if (disposed || pinchWindow.__popupTabSwitcherPinchRequest)
       return { cancel: () => {}, done: Promise.resolve(false) };
     const requestId = uuid();
+    recordRuntimeDebug("gesture_requested", {
+      traceId: requestId,
+      trigger: kind,
+      hasFocus: document.hasFocus(),
+      isHidden: document.hidden,
+    });
     pinchWindow.__popupTabSwitcherPinchRequest = requestId;
     const cancel = () => {
       if (pinchWindow.__popupTabSwitcherPinchRequest === requestId)
@@ -307,6 +337,11 @@ export function initializePinchGesture(): void {
     };
     const done = openPopupFromGesture(point, requestId, kind)
       .catch((error) => {
+        recordRuntimeError("gesture_result", error, {
+          traceId: requestId,
+          trigger: kind,
+          reason: "failed",
+        });
         if (isInvalidated(error)) dispose();
         return false;
       })
@@ -345,6 +380,11 @@ export function initializePinchGesture(): void {
   function dispose(): void {
     if (disposed) return;
     disposed = true;
+    recordRuntimeDebug("content_stopped", {
+      isDisposed: true,
+      reason: "disposed",
+    });
+    disposeDebug();
     needsStateRefresh = false;
     resolveReady(false);
     clearRetryTimeout();

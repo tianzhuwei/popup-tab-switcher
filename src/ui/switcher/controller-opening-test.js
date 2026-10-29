@@ -14,4 +14,17 @@ describe("Controller tab-return integration", () => {
       { cwd: projectRoot, timeout: 15000, stdio: "pipe" }
     );
   }).timeout(16000);
+
+  it("preserves tab-return behavior with Debug enabled and correlates safe traces", () => {
+    const projectRoot = path.resolve(__dirname, "../../..");
+    execFileSync(
+      process.execPath,
+      [
+        path.join(__dirname, "test-fixtures/controller-opening.cjs"),
+        projectRoot,
+        "debug",
+      ],
+      { cwd: projectRoot, timeout: 15000, stdio: "pipe" }
+    );
+  }).timeout(16000);
 });

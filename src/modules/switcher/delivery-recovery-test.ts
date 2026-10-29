@@ -10,8 +10,6 @@ import {
   popupDocumentRevisions,
   invalidatePopupOnUpdate,
 } from "./service";
-import { recordPopupOpeningDiagnostic } from "./opening-diagnostics";
-import type { PopupOpeningStage } from "./opening-diagnostics";
 
 describe("Bounded popup delivery recovery", () => {
   const tab = {
@@ -25,6 +23,7 @@ describe("Bounded popup delivery recovery", () => {
   let probes: (boolean | undefined | Error)[];
   let injections: number;
   let sends: number;
+  let previousLookups: number;
   let selectionReply: unknown;
   let beforeInjection: () => void;
   let saved: Record<string, unknown>;
@@ -39,7 +38,7 @@ describe("Bounded popup delivery recovery", () => {
       previews.notifyPreviewPopupHidden,
     ];
     probes = [];
-    injections = sends = 0;
+    injections = sends = previousLookups = 0;
     selectionReply = true;
     beforeInjection = () => {};
     saved = {};
@@ -93,7 +92,12 @@ describe("Bounded popup delivery recovery", () => {
       },
     });
     Object.assign(TabService, {
-      getTabRegistry: async () => ({ getPreviouslyActive: () => undefined }),
+      getTabRegistry: async () => ({
+        getPreviouslyActive: () => {
+          previousLookups++;
+          return undefined;
+        },
+      }),
     });
     Object.assign(previews, {
       notifyPreviewPopupShown: () => {},
@@ -102,7 +106,6 @@ describe("Bounded popup delivery recovery", () => {
   });
 
   afterEach(async () => {
-    await recordPopupOpeningDiagnostic("invalid" as PopupOpeningStage);
     popupDocumentRevisions.delete(tab.id);
     popupHost.tabInitializations.delete(tab.id);
     Object.assign(TabService, { getTabRegistry: originals[0] });
@@ -142,12 +145,6 @@ describe("Bounded popup delivery recovery", () => {
     );
     assert.strictEqual(injections, 1);
     assert.strictEqual(delivered, 1);
-    await recordPopupOpeningDiagnostic("invalid" as PopupOpeningStage);
-    const stages = (saved.popupOpeningDiagnostics as { stage: string }[]).map(
-      ({ stage }) => stage
-    );
-    assert(stages.includes("probe_uncertain"));
-    assert(stages.includes("initialization_ready"));
   });
 
   it("does not loop when the reinjected host stays uncertain", async () => {
@@ -224,13 +221,9 @@ describe("Bounded popup delivery recovery", () => {
       probes = [true, true];
       selectionReply = reply;
       await handleCommand(Command.NEXT);
-      await recordPopupOpeningDiagnostic("invalid" as PopupOpeningStage);
-      const stages = (saved.popupOpeningDiagnostics as { stage: string }[]).map(
-        ({ stage }) => stage
-      );
-      assert(stages.includes("delivery_rejected"));
     }
     assert.strictEqual(sends, 2);
+    assert.strictEqual(previousLookups, 2);
     assert.strictEqual(injections, 0);
   });
 
@@ -238,7 +231,6 @@ describe("Bounded popup delivery recovery", () => {
     probes = [true];
     selectionReply = true;
     await handleCommand(Command.NEXT);
-    await recordPopupOpeningDiagnostic("invalid" as PopupOpeningStage);
     assert.deepStrictEqual(saved, {});
     assert.strictEqual(sends, 1);
   });

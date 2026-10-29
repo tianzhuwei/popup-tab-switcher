@@ -7,6 +7,7 @@ import type {
 } from "../../modules/switcher/contracts";
 import { PINCH_GESTURE_ORIGINS } from "../../platform/chrome/gesture-permissions";
 import { ActivityMessage } from "../../modules/activity/trace-contracts";
+import { RuntimeDebugMessage } from "../../platform/logging/runtime-debug-contracts";
 import { handleMessage } from "../../platform/messaging/dispatcher";
 import {
   sendMessage,
@@ -49,10 +50,10 @@ export function requestPinchPermission(callback: PermissionCallback): void {
 }
 
 interface IPopupCommands {
-  probe: () => Promise<boolean>;
-  demo: () => void | Promise<void>;
+  probe: (traceId?: string) => Promise<boolean>;
+  demo: (traceId?: string) => void | Promise<void>;
   close: () => void;
-  select: (increment: number) => Promise<boolean>;
+  select: (increment: number, traceId?: string) => Promise<boolean>;
   showGesture: (
     point: IPopupPoint,
     requestId: string,
@@ -66,13 +67,15 @@ export function subscribePopupCommands(commands: IPopupCommands) {
     messages.ISwitcherResponses
   >(
     {
-      [messages.SwitcherMessage.ProbePopup]: commands.probe,
-      [messages.SwitcherMessage.DEMO_SETTINGS]: commands.demo,
+      [messages.SwitcherMessage.ProbePopup]: ({ traceId }) =>
+        commands.probe(traceId),
+      [messages.SwitcherMessage.DEMO_SETTINGS]: ({ traceId }) =>
+        commands.demo(traceId),
       [messages.SwitcherMessage.CLOSE_POPUP]: commands.close,
       // The lightweight gesture script handles the same notification.
       [messages.SwitcherMessage.SetPageGestureSettings]: () => {},
-      [messages.SwitcherMessage.SELECT_TAB]: ({ increment }) =>
-        commands.select(increment),
+      [messages.SwitcherMessage.SELECT_TAB]: ({ increment, traceId }) =>
+        commands.select(increment, traceId),
       [messages.SwitcherMessage.ShowPopupFromGesture]: ({
         point,
         requestId,
@@ -85,7 +88,10 @@ export function subscribePopupCommands(commands: IPopupCommands) {
     if (
       message &&
       typeof message === "object" &&
-      (message as { type?: unknown }).type === ActivityMessage.ProbeDecision
+      [
+        ActivityMessage.ProbeDecision as string,
+        RuntimeDebugMessage.RuntimeDebugStateChanged,
+      ].includes((message as { type?: string }).type || "")
     )
       return;
     return dispatch(message, sender, respond);

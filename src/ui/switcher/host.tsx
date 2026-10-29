@@ -2,6 +2,11 @@ import { render } from "solid-js/web";
 import { Popup } from "./popup";
 import uuid from "../../platform/uuid";
 import { log } from "../../platform/logging/logger";
+import {
+  initializeRuntimeDebug,
+  recordRuntimeDebug,
+  recordRuntimeError,
+} from "../../platform/logging/runtime-debug";
 
 class PopupTabSwitcherElement extends HTMLElement {
   shadowRoot: ShadowRoot;
@@ -10,6 +15,7 @@ class PopupTabSwitcherElement extends HTMLElement {
    * Removes the SolidJS element from the DOM.
    */
   private disposeRoot: (() => void) | undefined;
+  private disposeDebug: (() => void) | undefined;
 
   /**
    * Stops listening to the disconnection of the element from the DOM.
@@ -26,12 +32,18 @@ class PopupTabSwitcherElement extends HTMLElement {
    */
   disconnectedCallback() {
     log("[disconnectedCallback]");
+    recordRuntimeDebug("host_disconnected", {
+      isConnected: this.isConnected,
+      reason: "disconnect",
+    });
     const disposeDisconnectionListener = this.disposeDisconnectionListener;
     const disposeRoot = this.disposeRoot;
     this.disposeDisconnectionListener = undefined;
     this.disposeRoot = undefined;
     disposeDisconnectionListener?.();
     disposeRoot?.();
+    this.disposeDebug?.();
+    this.disposeDebug = undefined;
   }
 
   /**
@@ -44,10 +56,20 @@ class PopupTabSwitcherElement extends HTMLElement {
     } catch {
       return;
     }
+    this.disposeDebug = initializeRuntimeDebug("content");
+    recordRuntimeDebug("host_connected", { isConnected: this.isConnected });
     this.disposeDisconnectionListener = this.initDisconnectionListener();
     // We can't render instantly in the constructor because the custom element
     // should not have properties before it is created.
-    this.disposeRoot = render(() => <Popup element={this} />, this.shadowRoot);
+    try {
+      this.disposeRoot = render(
+        () => <Popup element={this} />,
+        this.shadowRoot
+      );
+    } catch (error) {
+      recordRuntimeError("handler_failed", error, { reason: "failed" });
+      throw error;
+    }
   }
 
   /**
@@ -83,6 +105,7 @@ export function initPopupTabSwitcher(): void {
   const id = "popup-tab-switcher";
   const existingEl = document.getElementById(id);
   if (existingEl) {
+    recordRuntimeDebug("host_replaced", { reason: "replacement" });
     existingEl.remove();
   }
   // NOTE:

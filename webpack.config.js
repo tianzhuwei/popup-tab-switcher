@@ -64,6 +64,7 @@ const conf = {
           {
             loader: "css-loader",
             options: {
+              sourceMap: false,
               modules: {
                 localIdentName: "[local]__[hash:base64:5]",
               },
@@ -73,6 +74,7 @@ const conf = {
           {
             loader: "sass-loader",
             options: {
+              sourceMap: false,
               sassOptions: {
                 includePaths: [nodeModulesDir, stylesDir],
               },
@@ -88,6 +90,7 @@ const conf = {
           {
             loader: "sass-loader",
             options: {
+              sourceMap: false,
               sassOptions: {
                 includePaths: [stylesDir],
               },
@@ -104,6 +107,8 @@ const conf = {
 };
 
 module.exports = (env) => {
+  // Optional local debugging artifact. Hidden maps add no browser fetch or runtime cost.
+  conf.devtool = env.debugMaps ? "hidden-source-map" : false;
   const copyWebpackPluginOptions = {
     patterns: [
       {

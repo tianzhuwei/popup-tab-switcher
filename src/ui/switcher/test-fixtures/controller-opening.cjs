@@ -19,6 +19,8 @@ Module._load = function (id, parent, isMain) {
 require(path + "/node_modules/ts-node/register");
 const assert = require("assert");
 const listeners = new Set();
+const debugEnabled = process.argv[3] === "debug";
+const debugRecords = [];
 const win = new EventTarget();
 const doc = new EventTarget();
 Object.assign(win, {
@@ -95,6 +97,23 @@ global.chrome = {
     },
     sendMessage: (m, cb) => {
       let response;
+      if (m.type === "GetRuntimeDebugState") {
+        queueMicrotask(() =>
+          cb({
+            ok: true,
+            value: {
+              enabled: debugEnabled,
+              epoch: "11111111-2222-4333-8444-555555555555",
+            },
+          })
+        );
+        return;
+      }
+      if (m.type === "AppendRuntimeDebug") {
+        debugRecords.push(...m.records);
+        cb?.({ ok: true, value: true });
+        return;
+      }
       if (m.type === "GET_MODEL") {
         if (failModel) throw Error("synthetic model failure");
         response = model;
@@ -113,6 +132,9 @@ global.chrome = {
 };
 const { defaultSettings } = require(path + "/src/modules/settings/config");
 const { createPopupController } = require(path + "/src/ui/switcher/controller");
+const { initializeRuntimeDebug } = require(path +
+  "/src/platform/logging/runtime-debug");
+const disposeDebug = initializeRuntimeDebug("content");
 const { createRoot } = require("" +
   path +
   "/node_modules/solid-js/dist/solid.cjs");
@@ -171,6 +193,34 @@ function hide() {
 (async () => {
   await flush();
   assert.equal(await send({ type: "ProbePopup" }), true);
+  if (debugEnabled) {
+    const traceId = "11111111-1111-4111-8111-111111111111";
+    assert.equal(
+      await send({ type: "SELECT_TAB", increment: 1, traceId }),
+      true
+    );
+    await new Promise((resolve) => setTimeout(resolve, 130));
+    const received = debugRecords.find(
+      (record) =>
+        record.event === "select_received" && record.traceId === traceId
+    );
+    const ready = debugRecords.find(
+      (record) => record.event === "model_ready" && record.traceId === traceId
+    );
+    assert.ok(received && ready && ready.popupId);
+    assert.ok(
+      debugRecords.some(
+        (record) =>
+          record.event === "position_resolved" &&
+          record.position === "center" &&
+          record.hasPointer === false
+      )
+    );
+    hide();
+    await flush();
+    show();
+    await flush();
+  }
   for (const enhanced of [false, true]) {
     model.settings.isVisualEffectsEnabled = enhanced;
     for (let i = 0; i < 10; i++) {
@@ -254,6 +304,29 @@ function hide() {
   await flush();
   assert.equal(await send({ type: "SELECT_TAB", increment: 1 }), true);
   dispose();
+  if (debugEnabled) {
+    await new Promise((resolve) => setTimeout(resolve, 530));
+    assert.ok(
+      debugRecords.some(
+        (record) => record.event === "model_failed" && record.error
+      )
+    );
+    assert.ok(
+      debugRecords.some(
+        (record) =>
+          record.event === "window_blur" ||
+          record.event === "visibility_changed"
+      )
+    );
+    assert.ok(
+      debugRecords.every((record) => !("x" in record) && !("y" in record))
+    );
+    assert.equal(
+      JSON.stringify(debugRecords).includes("synthetic model failure"),
+      false
+    );
+  } else assert.equal(debugRecords.length, 0);
+  disposeDebug();
   assert.equal(listeners.size, 0);
   console.log(
     "PASS: repeated tab returns and actual mounted-popup acknowledgements. Synthetic DOM, real Solid controller/store; no browser."

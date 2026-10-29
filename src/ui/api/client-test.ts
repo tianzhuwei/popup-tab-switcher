@@ -261,13 +261,15 @@ describe("Feature API compatibility", () => {
     const other: MessageListener = () => {};
     messageListeners.add(other);
     let increment = 0;
+    let receivedTrace: string | undefined;
     let opened = true;
     const disposeCommands = switcher.subscribePopupCommands({
       probe: async () => true,
       demo: () => {},
       close: () => {},
-      select: async (value) => {
+      select: async (value, traceId) => {
         increment = value;
+        receivedTrace = traceId;
         return opened;
       },
       showGesture: async () => false,
@@ -277,10 +279,22 @@ describe("Feature API compatibility", () => {
     )!;
     const select = () =>
       new Promise((resolve) =>
-        command({ type: "SELECT_TAB", increment: 2 }, {}, resolve)
+        command(
+          { type: "SELECT_TAB", increment: 2, traceId: "debug-trace" },
+          {},
+          resolve
+        )
       );
     assert.strictEqual(await select(), true);
     assert.strictEqual(increment, 2);
+    assert.strictEqual(receivedTrace, "debug-trace");
+    // The dedicated debug listener owns state broadcasts; popup dispatch stays quiet.
+    assert.strictEqual(
+      command({ type: "RuntimeDebugStateChanged", enabled: true }, {}, () => {
+        throw new Error("Unexpected popup reply");
+      }),
+      undefined
+    );
     opened = false;
     assert.strictEqual(await select(), false);
     let changes = 0;

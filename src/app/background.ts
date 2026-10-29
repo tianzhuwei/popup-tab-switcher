@@ -4,6 +4,11 @@ import {
   createBackgroundMessageListener,
 } from "./message-handlers";
 import { log } from "../platform/logging/logger";
+import {
+  recordRuntimeDebug,
+  recordRuntimeError,
+} from "../platform/logging/runtime-debug";
+import { initializeRuntimeDebugBackground } from "../platform/logging/runtime-debug-store";
 import { SettingsService } from "../modules/settings/service";
 import { TabService } from "../modules/tabs/service";
 import { clearWebsiteGroupingWindow } from "../modules/tabs/grouping";
@@ -47,6 +52,8 @@ import {
 type IPort = chrome.runtime.Port;
 const CLOSE_TAB_MENU_ID = "close-current-tab";
 
+initializeRuntimeDebugBackground();
+
 initActivityCollection({
   recover: async (context) => {
     await Promise.all([
@@ -85,12 +92,18 @@ function initListeners() {
    */
   chrome.tabs.onCreated.addListener(handleTabCreation);
   chrome.windows.onFocusChanged.addListener(handleWindowActivation);
+  chrome.windows.onFocusChanged.addListener((windowId) =>
+    recordRuntimeDebug("window_focus_changed", { windowId })
+  );
   chrome.windows.onRemoved.addListener((windowId) => {
     void clearWebsiteGroupingWindow(windowId).catch((error) =>
       log("[Closed window grouping cleanup failed]", error)
     );
   });
   chrome.tabs.onActivated.addListener(handleTabActivation);
+  chrome.tabs.onActivated.addListener(({ tabId, windowId }) =>
+    recordRuntimeDebug("tab_activated", { tabId, windowId })
+  );
   chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
     invalidatePopupOnUpdate(tabId, changeInfo);
     return handleTabUpdate(tabId, changeInfo, tab);
@@ -113,9 +126,10 @@ function initListeners() {
   });
   chrome.runtime.onConnect.addListener(handleConnection);
   chrome.commands.onCommand.addListener((command) => {
-    void handleCommand(command).catch((error) =>
-      log("[Tab switcher command failed]", error)
-    );
+    void handleCommand(command).catch((error) => {
+      log("[Tab switcher command failed]", error);
+      recordRuntimeError("delivery_failed", error);
+    });
   });
   chrome.runtime.onMessage.addListener(
     createBackgroundMessageListener(createBackgroundMessageHandlers())
@@ -192,6 +206,10 @@ async function removeLegacyBlankCloseGesture(): Promise<void> {
 
 function handleConnection(port: IPort) {
   if (Port.POPUP_SCRIPT === port.name) {
+    recordRuntimeDebug("settings_connected");
+    port.onDisconnect.addListener(() => {
+      recordRuntimeDebug("settings_disconnected");
+    });
     port.onDisconnect.addListener(closeSwitcherInActiveTab);
   }
 }

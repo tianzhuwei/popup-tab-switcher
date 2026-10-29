@@ -3,6 +3,7 @@ import { For, Show, render } from "solid-js/web";
 import styles from "./diagnostics.module.scss";
 import { DiagnosticDetail } from "./diagnostic-detail";
 import { LearningControls } from "./learning-controls";
+import { RuntimeDebugControls } from "./runtime-debug-controls";
 import { formatBytes, formatDate } from "./detail-model";
 import {
   clearLearningData,
@@ -460,6 +461,8 @@ function DiagnosticsPage() {
           Refresh to load changes; this page does not poll.
         </p>
       </section>
+
+      <RuntimeDebugControls />
 
       <LearningControls
         dataEpoch={epoch()}
