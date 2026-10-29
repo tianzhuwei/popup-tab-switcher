@@ -1,15 +1,15 @@
 # 架构与数据改造实施进度
 
-更新时间：2026-10-26。设计依据：[架构与数据契约](architecture-and-data-contracts.md)；产品研究：[idea.md](../idea.md)。
+更新时间：2026-10-29。设计依据：[架构与数据契约](architecture-and-data-contracts.md)；产品研究：[idea.md](../idea.md)。
 
 ## 当前状态
 
 - **历史稳定点**：`stable/20261021.1` → `bf002b2a21eee97e96415bcc8a9977956683b344`，版本 `20261021.1`；标签保持不变。
-- **当前阶段**：S7.2 修复浮窗偶发残留的关闭兜底、请求等待和分组动作所有权问题；20261026.4 已编译、安装并提交，待用户手动验收。S6 侧栏效果已认可，S7／S7.1 的稳定性反馈由本批跟踪，其他待验收状态不变。
+- **当前阶段**：S7.3 统一 Chrome／Brave 的快捷键与工具栏行为，仅保留一个激活扩展入口；20261029.1 已编译、安装并提交，待用户手动验收。S7.2 的偶发残留修复继续待真实使用确认，未用本次代码检查替代浏览器验收。
 - **当前工作区**：主目录使用任务分支 `feat/local-history-learning`，起点为 master 的 `45fc328`。原开发 worktree 与旧构建目录保持删除；历史稳定标签、master 和 `refactor/architecture` 引用未移动，没有推送远程。
-- **最近代码提交**：S7.2 为 `cc8e768088dba8dbbab0e165731740d1736857c5`（浮窗异常退出与异步恢复），版本 **20261026.4**。
-- **源码与当前安装**：源码、已验证 production 产物与原 `/Applications/01-CrhomeExtension/TabPop` 安装均为 **20261026.4**。25 个文件 SHA-256 全部匹配；相比 20261026.3 仅替换 content.js 与 manifest.json，其余 23 文件不变。manifest 除版本外保持，ID、权限、快捷键、Key 与配置保留。未操作 Chrome，待用户手动刷新。
-- **本批代码验证（S7.2）**：源码／测试类型、56 项针对性合成测试、production 编译、七入口语法、8 个 HTML 资源引用、源码格式／diff 及安装哈希核对通过。覆盖动画不完成／取消／过期、请求超时与迟到响应、分组关闭重开及 busy 所有权；未发现已确认的同步渲染死循环，未复现用户实际故障。原视觉、分组算法、后台、模型和配置保持；未运行完整／压力测试，未操作浏览器或访问真实浏览数据、Key、模型。
+- **最近代码提交**：S7.3 为 `2f20abca5d0aae1cfad4a0f33becce4064b7cc81`（统一单一 action 快捷键），版本 **20261029.1**。
+- **源码与当前安装**：源码、已验证 production 产物与原 `/Applications/01-CrhomeExtension/TabPop` 安装均为 **20261029.1**。25 个文件 SHA-256 全部匹配；相比 20261026.4 更新 background.js、settings/index.js、options/index.js、diagnostics/index.js 与 manifest.json，其余 20 文件不变。后三个页面 bundle 的变化来自共享命令常量／检查及压缩变量变化，未修改页面外观。保留原 ID、权限、身份 key 和 API Key／配置；按用户确认改变工具栏入口及快捷键声明。
+- **本批代码验证（S7.3）**：源码／测试 TypeScript、15 项针对性合成测试、production 编译、七入口语法、8 个 HTML 资源引用、格式／diff 及安装哈希核对通过。验证唯一 action 进入原 SELECT_TAB 路径、旧命令被忽略、快捷键按名称判断、既有手势与内容宿主恢复；未运行完整／压力测试，未操作 Chrome／Brave、真实浏览数据、Key 或模型。
 
 本节是**当前版本、代码提交与人工验收状态的统一记录**；下方批次是当时的执行证据。其他文档通过链接引用本节，不再分别维护一份“当前交付版本”。[README](../README.md) 负责使用与开发入口，[架构与数据契约](architecture-and-data-contracts.md) 负责现行模块和数据边界，[idea.md](../idea.md) 保留研究假设，[E1 使用说明](ranking-evaluation.md) 负责导出步骤、离线命令与指标限制。历史方案与尚未实施的实验不作为当前功能承诺。
 
@@ -50,6 +50,7 @@
 | S7 | 单标签右键操作 | 开发完成待验收 | 右键不激活、复制／加入或移出组／新窗口、目标窗口分组选项及浅暗菜单 | a17aadb；20261026.2，44 项针对性测试通过，已更新原 TabPop |
 | S7.1 | 自动二级菜单与已有窗口 | 开发完成待验收 | 分组／窗口悬停展开、透明间隙、同模式窗口列表与精确目标移动 | daf7288；20261026.3，54 项针对性测试通过，已更新原 TabPop |
 | S7.2 | 浮窗关闭与异步恢复 | 开发完成待验收 | 动画兜底、请求期限、关闭释放、迟到回调隔离、busy 来源分离 | cc8e768；20261026.4，56 项针对性测试通过，已更新原 TabPop |
+| S7.3 | 单一快捷键与 Brave 呼出 | 开发完成待验收 | 唯一 action、Option+Space、工具栏呼出、右键 Options 设置入口 | 2f20abc；20261029.1，15 项针对性测试通过，已更新原 TabPop |
 | G2  | 基础设施合入与工作区清理 | 已完成         | master 快进合入 16 个提交；移除开发 worktree；原路径调试产物与稳定标签保留           | 合入 43bc385；类型与文件哈希核对通过，未操作 Chrome   |
 | G3  | 调试产物清理             | 已完成         | 用户确认已移除调试扩展；删除原开发目录和主目录旧 build-dev，共 40 个生成文件       | 稳定安装与其余旧构建哈希不变，未操作 Chrome          |
 | G4  | 主版本重新编译交付       | 开发完成待验收 | 20261022.5 production 构建；原稳定身份与路径保留；22 个部署文件哈希匹配             | bfe2817；未单独登记验收，交付已由 G5 替代           |
@@ -678,3 +679,13 @@ Chrome 手动验收：待用户／用户反馈／已通过
 - 56 项针对性测试通过，其中新增 7 项侧栏动作所有权、4 项退出完成与 3 项 API 等待上限测试；其余覆盖消息传输、菜单所有权／右键、原 API 和分组生命周期。源码／测试 TypeScript、格式／diff、production 编译、七入口语法和 8 个 HTML 引用通过；未运行大量测试或真实 Chrome，实际是否解决用户事件仍待人工验证。
 - 代码提交 `cc8e768088dba8dbbab0e165731740d1736857c5`。验证产物 `/private/tmp/tabpop-popup-recovery-20261026.4.m103ukyg/extension` 已直接更新原 TabPop；25 文件哈希一致，仅 content.js 与 manifest.json 改变，其他 23 文件逐字节保持。原扩展 ID `meonejnmljcnoodabklmloagmnmcmlam`、权限、快捷键、保存的 Key／配置均保留；未操作 Chrome、模型、浏览数据、合并或推送。
 - [ ] 用户重载 20261026.4，验证两个分组入口及普通切换后可正常关闭，动作尚在等待时关闭并重开不受旧回复影响，原动效／菜单／浅暗模式保持。若再次卡住，记录网页是否仍可滚动／点击、Escape（菜单打开时先退出菜单）是否有效，以及页面控制台的 `[Popup Tab Switcher]` 告警，以区分界面残留和网页渲染进程阻塞。
+
+## S7.3：Brave 快捷键与单一呼出入口（2026-10-29，开发完成待验收）
+
+- 用户反馈在 Brave 触发快捷键会打开快捷设置，要求三个入口只留一个，macOS 默认 Option+Space。代码与 Chrome 官方文档表明：原 manifest 的 next／previous 外，浏览器会为 action 增加「激活扩展」命令；default_popup 使该命令打开快捷设置而不进入 commands.onCommand。没有操作 Brave 或读取其实际快捷键配置，因此未宣称复现用户的具体绑定。
+- 解释浏览器自带入口不能在保留原工具栏弹出设置行为的同时隐藏后，用户明确选择「Prioritize exactly one entry; toolbar behavior may change」。最终不是保留一个切换命令加一个未分配 action，而是只声明 `_execute_action`，删除 next／previous 和 action.default_popup；工具栏点击与快捷键都经 action.onClicked → 原 handleCommand／SELECT_TAB 呼出或继续选择。设置由右键扩展图标 → Options 或扩展管理页「选项」进入；原快捷设置页面实现与兼容资源暂留，没有无关删除或重做 UI。
+- macOS suggested_key 为 Alt+Space（Option+Space）；其他平台保留 Alt+Y，避免把 macOS 需求直接套为其他系统的窗口菜单键。普通 Space 确认、方向键、修饰键释放、手势及排序保持。保留原扩展身份与已保存配置，不读取或重置 API Key。浏览器已保存的用户自定义快捷键或系统冲突不会被 manifest 强制覆盖，需要用户在对应浏览器快捷键页手动核对唯一入口。
+- 原 areShortcutsSet 以总数等于命令数判断，容易受额外或残留命令影响；现在精确检查唯一 action 名称及非空绑定。旧 next／previous 和未知命令在读取标签前忽略。action 事件的异常沿用本地 debug logger 处理，不新增持久日志或权限。
+- 15 项针对性测试与源码／测试 TypeScript、production、七 JS 入口语法、8 个 HTML 资源、格式／diff、唯一命令与 manifest 身份核对通过。早期测试断言误写消息名 SelectTab，已改为原协议 SELECT_TAB 并重跑全部本批测试通过；未修改 wire 协议。未运行完整／压力测试，不操作浏览器或访问真实用户数据。
+- 代码提交 `2f20abca5d0aae1cfad4a0f33becce4064b7cc81`。验证产物 `/private/tmp/tabpop-brave-shortcut-20261029.1.oaxoq2pr/extension` 已直接更新原 TabPop；25 文件哈希一致，更新五文件、其余 20 文件不变；ID `meonejnmljcnoodabklmloagmnmcmlam`、原名称、图标和权限保持。未新建仓库 build 目录、合并或推送。
+- [ ] 用户分别重载 Chrome／Brave：快捷键页仅有一个「激活扩展程序／Activate the extension」入口；macOS 核对 Option+Space（保留的自定义键需自行调整）。在普通网页测试首次呼出、连续快捷选择、Space／Enter 确认和松开修饰键；点击工具栏图标同样打开浮窗，右键图标 → Options 能正常设置。原手势、分组、截图与浅／暗模式继续用户人工验收。
