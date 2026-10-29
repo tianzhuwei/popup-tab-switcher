@@ -5,11 +5,11 @@
 ## 当前状态
 
 - **历史稳定点**：`stable/20261021.1` → `bf002b2a21eee97e96415bcc8a9977956683b344`，版本 `20261021.1`；标签保持不变。
-- **当前阶段**：S7.8 先完善默认关闭的 Runtime debug，依据请求／挂载／焦点证据定位 Brave 故障；用户明确不需要安排 Chrome／Brave 对照实验。先前未提交的行为修复已撤回，仅保留排障所需改动；不宣称已确认或解决实际故障。
+- **当前阶段**：S7.9 根据用户导出的 Runtime debug 与匹配 source map，修复标题动画取消回调的 Window 接收者丢失。该异常会中断响应式退出／清理，使浮窗逻辑关闭但覆盖层残留；本次不是继续叠加焦点兜底。20261029.7 已交付，真实浏览器验收由用户完成。
 - **当前工作区**：主目录使用任务分支 `feat/local-history-learning`，起点为 master 的 `45fc328`。原开发 worktree 与旧构建目录保持删除；历史稳定标签、master 和 `refactor/architecture` 引用未移动，没有推送远程。
-- **最近代码提交**：S7.8 为 `6c12e8071cdf74f89eca14909e81ae979fe558fd`（默认关闭的运行日志与独立导出），版本 **20261029.6**。
-- **源码与当前安装**：源码、验证产物与原 `/Applications/01-CrhomeExtension/TabPop` 均为 **20261029.6**，25 文件 SHA-256 匹配；更新七个 JS 入口与 manifest，其余 17 文件保持。manifest 仅版本变化，原 ID、名称、图标、权限、快捷键、业务界面及 Key／配置保留；本批仅新增 Diagnostics 排障面板。
-- **本批代码验证（S7.8）**：60 项针对性测试、源码／测试 TypeScript、production、七 JS 入口语法、8 个 HTML 资源引用、代码格式／diff 与安装哈希核对通过。未运行完整或压力测试；浏览器复现与人工验收由用户完成，不操作 Chrome／Brave，不读取私人页面、配置／Key 或调用模型。
+- **最近代码提交**：S7.9 为 `418bea6c10086ad2ae2a592839fa03d6bcd648ee`（动画取消回调与浮窗选字修复），版本 **20261029.7**。
+- **源码与当前安装**：源码、验证产物与原 `/Applications/01-CrhomeExtension/TabPop` 均为 **20261029.7**，25 文件 SHA-256 匹配；仅 content.js、manifest.json 更新，其余 23 文件与 .6 保持。manifest 仅版本变化，原 ID、名称、图标、权限、快捷键和 Key／配置保持。
+- **本批代码验证（S7.9）**：14 项针对性测试、源码／测试 TypeScript、production、七 JS 入口语法、8 个 HTML 资源引用、格式／diff 与安装哈希核对通过。实际 PopupTab 回调接线在原实现下复现 Illegal invocation，修复后选项离开／关闭／销毁三分支通过。未操作 Chrome／Brave，未运行完整或压力测试。
 
 本节是**当前版本、代码提交与人工验收状态的统一记录**；下方批次是当时的执行证据。其他文档通过链接引用本节，不再分别维护一份“当前交付版本”。[README](../README.md) 负责使用与开发入口，[架构与数据契约](architecture-and-data-contracts.md) 负责现行模块和数据边界，[idea.md](../idea.md) 保留研究假设，[E1 使用说明](ranking-evaluation.md) 负责导出步骤、离线命令与指标限制。历史方案与尚未实施的实验不作为当前功能承诺。
 
@@ -56,6 +56,7 @@
 | S7.6 | 隔离网页 body 对宿主的影响 | 开发完成待验收 | 根节点挂载、不依赖 body、移除 body 观察、原生命周期保持 | a448478；20261029.4，21 项针对性测试通过，已更新原 TabPop |
 | S7.7 | 呼出确认、宿主恢复与排障 | 开发完成待验收 | 显式挂载响应、不确定探活前置修复、20 条 session 记录、禁止不确定重放 | 314b98a；20261029.5，50 项针对性测试通过，已更新原 TabPop |
 | S7.8 | 可选运行日志与本地导出 | 开发完成待验收 | 默认关闭、请求关联、有界脱敏日志、独立导出／清空；先采集后定因 | 6c12e80；20261029.6，60 项针对性测试通过，已更新原 TabPop |
+| S7.9 | 修复标题动画取消与浮窗残留 | 开发完成待验收 | 日志映射定位 Window 回调接收者错误，修复源头并限制浮窗文字选择 | 418bea6；20261029.7，14 项针对性测试通过，已更新原 TabPop |
 | G2  | 基础设施合入与工作区清理 | 已完成         | master 快进合入 16 个提交；移除开发 worktree；原路径调试产物与稳定标签保留           | 合入 43bc385；类型与文件哈希核对通过，未操作 Chrome   |
 | G3  | 调试产物清理             | 已完成         | 用户确认已移除调试扩展；删除原开发目录和主目录旧 build-dev，共 40 个生成文件       | 稳定安装与其余旧构建哈希不变，未操作 Chrome          |
 | G4  | 主版本重新编译交付       | 开发完成待验收 | 20261022.5 production 构建；原稳定身份与路径保留；22 个部署文件哈希匹配             | bfe2817；未单独登记验收，交付已由 G5 替代           |
@@ -740,3 +741,12 @@ Chrome 手动验收：待用户／用户反馈／已通过
 - 代码提交 `6c12e8071cdf74f89eca14909e81ae979fe558fd`。集成后 60 项针对性测试通过：日志默认关闭、字段／栈清洗、双限额、worker 恢复、清空与失败重试、状态通知顺序、监听释放、Debug 开／关下的控制器切换、原有快捷键／手势／投递与消息兼容。源码／测试 TypeScript、代码格式及 diff 检查通过；保留历史 Markdown 排版，未做整篇格式重排。
 - 生产产物 `/private/tmp/tabpop-runtime-debug-20261029.6.uvlke0mh/extension` 已直接更新原 TabPop，25 文件 SHA-256 一致，更新八文件、其余 17 文件不变；七 JS 语法与 8 个 HTML 资源引用通过。manifest 仅版本变化，原 ID `meonejnmljcnoodabklmloagmnmcmlam` 保持。七份匹配 source map 与包含构建哈希／代码提交的 build-info.json 留在本地 debug-maps/20261029.6，未部署；显式关闭 CSS 内嵌 map，产物不包含源码 map 内容或自动加载 map 的尾注。未推送或操作浏览器。
 - [ ] 用户手动刷新扩展至 .6，在 All settings → Data & diagnostics → Open diagnostics 开启 Runtime debug，等待开启成功，再按原习惯使用／复现；问题出现后在重载扩展或重启浏览器前 Export debug log，提供 JSON 与大致故障时间，再关闭 Debug。优先分析同一请求在后台／页面侧的首个异常分支，依据证据决定下一次修复。
+
+## S7.9：修复标题动画取消与浮窗残留（2026-10-29，开发完成待验收）
+
+- 用户导出的 .6 Runtime debug 共 223 条。三次未捕获 TypeError 的首帧相同：`content.js:1:34437`；匹配已安装 content.js 与本地 map 的 SHA-256 后，映射到 `tab-selection-effects.ts` 的 `effects.cancel(frame)`。首个异常发生于 10:54:37.294 UTC；之后多次点击关闭出现 `isOpen=false`、`isVisible=true`，退出时清理再次抛出相同异常。不是未收到焦点事件，也没有进入设置预览或分组等待分支。
+- 根因在 `popup-tab.tsx` 把原生 `cancelAnimationFrame` 直接存为对象方法；辅助模块以 `effects.cancel(...)` 调用时接收者变成普通对象。改为箭头函数调用 `window.cancelAnimationFrame(frame)`，保持原生 API 所需接收者。取消帧会发生在快速选择、关闭和销毁阶段，抛错会中断 Solid 的响应式更新／清理，使全屏覆盖层继续拦截页面操作。仅修复该调用，不增加轮询、焦点补丁或重试。
+- 浮窗标题本来没有禁止文字选择；在 Shadow DOM 的 `.overlay` 中添加 `user-select: none` 与 WebKit 前缀，防止拖动标题选字。不修改网页样式、页面 selection 或已有视觉／动效。
+- 新回归读取实际 PopupTab 接线与实际 selection helper，仅替换 DOM 相关动作，并用要求 Window 接收者的原生 API 替身验证：原代码报 `TypeError: Illegal invocation`，修复后 deselect／close／dispose 通过。连同既有 selection effects、退出兜底和 Debug 开／关的 controller 用例共 14 项通过；源码与测试 TypeScript、格式及 diff 检查通过。合成回归验证具体代码错误，不等于已经人工复测真实 Brave 页面。
+- 代码提交 `418bea6c10086ad2ae2a592839fa03d6bcd648ee`。生产产物 `/private/tmp/tabpop-animation-fix-20261029.7.jzuj2c8g/extension` 已直接更新原 TabPop，25 文件哈希一致；只替换 content.js 与 manifest.json，其他 23 文件不变。七 JS 语法与 8 个 HTML 资源引用通过；原扩展 ID `meonejnmljcnoodabklmloagmnmcmlam`、配置与 API Key 保留。匹配 source maps 和提交／文件哈希保存在被忽略的 debug-maps/20261029.7，不部署到扩展；未推送、未操作浏览器。
+- [ ] 用户手动刷新扩展至 .7，复测切换页面后呼出、快速移过标签、失焦／点击外部退出，以及退出后选择网页文字；若还有残留，继续用 Runtime debug 导出新记录。
