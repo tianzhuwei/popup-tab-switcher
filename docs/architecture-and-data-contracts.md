@@ -136,7 +136,7 @@ hold-gesture.ts 管理定时器、8 px 移动门限、延迟确认及原始释�
 
 从 20261029.5 起，打开状态的 ProbePopup 还通过 `popup-readiness.ts` 检查实际 card 是否连接、可见状态及非零布局，避免「控制器还活着」被误当成「浮窗已显示」。SELECT_TAB 响应改为 boolean，快捷键与手势均在打开完成后确认已挂载；不把进场动画的暂时零透明度作为失败。检查仅在消息握手发生，不进入鼠标／wheel 热路径或增加轮询。未打开的正常宿主仍可报告就绪。
 
-首次打开前的探活结果区分 true／false／undefined：不确定响应可尝试一次注入并重新确认；已经发出操作后的超时或不确定回复，不自动重放，只有随后明确报告宿主缺失／不健康才沿既有最多两次投递重试。文档版本、焦点与取消条件保持。20261029.6 保留这套运行判断，先补齐排障证据，不加入未经确认的预览所有权、原生焦点关闭或指针跟踪修复；尚未确认实际 Brave 故障根因。
+探活结果区分 true／false／undefined。从 20261029.8 起，首次探活或等待既有初始化后的探活超时／不确定，均终止本次请求，不替换可能仍正常的宿主，也不发送打开操作；下次用户触发时重新探活。只有明确报告宿主缺失／不健康才允许重新注入；已经发出操作后的超时或不确定回复仍不自动重放，保留既有最多两次投递以及文档版本、焦点与取消约束。此调整收紧 .5 加入的不确定探活恢复策略，不增加未经确认的预览所有权、原生焦点关闭或指针跟踪修复。
 
 运行排障统一由 `platform/logging/runtime-debug-contracts.ts`、`runtime-debug.ts` 和 `runtime-debug-store.ts` 负责，替代原 `opening-diagnostics.ts`／20 条 `popupOpeningDiagnostics` 路径。`runtimeDebugEnabled` 是独立的 local 开关，默认 false，用户选择会保留；`runtimeDebugLog` 只在 session 保存，由后台串行批量写入，最多 1,000 条且记录数组序列化后不超过 1 MiB，超限删除最早记录。关闭 Debug 停止采集，已存记录仍可导出；显式 Clear 只清调试日志。扩展重载／更新、浏览器重启会清空 session 日志；末尾尚未提交的批次可能因页面或进程中断丢失。该日志与学习 IndexedDB、决策 JSONL、模型输入、截图缓存和 API 配置分离，不改变既有学习开关。
 
@@ -145,6 +145,8 @@ hold-gesture.ts 管理定时器、8 px 移动门限、延迟确认及原始释�
 网页脚本不能直接访问受限的 local／session 存储：经后台读取 Debug 状态，并在用户切换开关时接收同步通知；独立注入的 content／gesture 共用一组排障监听器。仅 Debug 开启时监听扩展自身的未捕获错误和 Promise 拒绝，不接管页面异常或改变事件默认行为。控制、状态统计、导出和清空入口只允许本扩展 Diagnostics 顶层页面，网页侧只能提交经清洗的记录和读取启用状态。`ui/diagnostics/runtime-debug-controls.tsx` 经 `ui/api/runtime-debug.ts` 提供独立面板，即使学习采集关闭或学习存储不可用也可操作，沿用既有浅暗样式。导出为显式本地 JSON 下载，无剪贴板依赖或新增权限。
 
 生产构建可使用 `--env debugMaps` 生成 hidden source maps；对应版本的 map 与构建标识保存在被 Git 忽略的 `debug-maps/<version>/`，不安装到扩展目录，不让浏览器自动请求 map。它们用于将已导出的扩展脚本行列还原到匹配源码。操作步骤见 [README](../README.md#已知边界与反馈)。缺少页面侧记录本身不是页面脚本故障的充分证据，仍需结合后台阶段与时序分析。
+
+打开请求中的异常由消息处理边界记录 `handler_failed`，后台保留 `delivery_failed` 表示投递结果；结合同一 traceId 的 `model_requested`／`model_ready` 判断异常发生阶段。控制器只保留原失败状态更新，不再把整个打开流程的异常重复记为 `model_failed`，以免将渲染／动画错误误判成模型错误。保留原始错误的脱敏类型与本扩展栈，不新增错误原文或业务数据。
 
 从 20261029.7 起，PopupTab 的原生动画取消回调使用箭头函数调用 `window.cancelAnimationFrame(frame)`，避免把 Window 方法作为辅助对象的方法调用而丢失接收者。快速选择、关闭和销毁共享该路径；具体错误已由用户 Runtime debug 与匹配 map 定位，并通过实际组件接线回归验证，不再另加退出兜底。`.overlay` 在 Shadow DOM 内禁止文字选择，不影响网页本身的选字。
 
