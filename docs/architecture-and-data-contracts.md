@@ -47,7 +47,7 @@
 | `src/app/background.ts`     | `background.js`     | MV3 worker，命令／消息、标签操作、后台协调 |
 | `src/app/content.ts`        | `content.js`        | 注入网页，在 Shadow DOM 中显示浮窗         |
 | `src/app/pinch.ts`          | `pinch-gesture.js`  | 独立注册／注入的轻量手势监听               |
-| `src/app/settings/index.ts` | `settings/index.js` | 兼容快捷设置及演示（不再作为工具栏默认入口） |
+| `src/app/settings/index.ts` | `settings/index.js` | 工具栏快捷设置及演示 |
 | `src/app/options/index.ts` | `options/index.js` | 浏览器标签页中的完整配置，不启动浮窗演示 |
 | `src/app/preview/index.ts`  | `preview/index.js`  | 扩展来源的截图 iframe，不是主浮窗入口      |
 | `src/app/diagnostics/index.ts` | `diagnostics/index.js` | 独立扩展标签页，诊断查询、导出和明确清学习数据 |
@@ -1215,11 +1215,9 @@ G0／G1 检查了标签目标、两套 worktree／分支、归档删除、调试
 
 ## 独立配置页面（设置批次 S1／S2）
 
-完整配置通过 manifest.options_ui 声明 options/index.html，open_in_tab 为 true；右键扩展图标选择 Options 进入。从 20261029.1 起，工具栏点击与快捷键统一为唯一的 `_execute_action`，由 action.onClicked 投递既有浮窗请求；manifest 不再声明 default_popup、next 或 previous，避免浏览器自带的「激活扩展」入口打开快捷设置。保留 settings/index.html 的页面实现与兼容资源，但不再作为工具栏默认入口。app/options 与 app/settings 复用 ui/settings 的控件、存储客户端和主题；没有新增配置副本或改变已有 storage key。
+完整配置通过 manifest.options_ui 声明 options/index.html，open_in_tab 为 true。从 20261029.2 起，恢复 action.default_popup 为 settings/index.html：点击图标打开快捷设置，All settings／右键 Options 打开完整配置；唯一自定义命令 next 经 commands.onCommand 投递原浮窗请求。删除上一版 action.onClicked 呼出路径，不保留 previous 反向命令。app/options 与 app/settings 共用控件、设置与主题，没有新增配置副本。
 
-macOS 的 suggested_key 为 Alt+Space（即 Option+Space），其他平台仍为 Alt+Y。保留普通 Space 确认、方向键导航及修饰键释放行为；浏览器保留的用户快捷键不能通过 Chrome API 自动覆盖。快捷键可用性按 `_execute_action` 名称检查，不按 getAll 返回条目总数判断；已删除或未知命令在读取标签前拒绝。
-
-普通设置客户端订阅 local.settings，串行写入与异步读回使用修订号隔离，释放页面时移除自身订阅。外部变更不触发演示；完整页面关闭 preview 客户端，不持有 POPUP_SCRIPT 端口。API 草稿在三个分区之间保持挂载，Save 仍仅处理 API 设置；另一个视图改变 ranking 开关时，只同步启用状态与保存配置，保留草稿。操作期间的存储通知延后协调，避免 Test／Save 期间丢失外部变更。
+macOS suggested_key 为 Alt+Space（Option+Space），其他平台仍为 Alt+Y。普通 Space 确认、方向键及修饰键释放保持。Chrome／Brave 为工具栏保留浏览器自带的 `_execute_action` 设置入口，它应未分配；不能在保留图标快捷设置时承诺快捷键页只有一行。可用性检查只匹配 next，忽略 action 的绑定；旧／未知命令在读取标签前拒绝。浏览器可能保留上一版 action 的快捷键，用户需手动清空并给 next 分配快捷键，不读取或编辑浏览器配置。
 
 ranking 配置读取、写入和 Test 只向可信顶层 settings/index.html 及 options/index.html 的已知 preferences／smart-ranking／data 路由开放，拒绝其他页面、查询参数和子框架。Diagnostics 查询／导出／清空仍只接受独立诊断页，不因新增配置页而放宽。手势、截图与服务商权限申请继续在原生点击栈内执行。
 

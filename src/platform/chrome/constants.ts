@@ -3,5 +3,5 @@ export enum Port {
 }
 
 export enum Command {
-  NEXT = "_execute_action",
+  NEXT = "next",
 }

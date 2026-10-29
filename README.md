@@ -41,9 +41,9 @@ npx webpack build --env production --output-path ./build
 3. 点击「加载已解压的扩展程序」，选择刚生成的 `build/` 目录。
 4. 打开一个普通网页，使用快捷键呼出列表。
 
-点击工具栏中的扩展图标或使用快捷键均呼出标签切换浮窗。右键扩展图标，选择「选项／Options」进入完整配置页面。
+快捷键呼出标签切换浮窗；点击工具栏扩展图标打开快捷设置，再通过 **All settings** 进入完整配置页。也可右键扩展图标选择「选项／Options」。
 
-Chrome／Brave 的快捷键设置只保留一个「激活扩展程序／Activate the extension」入口，该入口现在直接呼出浮窗，不再打开快捷设置。macOS 默认 `Option+Space`，其他平台仍为 `Alt+Y`。若浏览器保留了自定义绑定或因冲突未分配，请在 `chrome://extensions/shortcuts`（Brave 为 `brave://extensions/shortcuts`）手动调整；扩展无法覆盖浏览器保存的用户快捷键。
+扩展只提供一个自定义切换命令 **Open tab switcher / select next tab**：macOS 默认 `Option+Space`，其他平台为 `Alt+Y`。Chrome／Brave 还会显示自带的「激活扩展程序／Activate the extension」，它打开快捷设置，应保持未分配。若上一版或自定义绑定使快捷键仍打开设置，请在 `chrome://extensions/shortcuts`（Brave 为 `brave://extensions/shortcuts`）清空「激活扩展程序」的绑定，将 Option+Space 分配给切换命令；扩展无法自动覆盖浏览器保存的用户快捷键。
 
 更新时重新构建到同一个目录，再到扩展管理页点击「重新加载」。不要移除后重新安装，以免丢失已有设置。
 
@@ -86,7 +86,7 @@ macOS 上的 `Alt` 对应 `Option`。未启用 **Stay open** 时，松开切换�
 
 ## 设置
 
-右键工具栏扩展图标选择「选项／Options」，或在扩展管理页打开「扩展程序选项」，进入普通浏览器标签页中的完整配置：
+点击工具栏图标打开快捷设置，保留主题、截图预览、悬停选择、增强视觉效果和 Smart ranking 常用开关。通过 **All settings** 进入完整配置页；也可右键图标选择「选项／Options」，或在扩展管理页打开「扩展程序选项」：
 
 - **Browsing overview**：近 1／7／30 天站点统计、每日趋势和采集／覆盖说明。
 - **Preferences**：主题、行为、手势、预览、尺寸与文字滚动参数。

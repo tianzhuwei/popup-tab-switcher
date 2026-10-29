@@ -21,14 +21,14 @@ describe("Switcher shortcut availability", () => {
   });
 
   it("accepts the switching command without a reverse shortcut", async () => {
-    commands = [{ name: "_execute_action", shortcut: "Alt+Space" }];
+    commands = [{ name: "next", shortcut: "Alt+Space" }];
     assert.strictEqual(await areShortcutsSet(), true);
   });
 
-  it("ignores legacy bindings when checking the action shortcut", async () => {
+  it("ignores toolbar bindings when checking the switching shortcut", async () => {
     commands = [
-      { name: "_execute_action", shortcut: "Alt+Space" },
-      { name: "next", shortcut: "Alt+Y" },
+      { name: "next", shortcut: "Alt+Space" },
+      { name: "_execute_action", shortcut: "Alt+Y" },
     ];
     assert.strictEqual(await areShortcutsSet(), true);
     commands[0].shortcut = "";
@@ -38,10 +38,10 @@ describe("Switcher shortcut availability", () => {
   it("rejects missing, blank and unrelated commands", async () => {
     for (const list of [
       [],
-      [{ name: "next", shortcut: "Alt+Space" }],
+      [{ name: "_execute_action", shortcut: "Alt+Space" }],
       [{ name: "previous", shortcut: "Alt+Y" }],
-      [{ name: "_execute_action" }],
-      [{ name: "_execute_action", shortcut: " " }],
+      [{ name: "next" }],
+      [{ name: "next", shortcut: " " }],
     ]) {
       commands = list;
       assert.strictEqual(await areShortcutsSet(), false);

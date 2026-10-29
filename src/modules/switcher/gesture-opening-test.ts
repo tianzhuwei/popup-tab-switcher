@@ -115,12 +115,12 @@ describe("Page gesture opening authorization", () => {
     chrome.tabs.query = () => {
       throw new Error("Unrelated commands must not query or switch tabs");
     };
-    for (const command of ["previous", "next", "unknown", ""])
+    for (const command of ["previous", "_execute_action", "unknown", ""])
       await handleCommand(command);
     assert.deepStrictEqual(messages, []);
   });
 
-  it("routes the action shortcut to the switcher rather than settings", async () => {
+  it("routes the switching shortcut to the switcher rather than settings", async () => {
     await handleCommand(Command.NEXT);
     assert.deepStrictEqual(
       messages.map((message) => message.type),
