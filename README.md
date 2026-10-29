@@ -43,7 +43,7 @@ npx webpack build --env production --output-path ./build
 
 快捷键呼出标签切换浮窗；点击工具栏扩展图标打开快捷设置，再通过 **All settings** 进入完整配置页。也可右键扩展图标选择「选项／Options」。
 
-扩展只提供一个自定义切换命令 **Open tab switcher / select next tab**：macOS 默认 `Option+Space`，其他平台为 `Alt+Y`。Chrome／Brave 还会显示自带的「激活扩展程序／Activate the extension」，它打开快捷设置，应保持未分配。若上一版或自定义绑定使快捷键仍打开设置，请在 `chrome://extensions/shortcuts`（Brave 为 `brave://extensions/shortcuts`）清空「激活扩展程序」的绑定，将 Option+Space 分配给切换命令；扩展无法自动覆盖浏览器保存的用户快捷键。
+扩展只提供一个自定义切换命令 **Open tab switcher**：macOS 默认 `Option+Space`，其他平台为 `Alt+Y`。Chrome／Brave 还会显示自带的「激活扩展程序／Activate the extension」，它打开快捷设置，应保持未分配。若上一版或自定义绑定使快捷键仍打开设置，请在 `chrome://extensions/shortcuts`（Brave 为 `brave://extensions/shortcuts`）清空「激活扩展程序」的绑定，将 Option+Space 分配给切换命令；扩展无法自动覆盖浏览器保存的用户快捷键。
 
 更新时重新构建到同一个目录，再到扩展管理页点击「重新加载」。不要移除后重新安装，以免丢失已有设置。
 
