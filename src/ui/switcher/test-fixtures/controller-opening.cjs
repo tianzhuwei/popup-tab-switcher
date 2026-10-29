@@ -255,7 +255,11 @@ function hide() {
     }
   }
   failModel = true;
-  await assert.rejects(send({ type: "SELECT_TAB", increment: 1 }), /synthetic/);
+  const failureTraceId = "22222222-2222-4222-8222-222222222222";
+  await assert.rejects(
+    send({ type: "SELECT_TAB", increment: 1, traceId: failureTraceId }),
+    /synthetic/
+  );
   failModel = false;
   await send({ type: "SELECT_TAB", increment: 1 });
   assert.equal(api.store.isOpen, true);
@@ -306,10 +310,15 @@ function hide() {
   dispose();
   if (debugEnabled) {
     await new Promise((resolve) => setTimeout(resolve, 530));
-    assert.ok(
-      debugRecords.some(
-        (record) => record.event === "model_failed" && record.error
-      )
+    const failures = debugRecords.filter(
+      (record) => record.traceId === failureTraceId && record.error
+    );
+    assert.equal(failures.length, 1);
+    assert.equal(failures[0].event, "handler_failed");
+    assert.equal(failures[0].error.name, "Error");
+    assert.equal(
+      debugRecords.some((record) => record.event === "model_failed"),
+      false
     );
     assert.ok(
       debugRecords.some(

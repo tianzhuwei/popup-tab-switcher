@@ -24,7 +24,6 @@ import { log } from "../../platform/logging/logger";
 import {
   isRuntimeDebugEnabled,
   recordRuntimeDebug,
-  recordRuntimeError,
 } from "../../platform/logging/runtime-debug";
 import type {
   IRuntimeDebugFields,
@@ -1162,12 +1161,7 @@ export function createPopupController(element: HTMLElement) {
       if (!wasOpen && !isSettingsDemo && model.rankingPending)
         requestRankingUpdate(opening);
     });
-    void request.catch((error) => {
-      recordRuntimeError("model_failed", error, {
-        traceId: traceId || gestureRequestId,
-        popupId: opening.id,
-        trigger,
-      });
+    void request.catch(() => {
       if (openingSession.opening === opening && !store.isOpen)
         openingRequestFailed = true;
     });

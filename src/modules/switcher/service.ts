@@ -403,7 +403,7 @@ function initializeContentScript(
       popupHost.addToInitialized(tab);
       return true;
     }
-    if (!isCurrent()) return false;
+    if (!isCurrent() || existingHost === undefined) return false;
     const initialization = popupHost.tabInitializations.get(tab.id);
     if (initialization) {
       // An injection from the previous document still has its own short deadline.
@@ -412,12 +412,11 @@ function initializeContentScript(
       const pendingHost = await probePopupHost(tab.id, target, traceId);
       if (pendingHost === true) {
         if (!isCurrent()) return false;
-        popupHost.addToInitialized(tab);
         return true;
       }
-      if (!isCurrent()) return false;
+      if (!isCurrent() || pendingHost === undefined) return false;
     }
-    // No opening action has been sent: one reinjection can repair an uncertain host.
+    // Only an explicitly missing or unhealthy host should be replaced.
     recordRuntimeDebug("initialization_recovery", {
       tabId: tab.id,
       traceId,
@@ -427,7 +426,6 @@ function initializeContentScript(
     // Started can arrive late from an older document. Only the live host counts.
     const ready = await probePopupHost(tab.id, target, traceId);
     if (!isCurrent()) return false;
-    if (ready === true) popupHost.addToInitialized(tab);
     recordRuntimeDebug(
       ready === true ? "initialization_ready" : "initialization_failed",
       { tabId: tab.id, traceId, durationMs: Date.now() - startedAt }

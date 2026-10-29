@@ -39,7 +39,6 @@ export const RUNTIME_DEBUG_EVENTS = [
   "close_received",
   "model_requested",
   "model_ready",
-  "model_failed",
   "popup_opened",
   "popup_closed",
   "window_blur",
@@ -70,19 +69,15 @@ export type RuntimeDebugScope = typeof RUNTIME_DEBUG_SCOPES[number];
 export const RUNTIME_DEBUG_REASONS = [
   "requested",
   "missing",
-  "unhealthy",
-  "uncertain",
   "timeout",
   "rejected",
   "failed",
-  "recovered",
   "stale",
   "cancelled",
   "hidden",
   "blur",
   "focus",
   "visibility",
-  "context_menu",
   "outside",
   "escape",
   "selection",
@@ -91,7 +86,6 @@ export const RUNTIME_DEBUG_REASONS = [
   "settings",
   "grouping",
   "pending",
-  "not_open",
   "not_mounted",
   "no_pointer",
   "center",
@@ -100,26 +94,17 @@ export const RUNTIME_DEBUG_REASONS = [
   "opened",
   "disabled",
   "enabled",
-  "tab_change",
-  "window_change",
-  "document_change",
   "pagehide",
   "disconnect",
   "no_active_tab",
   "forbidden_page",
   "inactive_document",
   "permission_or_setting",
-  "invalid_gesture_request",
   "context_changed",
   "fallback_previous",
   "settings_disconnect",
-  "no_focus",
   "duplicate",
   "invalid_request",
-  "context_invalidated",
-  "not_ready",
-  "iframe_focus",
-  "model_unavailable",
 ] as const;
 export type RuntimeDebugReason = typeof RUNTIME_DEBUG_REASONS[number];
 
@@ -223,24 +208,6 @@ export interface IRuntimeDebugResponses {
   [RuntimeDebugMessage.ClearRuntimeDebug]: RuntimeDebugResponse<IRuntimeDebugStatus>;
   [RuntimeDebugMessage.ExportRuntimeDebug]: RuntimeDebugResponse<IRuntimeDebugExport>;
 }
-export const getRuntimeDebugStatus =
-  (): IRuntimeDebugMessages[RuntimeDebugMessage.GetRuntimeDebugStatus] => ({
-    type: RuntimeDebugMessage.GetRuntimeDebugStatus,
-  });
-export const setRuntimeDebugEnabled = (
-  enabled: boolean
-): IRuntimeDebugMessages[RuntimeDebugMessage.SetRuntimeDebugEnabled] => ({
-  type: RuntimeDebugMessage.SetRuntimeDebugEnabled,
-  enabled,
-});
-export const clearRuntimeDebug =
-  (): IRuntimeDebugMessages[RuntimeDebugMessage.ClearRuntimeDebug] => ({
-    type: RuntimeDebugMessage.ClearRuntimeDebug,
-  });
-export const exportRuntimeDebug =
-  (): IRuntimeDebugMessages[RuntimeDebugMessage.ExportRuntimeDebug] => ({
-    type: RuntimeDebugMessage.ExportRuntimeDebug,
-  });
 
 const UUID = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i;
 const SCRIPT =
