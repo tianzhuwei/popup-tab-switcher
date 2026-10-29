@@ -52,7 +52,7 @@ interface IPopupCommands {
   probe: () => Promise<boolean>;
   demo: () => void | Promise<void>;
   close: () => void;
-  select: (increment: number) => void | Promise<void>;
+  select: (increment: number) => Promise<boolean>;
   showGesture: (
     point: IPopupPoint,
     requestId: string,

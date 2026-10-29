@@ -124,7 +124,7 @@ describe("Page gesture opening authorization", () => {
     await handleCommand(Command.NEXT);
     assert.deepStrictEqual(
       messages.map((message) => message.type),
-      ["ProbePopup", "SELECT_TAB", "ProbePopup"]
+      ["ProbePopup", "SELECT_TAB"]
     );
     assert.strictEqual((messages[1] as { increment?: number }).increment, 1);
   });

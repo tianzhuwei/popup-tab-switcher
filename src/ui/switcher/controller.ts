@@ -27,6 +27,7 @@ import { createSelectionInteraction } from "./selection-interaction";
 import { subscribeContextMenuDismissal } from "./context-menu-dismissal";
 import { createTabContextMenu } from "./tab-context-menu";
 import { watchPopupExit } from "./popup-exit";
+import { isPopupMounted } from "./popup-readiness";
 import { TOOLBAR_WIDTH, TOOLBAR_GAP } from "./action-toolbar-layout";
 import uuid from "../../platform/uuid";
 import { SelectionAndFocus } from "./selection-and-focus";
@@ -1180,10 +1181,17 @@ export function createPopupController(element: HTMLElement) {
     window.addEventListener("pagehide", dismissInactivePopup);
 
     const disposeMessageListener = subscribePopupCommands({
-      probe: async () => isPopupReady(),
+      probe: async () =>
+        isPopupReady() &&
+        (!store.isOpen || isPopupMounted(element, isVisible())),
       demo: () => requestPopup(),
       close: () => closePopup("unknown", "interrupted"),
-      select: (increment) => requestPopup(increment),
+      select: async (increment) => {
+        await requestPopup(increment);
+        return (
+          isPopupReady() && store.isOpen && isPopupMounted(element, isVisible())
+        );
+      },
       showGesture: async (point, requestId, gestureKind) => {
         if (
           !isPopupReady() ||
@@ -1192,7 +1200,9 @@ export function createPopupController(element: HTMLElement) {
         )
           return false;
         await requestPopup(undefined, point, requestId, gestureKind);
-        return isPopupReady() && store.isOpen;
+        return (
+          isPopupReady() && store.isOpen && isPopupMounted(element, isVisible())
+        );
       },
     });
     const disposeDecisionProbe = subscribeDecisionProbe(() => ({

@@ -28,6 +28,7 @@ import type { IRankingInput } from "../ranking/policy";
 import type { ISettings } from "../settings/contracts";
 import type TabRegistry from "../tabs/tab-registry";
 import { recordDecisionInference } from "../activity/decision-recorder";
+import { recordPopupOpeningDiagnostic } from "./opening-diagnostics";
 
 type ChromeTab = chrome.tabs.Tab;
 
@@ -105,13 +106,14 @@ export async function handleCommand(command: string) {
       // PDF documents need this activation before their focus check.
       await activateTab(activeTab as ChromeTab);
       if (!isCurrent()) return false;
-      await sendTabMessageAndGetResponse(
-        active.id,
-        selectTab(1),
-        target,
-        POPUP_MESSAGE_TIMEOUT
+      return (
+        (await sendTabMessageAndGetResponse<boolean>(
+          active.id,
+          selectTab(1),
+          target,
+          POPUP_MESSAGE_TIMEOUT
+        )) === true
       );
-      return (await probePopupHost(active.id, target)) === true;
     }
   );
   if (!delivered) {
@@ -333,6 +335,7 @@ function initializeContentScript(
   tab: ITab,
   target: IPopupMessageTarget = { frameId: 0 }
 ): Promise<boolean> {
+  const startedAt = Date.now();
   const revision = getPopupDocumentRevision(tab.id);
   const pending = popupInitializations.get(tab.id);
   if (pending?.revision === revision) return pending.promise;
@@ -347,7 +350,7 @@ function initializeContentScript(
       popupHost.addToInitialized(tab);
       return true;
     }
-    if (!isCurrent() || existingHost === undefined) return false;
+    if (!isCurrent()) return false;
     const initialization = popupHost.tabInitializations.get(tab.id);
     if (initialization) {
       // An injection from the previous document still has its own short deadline.
@@ -359,17 +362,33 @@ function initializeContentScript(
         popupHost.addToInitialized(tab);
         return true;
       }
-      if (!isCurrent() || pendingHost === undefined) return false;
+      if (!isCurrent()) return false;
     }
+    // No opening action has been sent: one reinjection can repair an uncertain host.
+    void recordPopupOpeningDiagnostic(
+      "initialization_recovery",
+      tab.id,
+      Date.now() - startedAt
+    );
     await popupHost.startInitialization(tab).promise;
     // Started can arrive late from an older document. Only the live host counts.
     const ready = await probePopupHost(tab.id, target);
     if (!isCurrent()) return false;
     if (ready === true) popupHost.addToInitialized(tab);
+    void recordPopupOpeningDiagnostic(
+      ready === true ? "initialization_ready" : "initialization_failed",
+      tab.id,
+      Date.now() - startedAt
+    );
     return ready === true;
   })()
     .catch((error) => {
       log("[Popup initialization failed]", tab.id, error);
+      void recordPopupOpeningDiagnostic(
+        "initialization_failed",
+        tab.id,
+        Date.now() - startedAt
+      );
       return false;
     })
     .finally(() => {
@@ -388,20 +407,44 @@ export async function deliverPopupRequest(
   ) => Promise<boolean>,
   target: IPopupMessageTarget = { frameId: 0 }
 ): Promise<boolean> {
+  const startedAt = Date.now();
   const revision = getPopupDocumentRevision(tab.id);
   const isCurrent = () => revision === popupDocumentRevisions.get(tab.id);
   for (let attempt = 0; attempt < 2 && isCurrent(); attempt += 1) {
     if (!(await initializeContentScript(tab, target)) || !isCurrent())
       return false;
     try {
-      if ((await send(target, isCurrent)) && isCurrent()) return true;
+      if ((await send(target, isCurrent)) && isCurrent()) {
+        if (attempt)
+          void recordPopupOpeningDiagnostic(
+            "delivery_recovered",
+            tab.id,
+            Date.now() - startedAt
+          );
+        return true;
+      }
+      void recordPopupOpeningDiagnostic(
+        "delivery_rejected",
+        tab.id,
+        Date.now() - startedAt
+      );
     } catch (error) {
       log("[Popup request failed]", tab.id, error);
+      void recordPopupOpeningDiagnostic(
+        "delivery_failed",
+        tab.id,
+        Date.now() - startedAt
+      );
     }
     // Never replay a timed-out operation while its original live host can finish.
     if (!isCurrent() || (await probePopupHost(tab.id, target)) !== false)
       return false;
     if (attempt === 1 || !isCurrent()) return false;
+    void recordPopupOpeningDiagnostic(
+      "delivery_retry",
+      tab.id,
+      Date.now() - startedAt
+    );
   }
   return false;
 }

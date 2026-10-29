@@ -257,24 +257,32 @@ describe("Feature API compatibility", () => {
     ]);
   });
 
-  it("owns and releases command/settings subscriptions without removing others", () => {
+  it("owns and releases command/settings subscriptions without removing others", async () => {
     const other: MessageListener = () => {};
     messageListeners.add(other);
     let increment = 0;
+    let opened = true;
     const disposeCommands = switcher.subscribePopupCommands({
       probe: async () => true,
       demo: () => {},
       close: () => {},
-      select: (value) => {
+      select: async (value) => {
         increment = value;
+        return opened;
       },
       showGesture: async () => false,
     });
     const command = [...messageListeners].find(
       (listener) => listener !== other
     )!;
-    command({ type: "SELECT_TAB", increment: 2 }, {}, () => {});
+    const select = () =>
+      new Promise((resolve) =>
+        command({ type: "SELECT_TAB", increment: 2 }, {}, resolve)
+      );
+    assert.strictEqual(await select(), true);
     assert.strictEqual(increment, 2);
+    opened = false;
+    assert.strictEqual(await select(), false);
     let changes = 0;
     const disposeSettings = ranking.subscribeRankingSettingsChanged(
       () => changes++

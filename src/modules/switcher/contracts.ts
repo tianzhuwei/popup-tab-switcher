@@ -135,7 +135,7 @@ export interface ISwitcherMessages {
 
 export interface ISwitcherResponses {
   [SwitcherMessage.DEMO_SETTINGS]: void;
-  [SwitcherMessage.SELECT_TAB]: void;
+  [SwitcherMessage.SELECT_TAB]: boolean;
   [SwitcherMessage.OpenPopupFromGesture]: boolean;
   [SwitcherMessage.ShowPopupFromGesture]: boolean;
   [SwitcherMessage.ProbePopup]: boolean;
