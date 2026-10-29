@@ -49,7 +49,7 @@ export function PopupTab(props: IProps) {
 
   const selectionEffects = createTabSelectionEffects({
     schedule: (callback) => requestAnimationFrame(callback),
-    cancel: cancelAnimationFrame,
+    cancel: (frame) => window.cancelAnimationFrame(frame),
     focus: () => tabElement.focus(),
     startText: scrollLongTextOfSelectedTab,
     cancelText: cancelTextAnimation,

@@ -26,6 +26,8 @@
 
 .overlay {
   all: initial; // prevent leaking of inherited styles from the :host
+  -webkit-user-select: none;
+  user-select: none;
   direction: ltr;
   position: relative;
   display: flex;
