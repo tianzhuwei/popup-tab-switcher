@@ -15,6 +15,7 @@ import { TabService } from "../tabs/service";
 import { activateTab } from "../tabs/lifecycle";
 import { getActiveTab } from "../tabs/get-active-tab";
 import { popupHost, probePopupHost } from "./popup-host";
+import { beginPopupOpening } from "./opening-feedback";
 import type { IPopupMessageTarget } from "./popup-host";
 import { PINCH_GESTURE_ORIGINS } from "../../platform/chrome/gesture-permissions";
 import {
@@ -61,6 +62,7 @@ export function invalidatePopupOnUpdate(
   changeInfo: chrome.tabs.TabChangeInfo
 ): void {
   if (changeInfo.status === "loading") {
+    beginPopupOpening(tabId)(true, true);
     popupDocumentRevisions.set(tabId, ++popupDocumentEpoch);
     popupInitializations.delete(tabId);
     popupSnapshots.delete(tabId);
@@ -69,6 +71,7 @@ export function invalidatePopupOnUpdate(
 }
 
 export function invalidatePopupOnRemove(tabId: number): void {
+  beginPopupOpening(tabId)(true, true);
   popupDocumentRevisions.delete(tabId);
   popupInitializations.delete(tabId);
   popupSnapshots.delete(tabId);
@@ -97,6 +100,7 @@ export async function handleCommand(command: string) {
   log(`[handleCommand]`, activeTab.id, activeTab.title);
   const active = checkTab(activeTab);
   if (isCodeExecutionForbidden(active)) {
+    beginPopupOpening(active.id)(false, false, "restricted");
     recordRuntimeDebug("delivery_rejected", {
       traceId,
       tabId: active.id,
@@ -108,7 +112,7 @@ export async function handleCommand(command: string) {
     return;
   }
   notifyPreviewPopupShown(active.id);
-  const delivered = await deliverPopupRequest(
+  const delivered = await deliverUserPopupRequest(
     active,
     async (target, isCurrent) => {
       const [current, isFocused] = await Promise.all([
@@ -127,13 +131,11 @@ export async function handleCommand(command: string) {
       // PDF documents need this activation before their focus check.
       await activateTab(activeTab as ChromeTab);
       if (!isCurrent()) return false;
-      return (
-        (await sendTabMessageAndGetResponse<boolean>(
-          active.id,
-          selectTab(1, traceId),
-          target,
-          POPUP_MESSAGE_TIMEOUT
-        )) === true
+      return await sendTabMessageAndGetResponse<boolean | null>(
+        active.id,
+        selectTab(1, traceId),
+        target,
+        POPUP_MESSAGE_TIMEOUT
       );
     },
     { frameId: 0 },
@@ -176,6 +178,8 @@ export async function openGesturePopup(
       !isGestureEnabled(settings, gesture) ||
       !(await chrome.permissions.contains({ origins: PINCH_GESTURE_ORIGINS }))
     ) {
+      if (isGestureEnabled(settings, gesture))
+        beginPopupOpening(tabId)(false, false, "permission");
       recordRuntimeDebug("delivery_rejected", {
         traceId: requestId,
         tabId,
@@ -203,7 +207,7 @@ export async function openGesturePopup(
       frameId: 0,
     };
     if (sender.documentId) target.documentId = sender.documentId;
-    const shown = await deliverPopupRequest(
+    const shown = await deliverUserPopupRequest(
       checkTab(activeTab),
       async () => {
         const current = await getActiveTab();
@@ -214,13 +218,11 @@ export async function openGesturePopup(
           !(await isBrowserFocused())
         )
           return false;
-        return (
-          (await sendTabMessageAndGetResponse(
-            tabId,
-            showPopupFromGesture(point, requestId, gesture),
-            target,
-            POPUP_MESSAGE_TIMEOUT
-          )) === true
+        return await sendTabMessageAndGetResponse<boolean | null>(
+          tabId,
+          showPopupFromGesture(point, requestId, gesture),
+          target,
+          POPUP_MESSAGE_TIMEOUT
         );
       },
       target,
@@ -371,7 +373,7 @@ function initializeContentScript(
     await TabService.getTabRegistry();
     if (!isCurrent()) return false;
     // The page may have replaced the host, or the worker may have restarted.
-    const existingHost = await probePopupHost(tab.id, target, traceId);
+    const existingHost = await probePopupHost(tab.id, target, traceId, true);
     if (existingHost === true) {
       if (!isCurrent()) return false;
       popupHost.addToInitialized(tab);
@@ -383,7 +385,7 @@ function initializeContentScript(
       // An injection from the previous document still has its own short deadline.
       await initialization.promise;
       if (!isCurrent()) return false;
-      const pendingHost = await probePopupHost(tab.id, target, traceId);
+      const pendingHost = await probePopupHost(tab.id, target, traceId, true);
       if (pendingHost === true) {
         if (!isCurrent()) return false;
         return true;
@@ -396,7 +398,7 @@ function initializeContentScript(
       traceId,
       durationMs: Date.now() - startedAt,
     });
-    await popupHost.startInitialization(tab, traceId).promise;
+    await popupHost.startInitialization(tab, traceId, target).promise;
     // Started can arrive late from an older document. Only the live host counts.
     const ready = await probePopupHost(tab.id, target, traceId);
     if (!isCurrent()) return false;
@@ -428,7 +430,7 @@ export async function deliverPopupRequest(
   send: (
     target: IPopupMessageTarget,
     isCurrent: () => boolean
-  ) => Promise<boolean>,
+  ) => Promise<boolean | null>,
   target: IPopupMessageTarget = { frameId: 0 },
   traceId?: string
 ): Promise<boolean> {
@@ -446,7 +448,9 @@ export async function deliverPopupRequest(
     if (!(await initializeContentScript(tab, target, traceId)) || !isCurrent())
       return false;
     try {
-      if ((await send(target, isCurrent)) && isCurrent()) {
+      const response = await send(target, isCurrent);
+      if (response === null) return false;
+      if (response && isCurrent()) {
         recordRuntimeDebug("delivery_succeeded", {
           tabId: tab.id,
           traceId,
@@ -488,4 +492,50 @@ export async function deliverPopupRequest(
     });
   }
   return false;
+}
+
+async function deliverUserPopupRequest(
+  tab: ITab,
+  send: (
+    target: IPopupMessageTarget,
+    isCurrent: () => boolean
+  ) => Promise<boolean | null>,
+  target: IPopupMessageTarget,
+  traceId?: string
+): Promise<boolean> {
+  const finish = beginPopupOpening(tab.id, target);
+  const revision = getPopupDocumentRevision(tab.id);
+  let cancelled = false;
+  let delivered = false;
+  let code: "connection" | "permission" = "connection";
+  try {
+    delivered = await deliverPopupRequest(
+      tab,
+      async (target, isCurrent) => {
+        const response = await send(target, isCurrent);
+        cancelled ||= response === null;
+        return response;
+      },
+      target,
+      traceId
+    );
+    return delivered;
+  } catch (error) {
+    if (/permission|cannot access|not allowed/i.test(String(error)))
+      code = "permission";
+    recordRuntimeError("delivery_failed", error, { tabId: tab.id, traceId });
+    return false;
+  } finally {
+    if (!delivered) {
+      const [active, focused] = await Promise.all([
+        getActiveTab(),
+        isBrowserFocused(),
+      ]).catch(() => [undefined, false] as const);
+      cancelled ||=
+        active?.id !== tab.id ||
+        !focused ||
+        revision !== popupDocumentRevisions.get(tab.id);
+    }
+    finish(delivered, cancelled, code);
+  }
 }

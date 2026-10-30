@@ -10,9 +10,10 @@ import { createPopupController } from "./controller";
 
 interface IProps {
   element: HTMLElement;
+  onReady?: (check: () => boolean) => void;
 }
 
-export function Popup({ element }: IProps) {
+export function Popup({ element, onReady }: IProps) {
   const {
     store,
     tabContextMenu,
@@ -44,7 +45,7 @@ export function Popup({ element }: IProps) {
     onHoverTab,
     onCloseTab,
     isSettingsDemo,
-  } = createPopupController(element);
+  } = createPopupController(element, onReady);
 
   return (
     <>

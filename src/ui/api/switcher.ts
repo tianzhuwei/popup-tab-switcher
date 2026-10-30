@@ -25,6 +25,21 @@ export function getPopupModel(
   return sendMessageAndGetResponse(messages.getModel(popupId, previewId), 5000);
 }
 
+export function getPopupRuntimeEpoch(): Promise<string> {
+  return sendMessageAndGetResponse(
+    { type: messages.SwitcherMessage.GetPopupRuntimeEpoch },
+    1500
+  );
+}
+
+export function getPopupOpeningFailure(): Promise<messages.IPopupOpeningFailure | null> {
+  return sendMessageAndGetResponse(
+    { type: messages.SwitcherMessage.GetPopupOpeningFailure },
+    1500
+  );
+}
+export { popupOpeningFailureText } from "../../modules/switcher/contracts";
+
 export function getPageGestureSettings(): Promise<IPageGestureSettings> {
   return sendMessageAndGetResponse(messages.getPageGestureSettings(), 1500);
 }
@@ -56,12 +71,12 @@ interface IPopupCommands {
   probe: (traceId?: string) => Promise<boolean>;
   demo: (previewId: string, traceId?: string) => void | Promise<void>;
   close: (previewId?: string) => void;
-  select: (increment: number, traceId?: string) => Promise<boolean>;
+  select: (increment: number, traceId?: string) => Promise<boolean | null>;
   showGesture: (
     point: IPopupPoint,
     requestId: string,
     gesture: PopupGesture
-  ) => Promise<boolean>;
+  ) => Promise<boolean | null>;
 }
 
 export function subscribePopupCommands(commands: IPopupCommands) {

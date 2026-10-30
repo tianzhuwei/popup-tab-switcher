@@ -62,7 +62,10 @@ import {
 
 type ITab = chrome.tabs.Tab;
 
-export function createPopupController(element: HTMLElement) {
+export function createPopupController(
+  element: HTMLElement,
+  onReady?: (check: () => boolean) => void
+) {
   const {
     store,
     syncStoreWithBackground,
@@ -220,6 +223,7 @@ export function createPopupController(element: HTMLElement) {
   onMount(() => {
     log(`[start switcher]`);
     cleanUpListeners = setUpListeners();
+    onReady?.(isHostReady);
     debugPopup("content_started");
     pinchWindow.__popupTabSwitcherPinchPopup = pinchPopup;
     reducedMotion.addEventListener("change", onMotionPreferenceChange);
@@ -375,6 +379,12 @@ export function createPopupController(element: HTMLElement) {
 
   function isPopupReady(): boolean {
     return element.isConnected && !isDisposed;
+  }
+
+  function isHostReady(): boolean {
+    return (
+      isPopupReady() && (!store.isOpen || isPopupMounted(element, isVisible()))
+    );
   }
 
   function restorePageSelection(): void {
@@ -1311,9 +1321,7 @@ export function createPopupController(element: HTMLElement) {
 
     const disposeMessageListener = subscribePopupCommands({
       probe: async (traceId) => {
-        const ready =
-          isPopupReady() &&
-          (!store.isOpen || isPopupMounted(element, isVisible()));
+        const ready = isHostReady();
         debugPopup(ready ? "probe_ready" : "probe_unhealthy", {
           traceId,
           reason: ready ? "opened" : "not_mounted",
@@ -1351,7 +1359,14 @@ export function createPopupController(element: HTMLElement) {
       },
       select: async (increment, traceId) => {
         debugPopup("select_received", { traceId, trigger: "shortcut" });
-        await requestPopup(increment, undefined, undefined, "pinch", traceId);
+        const generation = openingSession.generation;
+        try {
+          await requestPopup(increment, undefined, undefined, "pinch", traceId);
+        } catch (error) {
+          if (generation !== openingSession.generation) return null;
+          throw error;
+        }
+        if (generation !== openingSession.generation) return null;
         const mounted =
           isPopupReady() &&
           store.isOpen &&
@@ -1378,9 +1393,26 @@ export function createPopupController(element: HTMLElement) {
             trigger: gestureKind,
             reason: "stale",
           });
-          return false;
+          return pinchWindow.__popupTabSwitcherPinchRequest !== requestId
+            ? null
+            : false;
         }
-        await requestPopup(undefined, point, requestId, gestureKind);
+        const generation = openingSession.generation;
+        try {
+          await requestPopup(undefined, point, requestId, gestureKind);
+        } catch (error) {
+          if (
+            generation !== openingSession.generation ||
+            pinchWindow.__popupTabSwitcherPinchRequest !== requestId
+          )
+            return null;
+          throw error;
+        }
+        if (
+          generation !== openingSession.generation ||
+          pinchWindow.__popupTabSwitcherPinchRequest !== requestId
+        )
+          return null;
         const mounted =
           isPopupReady() &&
           store.isOpen &&

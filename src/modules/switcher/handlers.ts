@@ -32,6 +32,8 @@ import {
 } from "./service";
 import type { IPopupSnapshot } from "./service";
 import { isSettingsPreviewActive } from "./settings-preview";
+import { getPopupRuntimeEpoch } from "./runtime";
+import { getPopupOpeningFailure } from "./opening-feedback";
 
 const Message = {
   ...switcher.SwitcherMessage,
@@ -48,6 +50,40 @@ export const switcherHandlers: Partial<
       previews.IPreviewsResponses
   >
 > = {
+  [Message.GetPopupOpeningFailure]: async (_message, sender) => {
+    if (!isQuickSettingsSender(sender)) return null;
+    const [tab] = await chrome.tabs.query({
+      active: true,
+      lastFocusedWindow: true,
+    });
+    return tab?.id === undefined ? null : getPopupOpeningFailure(tab.id);
+  },
+  [Message.OpenPopupDiagnostics]: (_message, sender) => {
+    if (
+      !isQuickSettingsSender(sender) &&
+      !(
+        sender.id === chrome.runtime.id &&
+        sender.frameId === 0 &&
+        sender.tab?.id !== undefined
+      )
+    )
+      return;
+    void chrome.tabs
+      .create({
+        url: chrome.runtime.getURL("diagnostics/index.html"),
+        active: true,
+      })
+      .catch(() => {});
+  },
+  [Message.GetPopupRuntimeEpoch]: async (_message, sender) => {
+    if (
+      sender.id !== chrome.runtime.id ||
+      sender.frameId !== 0 ||
+      sender.tab?.id === undefined
+    )
+      throw new Error("Popup runtime access denied.");
+    return getPopupRuntimeEpoch();
+  },
   [Message.ContentScriptStarted]: async (_m, sender) => {
     log(`[ContentScriptStarted]`, sender.tab);
     if (sender.frameId !== 0 || sender.tab?.id === undefined) return;
@@ -240,3 +276,11 @@ export const switcherHandlers: Partial<
     return pageGestureSettings(permitted ? settings : undefined);
   },
 };
+
+function isQuickSettingsSender(sender: chrome.runtime.MessageSender): boolean {
+  return (
+    sender.id === chrome.runtime.id &&
+    (sender.frameId === undefined || sender.frameId === 0) &&
+    sender.url === chrome.runtime.getURL("settings/index.html")
+  );
+}

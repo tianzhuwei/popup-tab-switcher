@@ -6,6 +6,8 @@ import {
 } from "../../modules/switcher/contracts";
 import { createPinchGesture } from "../../modules/switcher/pinch-gesture";
 import uuid from "../../platform/uuid";
+import { showPageNotice } from "../../platform/chrome/page-notice";
+import { popupOpeningFailureText } from "../../modules/switcher/contracts";
 import {
   initializeRuntimeDebug,
   recordRuntimeDebug,
@@ -337,6 +339,23 @@ export function initializePinchGesture(): void {
     };
     const done = openPopupFromGesture(point, requestId, kind)
       .catch((error) => {
+        if (
+          pinchWindow.__popupTabSwitcherPinchRequest === requestId &&
+          !document.hidden &&
+          document.hasFocus()
+        ) {
+          try {
+            showPageNotice({
+              order: Date.now(),
+              text: popupOpeningFailureText("connection"),
+              dark: null,
+              action: Message.OpenPopupDiagnostics,
+              expiresAt: Date.now() + 5000,
+            });
+          } catch {
+            // Feedback must not prevent the gesture from releasing its guards.
+          }
+        }
         recordRuntimeError("gesture_result", error, {
           traceId: requestId,
           trigger: kind,

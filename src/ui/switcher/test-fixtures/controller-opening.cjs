@@ -375,19 +375,24 @@ function hide() {
   await flush();
   show();
   await flush();
-  let release;
-  deferModel = (done) => {
-    release = done;
-  };
-  const inFlight = send({ type: "SELECT_TAB", increment: 1 });
-  await flush();
-  hide();
-  await flush();
-  show();
-  await flush();
-  deferModel = undefined;
-  release();
-  await inFlight;
+  for (const lateFailure of [false, true]) {
+    let release;
+    deferModel = (done) => {
+      release = done;
+    };
+    const inFlight = send({ type: "SELECT_TAB", increment: 1 });
+    await flush();
+    hide();
+    await flush();
+    show();
+    await flush();
+    deferModel = undefined;
+    if (lateFailure)
+      chrome.runtime.lastError = { message: "cancelled model failed" };
+    release();
+    chrome.runtime.lastError = undefined;
+    assert.equal(await inFlight, null);
+  }
   await send({ type: "SELECT_TAB", increment: 1 });
   assert.equal(api.store.isOpen, true);
   assert.equal(api.isVisible(), true);

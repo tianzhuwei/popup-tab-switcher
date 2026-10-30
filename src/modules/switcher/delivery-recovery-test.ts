@@ -4,6 +4,7 @@ import { TabService } from "../tabs/service";
 import type { ITab } from "../tabs/contracts";
 import * as previews from "../previews/service";
 import * as debug from "../../platform/logging/runtime-debug";
+import * as runtime from "./runtime";
 import { popupHost, probePopupHost } from "./popup-host";
 import {
   deliverPopupRequest,
@@ -38,15 +39,20 @@ describe("Bounded popup delivery recovery", () => {
   }[];
 
   beforeEach(() => {
-    globals = ["chrome", "self", "PRODUCTION", "document"].map((key) =>
-      Object.getOwnPropertyDescriptor(globalThis, key)
-    );
+    globals = [
+      "chrome",
+      "self",
+      "PRODUCTION",
+      "document",
+      "__tabpopPopupHost",
+    ].map((key) => Object.getOwnPropertyDescriptor(globalThis, key));
     originals = [
       TabService.getTabRegistry,
       previews.notifyPreviewPopupShown,
       previews.notifyPreviewPopupHidden,
       debug.recordRuntimeDebug,
       debug.recordRuntimeError,
+      runtime.getPopupRuntimeEpoch,
     ];
     probes = [];
     injections = sends = previousLookups = 0;
@@ -57,6 +63,13 @@ describe("Bounded popup delivery recovery", () => {
     presenceChecks = 0;
     presenceError = undefined;
     presenceDocumentId = "current-document";
+    const hostElement = {};
+    Object.defineProperty(globalThis, "__tabpopPopupHost", {
+      configurable: true,
+      writable: true,
+      value: { epoch: "runtime", element: hostElement, state: "ready" },
+    });
+    Object.assign(runtime, { getPopupRuntimeEpoch: async () => "runtime" });
     debugEvents = [];
     Object.assign(debug, {
       recordRuntimeDebug: (
@@ -77,7 +90,7 @@ describe("Bounded popup delivery recovery", () => {
         value: {
           getElementById: (id: string) => {
             assert.strictEqual(id, "popup-tab-switcher");
-            return hostPresent ? {} : null;
+            return hostPresent ? hostElement : null;
           },
         },
       },
@@ -118,7 +131,8 @@ describe("Bounded popup delivery recovery", () => {
           },
           scripting: {
             executeScript: async (options: {
-              func?: () => boolean;
+              func?: (...args: unknown[]) => unknown;
+              args?: unknown[];
               world?: string;
               target: {
                 tabId: number;
@@ -139,7 +153,7 @@ describe("Bounded popup delivery recovery", () => {
                   {
                     frameId: 0,
                     documentId: presenceDocumentId,
-                    result: options.func(),
+                    result: options.func(...(options.args || [])),
                   },
                 ];
               }
@@ -179,11 +193,14 @@ describe("Bounded popup delivery recovery", () => {
       recordRuntimeDebug: originals[3],
       recordRuntimeError: originals[4],
     });
-    ["chrome", "self", "PRODUCTION", "document"].forEach((key, index) => {
-      const descriptor = globals[index];
-      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-      else Reflect.deleteProperty(globalThis, key);
-    });
+    Object.assign(runtime, { getPopupRuntimeEpoch: originals[5] });
+    ["chrome", "self", "PRODUCTION", "document", "__tabpopPopupHost"].forEach(
+      (key, index) => {
+        const descriptor = globals[index];
+        if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+        else Reflect.deleteProperty(globalThis, key);
+      }
+    );
   });
 
   it("distinguishes explicit missing/unhealthy hosts from uncertain replies", async () => {
@@ -266,6 +283,65 @@ describe("Bounded popup delivery recovery", () => {
         .map((entry) => entry.fields.reason),
       ["missing", "missing"]
     );
+  });
+
+  it("replaces a legacy orphan before delivery, but never treats it as missing after an action", async () => {
+    Reflect.deleteProperty(globalThis, "__tabpopPopupHost");
+    const closed = new Error(
+      "The message port closed before a response was received."
+    );
+    probes = [closed];
+    assert.strictEqual(await probePopupHost(tab.id), undefined);
+    probes = [closed, true];
+    assert.strictEqual(
+      await deliverPopupRequest(tab, async () => {
+        sends++;
+        return true;
+      }),
+      true
+    );
+    assert.strictEqual(injections, 1);
+    assert.strictEqual(sends, 1);
+  });
+
+  it("replaces a stale runtime once and shares initialization between simultaneous triggers", async () => {
+    (
+      globalThis as unknown as { __tabpopPopupHost: { epoch: string } }
+    ).__tabpopPopupHost.epoch = "old-runtime";
+    probes = [
+      new Error("The message port closed before a response was received."),
+      true,
+    ];
+    const send = async () => {
+      sends++;
+      return true;
+    };
+    assert.deepStrictEqual(
+      await Promise.all([
+        deliverPopupRequest(tab, send),
+        deliverPopupRequest(tab, send),
+      ]),
+      [true, true]
+    );
+    assert.strictEqual(injections, 1);
+    assert.strictEqual(
+      sends,
+      2,
+      "deliberate shortcut repeats still select the next tab"
+    );
+  });
+
+  it("does not retry an explicitly cancelled opening", async () => {
+    probes = [true];
+    assert.strictEqual(
+      await deliverPopupRequest(tab, async () => {
+        sends++;
+        return null;
+      }),
+      false
+    );
+    assert.strictEqual(injections, 0);
+    assert.strictEqual(sends, 1);
   });
 
   it("does not replace a present host or replay an action after an ambiguous channel closure", async () => {

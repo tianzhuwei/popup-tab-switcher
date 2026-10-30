@@ -34,6 +34,9 @@ export enum SwitcherMessage {
   OpenPopupFromGesture = "OpenPopupFromGesture",
   ShowPopupFromGesture = "ShowPopupFromGesture",
   ProbePopup = "ProbePopup",
+  GetPopupRuntimeEpoch = "GetPopupRuntimeEpoch",
+  GetPopupOpeningFailure = "GetPopupOpeningFailure",
+  OpenPopupDiagnostics = "OpenPopupDiagnostics",
   GetPageGestureSettings = "GetPageGestureSettings",
   SetPageGestureSettings = "SetPageGestureSettings",
   CLOSE_POPUP = "CLOSE_POPUP",
@@ -123,6 +126,15 @@ export function getModel(popupId?: string, previewId?: string) {
 }
 
 export interface ISwitcherMessages {
+  [SwitcherMessage.GetPopupRuntimeEpoch]: {
+    type: SwitcherMessage.GetPopupRuntimeEpoch;
+  };
+  [SwitcherMessage.GetPopupOpeningFailure]: {
+    type: SwitcherMessage.GetPopupOpeningFailure;
+  };
+  [SwitcherMessage.OpenPopupDiagnostics]: {
+    type: SwitcherMessage.OpenPopupDiagnostics;
+  };
   [SwitcherMessage.DEMO_SETTINGS]: ReturnType<typeof demoSettings>;
   [SwitcherMessage.SELECT_TAB]: ReturnType<typeof selectTab>;
   [SwitcherMessage.OpenPopupFromGesture]: ReturnType<
@@ -149,10 +161,13 @@ export interface ISwitcherMessages {
 }
 
 export interface ISwitcherResponses {
+  [SwitcherMessage.GetPopupRuntimeEpoch]: string;
+  [SwitcherMessage.GetPopupOpeningFailure]: IPopupOpeningFailure | null;
+  [SwitcherMessage.OpenPopupDiagnostics]: void;
   [SwitcherMessage.DEMO_SETTINGS]: void;
-  [SwitcherMessage.SELECT_TAB]: boolean;
+  [SwitcherMessage.SELECT_TAB]: boolean | null;
   [SwitcherMessage.OpenPopupFromGesture]: boolean;
-  [SwitcherMessage.ShowPopupFromGesture]: boolean;
+  [SwitcherMessage.ShowPopupFromGesture]: boolean | null;
   [SwitcherMessage.ProbePopup]: boolean;
   [SwitcherMessage.GetPageGestureSettings]: IPageGestureSettings;
   [SwitcherMessage.SetPageGestureSettings]: void;
@@ -160,4 +175,24 @@ export interface ISwitcherResponses {
   [SwitcherMessage.ContentScriptStarted]: void;
   [SwitcherMessage.ContentScriptStopped]: void;
   [SwitcherMessage.GET_MODEL]: IPopupModel | undefined;
+}
+
+export type PopupOpeningFailureCode =
+  | "connection"
+  | "permission"
+  | "restricted";
+export interface IPopupOpeningFailure {
+  tabId: number;
+  time: number;
+  code: PopupOpeningFailureCode;
+}
+export function popupOpeningFailureText(code: PopupOpeningFailureCode): string {
+  switch (code) {
+    case "connection":
+      return "TabPop couldn’t confirm the panel opened. Try again or refresh this page.";
+    case "permission":
+      return "TabPop needs access to this site. Check the extension’s site access.";
+    case "restricted":
+      return "TabPop can’t open on this browser page.";
+  }
 }

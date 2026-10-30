@@ -2,6 +2,7 @@ import type { ITab } from "../tabs/contracts";
 import { log } from "../../platform/logging/logger";
 import { probePopup } from "./contracts";
 import { sendTabMessageAndGetResponse } from "../../platform/messaging/transport";
+import { getPopupRuntimeEpoch } from "./runtime";
 import {
   recordRuntimeDebug,
   recordRuntimeError,
@@ -17,10 +18,12 @@ const POPUP_PROBE_TIMEOUT = 1000;
 async function isPopupHostMissing(
   tabId: number,
   target: IPopupMessageTarget,
-  traceId?: string
+  traceId?: string,
+  allowLegacyRecovery = false
 ): Promise<boolean | undefined> {
   const startedAt = Date.now();
   let timeout: ReturnType<typeof setTimeout> | undefined;
+  let checkedDocumentId: string | undefined;
   const injectionTarget: chrome.scripting.InjectionTarget & {
     documentIds?: string[];
   } = {
@@ -31,13 +34,34 @@ async function isPopupHostMissing(
   };
   try {
     const outcome = await Promise.race([
-      chrome.scripting
-        .executeScript({
-          target: injectionTarget,
-          world: "ISOLATED",
-          injectImmediately: true,
-          func: () => document.getElementById("popup-tab-switcher") === null,
-        })
+      getPopupRuntimeEpoch()
+        .then((epoch) =>
+          chrome.scripting.executeScript({
+            target: injectionTarget,
+            world: "ISOLATED",
+            injectImmediately: true,
+            args: [epoch, allowLegacyRecovery],
+            func: (epoch: string, allowLegacy: boolean) => {
+              const element = document.getElementById("popup-tab-switcher");
+              if (!element) return "missing";
+              const instance = (
+                globalThis as typeof globalThis & {
+                  __tabpopPopupHost?: {
+                    epoch: string;
+                    element: HTMLElement;
+                    state: string;
+                  };
+                }
+              ).__tabpopPopupHost;
+              if (!instance) return allowLegacy ? "stale" : "present";
+              return instance.epoch === epoch &&
+                instance.element === element &&
+                instance.state !== "disposed"
+                ? "present"
+                : "stale";
+            },
+          })
+        )
         .then((results) => {
           const result: typeof results[number] & { documentId?: string } =
             results[0];
@@ -45,22 +69,26 @@ async function isPopupHostMissing(
             results.length === 1 &&
             result.frameId === (target.frameId ?? 0) &&
             (!target.documentId || result.documentId === target.documentId) &&
-            typeof result.result === "boolean"
-          )
-            return result.result ? ("missing" as const) : ("present" as const);
+            ["present", "missing", "stale"].includes(result.result as string)
+          ) {
+            checkedDocumentId = result.documentId;
+            return result.result as "present" | "missing" | "stale";
+          }
           return "mismatch" as const;
         }),
       new Promise<"timeout">((resolve) => {
         timeout = setTimeout(() => resolve("timeout"), POPUP_PROBE_TIMEOUT);
       }),
     ]);
+    if (!target.documentId && checkedDocumentId && outcome !== "timeout")
+      target.documentId = checkedDocumentId;
     recordRuntimeDebug("host_presence_checked", {
       tabId,
       traceId,
       reason: outcome,
       durationMs: Date.now() - startedAt,
     });
-    return outcome === "missing"
+    return outcome === "missing" || outcome === "stale"
       ? true
       : outcome === "present"
       ? false
@@ -82,7 +110,8 @@ async function isPopupHostMissing(
 export async function probePopupHost(
   tabId: number,
   target: IPopupMessageTarget = { frameId: 0 },
-  traceId?: string
+  traceId?: string,
+  allowLegacyRecovery = false
 ): Promise<boolean | undefined> {
   const startedAt = Date.now();
   try {
@@ -125,7 +154,12 @@ export async function probePopupHost(
       error instanceof Error &&
       (/Receiving end does not exist/i.test(error.message) ||
         (closedBeforeResponse &&
-          (await isPopupHostMissing(tabId, target, traceId)) === true));
+          (await isPopupHostMissing(
+            tabId,
+            target,
+            traceId,
+            allowLegacyRecovery
+          )) === true));
     if (missing) {
       recordRuntimeError("probe_missing", error, {
         tabId,
@@ -164,7 +198,11 @@ export class PopupHost {
     }
   }
 
-  startInitialization(tab: ITab, traceId?: string): ITabInitialization {
+  startInitialization(
+    tab: ITab,
+    traceId?: string,
+    target: IPopupMessageTarget = { frameId: 0 }
+  ): ITabInitialization {
     recordRuntimeDebug("injection_started", { tabId: tab.id, traceId });
     const startedAt = Date.now();
     let promiseResolve: (status: boolean) => void = () => {};
@@ -206,7 +244,12 @@ export class PopupHost {
     try {
       chrome.scripting
         .executeScript({
-          target: { tabId: tab.id, allFrames: false },
+          target: {
+            tabId: tab.id,
+            ...(target.documentId
+              ? { documentIds: [target.documentId] }
+              : { frameIds: [target.frameId ?? 0] }),
+          },
           files: ["content.js"],
           injectImmediately: true,
         })

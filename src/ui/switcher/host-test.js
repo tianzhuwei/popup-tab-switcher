@@ -25,6 +25,7 @@ function createHostEnvironment() {
   let disconnections = 0;
   let nextId = 0;
   let debugUsers = 0;
+  let epoch = "runtime-a";
   class Element {
     attachShadow() {
       this.shadowRoot = {};
@@ -47,6 +48,7 @@ function createHostEnvironment() {
       element.parentNode = this;
       element.isConnected = true;
       element.connectedCallback();
+      element.checkReady = () => true;
     },
   };
   const document = {
@@ -70,7 +72,13 @@ function createHostEnvironment() {
       }
     },
     customElements: {
-      define: (name, element) => definitions.set(name, element),
+      define: (name, element) => {
+        assert.ok(
+          ![...definitions.values()].includes(element),
+          "constructor already registered"
+        );
+        definitions.set(name, element);
+      },
     },
     require(name) {
       if (name === "solid-js/web")
@@ -80,6 +88,8 @@ function createHostEnvironment() {
             return () => disposals++;
           },
         };
+      if (name === "../api/switcher")
+        return { getPopupRuntimeEpoch: async () => epoch };
       if (name === "./popup") return { Popup: () => {} };
       if (name === "../../platform/uuid") return () => `test-${++nextId}`;
       if (name === "../../platform/logging/logger") return { log: () => {} };
@@ -102,34 +112,46 @@ function createHostEnvironment() {
     initialize: exports.initPopupTabSwitcher,
     counts: () => ({ renders, disposals, disconnections }),
     debugUsers: () => debugUsers,
+    changeEpoch: () => (epoch = "runtime-b"),
   };
 }
 
 describe("Popup document attachment", () => {
-  it("mounts before body exists and watches only root attachment boundaries", () => {
+  it("mounts before body exists and watches only root attachment boundaries", async () => {
     const env = createHostEnvironment();
-    env.initialize();
+    await env.initialize();
     assert.strictEqual(env.root.children.length, 1);
     assert.strictEqual(env.root.children[0].parentNode, env.root);
     assert.deepStrictEqual(env.observed, [env.document, env.root]);
   });
 
-  it("does not depend on the page body for mounting or observation", () => {
+  it("does not depend on the page body for mounting or observation", async () => {
     const env = createHostEnvironment();
     Object.defineProperty(env.document, "body", {
       get() {
         throw new Error("Page body must not own the popup host");
       },
     });
-    env.initialize();
+    await env.initialize();
     assert.strictEqual(env.root.children[0].id, "popup-tab-switcher");
   });
 
-  it("cleans up the old host on reinjection and creates only one live root", () => {
+  it("reuses a healthy singleton for simultaneous and repeated initialization", async () => {
     const env = createHostEnvironment();
-    env.initialize();
+    await Promise.all([env.initialize(), env.initialize()]);
+    const host = env.root.children[0];
+    await env.initialize();
+    assert.strictEqual(env.root.children[0], host);
+    assert.strictEqual(env.root.children.length, 1);
+    assert.strictEqual(env.counts().renders, 1);
+  });
+
+  it("replaces an older runtime host and creates only one live root", async () => {
+    const env = createHostEnvironment();
+    await env.initialize();
     const first = env.root.children[0];
-    env.initialize();
+    env.changeEpoch();
+    await env.initialize();
     assert.strictEqual(first.isConnected, false);
     assert.strictEqual(env.debugUsers(), 1);
     assert.strictEqual(env.root.children.length, 1);
@@ -141,9 +163,9 @@ describe("Popup document attachment", () => {
     });
   });
 
-  it("disposes once on removal and remounts a reconnected element", () => {
+  it("disposes once on removal and remounts a reconnected element", async () => {
     const env = createHostEnvironment();
-    env.initialize();
+    await env.initialize();
     const host = env.root.children[0];
     host.remove();
     host.disconnectedCallback();
@@ -157,12 +179,12 @@ describe("Popup document attachment", () => {
     });
   });
 
-  it("allows a fresh initialization when the document root becomes available", () => {
+  it("allows a fresh initialization when the document root becomes available", async () => {
     const env = createHostEnvironment();
     env.document.documentElement = null;
-    assert.throws(env.initialize, /document root is not ready/);
+    await assert.rejects(env.initialize, /document root is not ready/);
     env.document.documentElement = env.root;
-    env.initialize();
+    await env.initialize();
     assert.strictEqual(env.root.children.length, 1);
   });
 });

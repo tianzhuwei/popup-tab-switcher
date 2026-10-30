@@ -1,6 +1,10 @@
-import { createSignal } from "solid-js";
+import { createSignal, onMount, onCleanup } from "solid-js";
 import { Show } from "solid-js/web";
-import { openOptionsPage } from "../api/settings";
+import { openOptionsPage, openDiagnostics } from "../api/settings";
+import {
+  getPopupOpeningFailure,
+  popupOpeningFailureText,
+} from "../api/switcher";
 import {
   SettingsToggle,
   TabPreviewControl,
@@ -12,8 +16,34 @@ import styles from "./settings.module.scss";
 
 export function QuickSettings(props: ISettingsControlProps) {
   const [error, setError] = createSignal("");
+  const [openingFailure, setOpeningFailure] = createSignal("");
+  let disposed = false;
+  onCleanup(() => (disposed = true));
+  onMount(() => {
+    void getPopupOpeningFailure()
+      .then((failure) => {
+        if (!disposed && failure)
+          setOpeningFailure(popupOpeningFailureText(failure.code));
+      })
+      .catch(() => {});
+  });
   return (
     <div class={styles.form}>
+      <Show when={openingFailure()}>
+        <div class={styles.openingFailure} role="status">
+          <p>{openingFailure()}</p>
+          <button
+            type="button"
+            onClick={() =>
+              void openDiagnostics().catch(() =>
+                setError("Could not open Diagnostics.")
+              )
+            }
+          >
+            Open diagnostics
+          </button>
+        </div>
+      </Show>
       <ThemeControl {...props} />
       <TabPreviewControl {...props} />
       <SettingsToggle
