@@ -163,7 +163,6 @@ export function createPopupController(element: HTMLElement) {
     element,
     zoomFactor: () => store.zoomFactor,
     isMotionEnabled,
-    isProtected,
     onCloseStart: () => {
       selectionInteraction.closing();
       resetManualPreview();

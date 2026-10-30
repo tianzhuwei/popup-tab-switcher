@@ -7,7 +7,6 @@ interface IOptions {
   element: HTMLElement;
   zoomFactor: () => number;
   isMotionEnabled: () => boolean;
-  isProtected: (tabId: number) => boolean;
   onCloseStart: () => void;
 }
 
@@ -53,14 +52,8 @@ export function createTabCloseLayout(options: IOptions) {
       return;
     }
 
-    const isProtected = options.isProtected(tabId);
-    const nextRow = [rows[rowIndex - 1], rows[rowIndex + 1]].find(
-      (peer) =>
-        peer && options.isProtected(Number(peer.dataset.tabId)) === isProtected
-    );
+    const nextRow = rows[rowIndex + 1];
     const nextTabId = nextRow ? Number(nextRow.dataset.tabId) : undefined;
-    const buttonRect = button.getBoundingClientRect();
-    const anchorY = buttonRect.top + buttonRect.height / 2;
     const cardRect = card.getBoundingClientRect();
     const rowRect = row.getBoundingClientRect();
     const viewportRect = viewport.getBoundingClientRect();
@@ -91,7 +84,7 @@ export function createTabCloseLayout(options: IOptions) {
     options.onCloseStart();
     remove();
 
-    // Let keyed rows settle before measuring the next real close hit box.
+    // Keep the panel in place and check the next real close hit box.
     queueMicrotask(() => {
       if (request !== generation || !card.isConnected) return;
       applyPosition();
@@ -99,13 +92,7 @@ export function createTabCloseLayout(options: IOptions) {
       const nextButton = nextRow?.isConnected
         ? nextRow.querySelector<HTMLElement>(".tab__closeButton")
         : undefined;
-      if (nextButton && position) {
-        const rect = nextButton.getBoundingClientRect();
-        position.top += anchorY - rect.top - rect.height / 2;
-        applyPosition();
-        const aligned = nextButton.getBoundingClientRect();
-        // Near a screen edge, scrolling can provide the remaining alignment.
-        viewport.scrollTop += aligned.top + aligned.height / 2 - anchorY;
+      if (nextButton) {
         const finalRect = nextButton.getBoundingClientRect();
         const visibleRect = viewport.getBoundingClientRect();
         if (
