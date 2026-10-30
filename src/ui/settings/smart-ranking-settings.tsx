@@ -53,6 +53,7 @@ export function SmartRankingSettings(props: IProps) {
   >("load");
   const [testResult, setTestResult] = createSignal<ISmartRankingTestResult>();
   const [error, setError] = createSignal("");
+  const [keyVisible, setKeyVisible] = createSignal(false);
   let savedConfig = { ...defaultSmartRankingConfig };
   let dirty = false;
   let statusPending = false;
@@ -105,6 +106,7 @@ export function SmartRankingSettings(props: IProps) {
             disabled={pending() || !loaded()}
             onChange={(event) => {
               const provider = event.currentTarget.value as RankingProvider;
+              setKeyVisible(false);
               updateConfig({
                 provider,
                 ...providers()[provider],
@@ -131,17 +133,44 @@ export function SmartRankingSettings(props: IProps) {
         </div>
         <div class={rankingStyles.field}>
           <label for="smartRankingApiKey">API Key</label>
-          <input
-            id="smartRankingApiKey"
-            type="password"
-            value={config().apiKey}
-            disabled={pending() || !loaded()}
-            autocomplete="off"
-            spellcheck={false}
-            onInput={(event) =>
-              updateConfig({ apiKey: event.currentTarget.value })
-            }
-          />
+          <div class={rankingStyles.keyField}>
+            <input
+              id="smartRankingApiKey"
+              class={rankingStyles.keyInput}
+              type={keyVisible() ? "text" : "password"}
+              value={config().apiKey}
+              disabled={pending() || !loaded()}
+              autocomplete="off"
+              spellcheck={false}
+              onInput={(event) =>
+                updateConfig({ apiKey: event.currentTarget.value })
+              }
+            />
+            <button
+              type="button"
+              class={rankingStyles.keyVisibility}
+              aria-label={keyVisible() ? "Hide API key" : "Show API key"}
+              aria-pressed={keyVisible()}
+              disabled={pending() || !loaded()}
+              on:click={() => setKeyVisible(!keyVisible())}
+            >
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.7"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6-10-6-10-6Z" />
+                <circle cx="12" cy="12" r="3" />
+                <Show when={keyVisible()}>
+                  <path d="M4 4l16 16" />
+                </Show>
+              </svg>
+            </button>
+          </div>
         </div>
         <p class={rankingStyles.note}>
           When enabled, public tab titles, domains, local time and usage

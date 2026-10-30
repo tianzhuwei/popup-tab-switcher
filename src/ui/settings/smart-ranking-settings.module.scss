@@ -63,6 +63,50 @@
   }
 }
 
+.keyField {
+  position: relative;
+  width: 100%;
+
+  .keyInput {
+    padding-right: 42px;
+  }
+}
+
+.keyVisibility {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  transform: translateY(-50%);
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--settings-text-secondary);
+  cursor: pointer;
+
+  &:hover:not(:disabled) {
+    background: var(--settings-row-hover);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--settings-accent-color);
+  }
+
+  &:disabled {
+    opacity: 0.6;
+    cursor: default;
+  }
+
+  svg {
+    width: 18px;
+    height: 18px;
+  }
+}
+
 .note,
 .error {
   margin: 8px 16px;
