@@ -5,7 +5,7 @@ import type {
 } from "../../modules/settings/contracts"
 
 interface ISettingsStoreProps {
-  areShortcutsEnabled: boolean
+  areShortcutsEnabled: boolean | undefined
   isShortcutsBannerVisible: boolean
   initialSettings: ISettings
   settingsService: ISettingsClient
@@ -24,7 +24,7 @@ export interface ISettingsStoreObject {
   settings: ISettings
   isSaving: boolean
   error: string | null
-  isKeyboardShortcutsEnabled: boolean
+  isKeyboardShortcutsEnabled: boolean | undefined
   isShortcutsBannerVisible: boolean
 }
 

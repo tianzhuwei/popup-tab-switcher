@@ -1,10 +1,11 @@
-import { createEffect, createSignal } from "solid-js";
+import { createEffect, createSignal, onCleanup } from "solid-js";
 import { For, Show } from "solid-js/web";
 import type { ISettings, ThemeMode } from "../../modules/settings/contracts";
 import { requestTabPreviewPermission } from "../api/previews";
 import { requestPinchPermission } from "../api/switcher";
 import { MSwitch } from "../components/m-switch";
 import type { ISettingsStoreObject } from "./settings-store";
+import { settingsResetRevision } from "./settings-reset";
 import styles from "./settings.module.scss";
 
 export interface ISettingsControlProps {
@@ -246,6 +247,14 @@ function PermissionToggle(
 ) {
   const [pending, setPending] = createSignal<boolean>();
   const [error, setError] = createSignal("");
+  let revision = 0;
+  createEffect(() => {
+    settingsResetRevision();
+    revision++;
+    setPending(undefined);
+    setError("");
+  });
+  onCleanup(() => revision++);
   return (
     <>
       <div class={styles.settings__row}>
@@ -278,16 +287,18 @@ function PermissionToggle(
 
   function toggle() {
     if (pending() !== undefined) return;
+    const current = revision;
     const enabled = !props.store.settings[props.setting];
     setError("");
     setPending(enabled);
     if (!enabled) {
-      void save(false);
+      void save(false, current);
       return;
     }
     try {
       // Chrome requires this request in the original native click stack.
       props.requestPermission((granted, requestError) => {
+        if (current !== revision) return;
         if (requestError || !granted) {
           setError(
             requestError?.message ||
@@ -296,28 +307,31 @@ function PermissionToggle(
           settle();
           return;
         }
-        void save(true);
+        void save(true, current);
       });
     } catch (requestError) {
+      if (current !== revision) return;
       setError(String(requestError));
       settle();
     }
   }
 
-  async function save(enabled: boolean) {
+  async function save(enabled: boolean, current: number) {
     try {
       await props.setSettingsOptions({ [props.setting]: enabled });
+      if (current !== revision) return;
       if (props.store.settings[props.setting] !== enabled) {
         setError(
           `Could not update ${props.label.toLowerCase()}. Please try again.`
         );
       }
     } catch (saveError) {
-      setError(
-        `Could not save ${props.label.toLowerCase()}: ${String(saveError)}`
-      );
+      if (current === revision)
+        setError(
+          `Could not save ${props.label.toLowerCase()}: ${String(saveError)}`
+        );
     } finally {
-      settle();
+      if (current === revision) settle();
     }
   }
 }

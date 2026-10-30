@@ -1,3 +1,8 @@
+import { createSignal } from "solid-js";
+
+const [settingsResetRevision, setSettingsResetRevision] = createSignal(0);
+export { settingsResetRevision };
+
 export interface ISettingsResetTarget {
   prepare: () => Promise<void>;
   reload: () => void;
@@ -8,6 +13,7 @@ export async function resetSettings(
   restoreDefaults: () => Promise<void>,
   target?: ISettingsResetTarget
 ): Promise<void> {
+  setSettingsResetRevision((revision) => revision + 1);
   try {
     await target?.prepare();
     await restoreDefaults();

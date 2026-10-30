@@ -201,11 +201,11 @@ export async function renderSettingsPage(
     const [initialSettings, areShortcutsEnabled, shortcutsBannerSeen] =
       await Promise.all([
         settingsService.getSettingsObject(),
-        areShortcutsSet(),
-        getShortcutsBannerSeen(),
+        areShortcutsSet().catch(() => undefined),
+        getShortcutsBannerSeen().catch(() => undefined),
       ]);
     const isShortcutsBannerVisible =
-      !areShortcutsEnabled && !shortcutsBannerSeen;
+      areShortcutsEnabled === false && shortcutsBannerSeen === false;
     if (fullPage && isShortcutsBannerVisible)
       void markShortcutsBannerSeen().catch(() => {});
     const settingsStore = createSettingsStore({
