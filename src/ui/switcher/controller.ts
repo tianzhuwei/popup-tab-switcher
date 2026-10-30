@@ -1723,8 +1723,18 @@ export function createPopupController(
   }
 
   function onKeyUp(event: KeyboardEvent): void {
+    if (!["Alt", "Control", "Meta"].includes(event.key)) return;
+    if (!store.isOpen) {
+      const opening = openingSession.opening;
+      if (opening && settingsPreviewId === undefined) {
+        void openingSession.enqueue(async () => {
+          if (openingSession.opening === opening && store.isOpen)
+            onKeyUp(event);
+        });
+      }
+      return;
+    }
     if (
-      !store.isOpen ||
       isGestureOpening ||
       store.settings.isStayingOpen ||
       interactionMode() !== "tabs"
@@ -1736,14 +1746,12 @@ export function createPopupController(
     if (isGroupingBusy || Date.now() < suppressAutoCloseUntil) {
       return;
     }
-    if (["Alt", "Control", "Meta"].includes(event.key)) {
-      const selectedTab = store.tabs[store.selectedTabIndex];
-      if (selectedTab) {
-        switchTo(selectedTab, "modifier_release");
-      }
-      event.preventDefault();
-      event.stopPropagation();
+    const selectedTab = store.tabs[store.selectedTabIndex];
+    if (selectedTab) {
+      switchTo(selectedTab, "modifier_release");
     }
+    event.preventDefault();
+    event.stopPropagation();
   }
 
   function onWindowBlur(event: Event): void {

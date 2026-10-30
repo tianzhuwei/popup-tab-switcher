@@ -21,6 +21,7 @@ const assert = require("assert");
 const listeners = new Set();
 const debugEnabled = process.argv[3] === "debug";
 const debugRecords = [];
+const switchedTabs = [];
 const win = new EventTarget();
 const doc = new EventTarget();
 Object.assign(win, {
@@ -97,6 +98,7 @@ global.chrome = {
       removeListener: (fn) => listeners.delete(fn),
     },
     sendMessage: (m, cb) => {
+      if (m.type === "SWITCH_TAB") switchedTabs.push(m.selectedTab.id);
       let response;
       if (m.type === "GetRuntimeDebugState") {
         queueMicrotask(() =>
@@ -197,6 +199,11 @@ function hide() {
   doc.hidden = true;
   doc.dispatchEvent(new Event("visibilitychange"));
   win.dispatchEvent(new Event("blur"));
+}
+function releaseModifier() {
+  const event = new Event("keyup");
+  Object.defineProperty(event, "key", { value: "Alt" });
+  win.dispatchEvent(event);
 }
 (async () => {
   await flush();
@@ -375,13 +382,54 @@ function hide() {
   await flush();
   show();
   await flush();
+  for (const [kind, stayOpen] of [
+    ["shortcut", false],
+    ["shortcut", true],
+    ["pinch", false],
+  ]) {
+    model.settings.isStayingOpen = stayOpen;
+    let release;
+    deferModel = (done) => {
+      release = done;
+    };
+    if (kind === "pinch") win.__popupTabSwitcherPinchRequest = "pending-pinch";
+    const before = switchedTabs.length;
+    const loading = send(
+      kind === "shortcut"
+        ? { type: "SELECT_TAB", increment: 1 }
+        : {
+            type: "ShowPopupFromGesture",
+            point: { x: 200, y: 200 },
+            requestId: "pending-pinch",
+            gesture: "pinch",
+          }
+    );
+    await flush();
+    releaseModifier();
+    assert.equal(switchedTabs.length, before);
+    deferModel = undefined;
+    release();
+    await loading;
+    await flush();
+    const confirms = kind === "shortcut" && !stayOpen;
+    assert.equal(api.store.isOpen, !confirms);
+    assert.equal(switchedTabs.length, before + (confirms ? 1 : 0));
+    if (confirms) assert.equal(switchedTabs[before], model.previousTabId);
+    hide();
+    await flush();
+    show();
+    await flush();
+  }
+  model.settings.isStayingOpen = false;
   for (const lateFailure of [false, true]) {
+    const before = switchedTabs.length;
     let release;
     deferModel = (done) => {
       release = done;
     };
     const inFlight = send({ type: "SELECT_TAB", increment: 1 });
     await flush();
+    releaseModifier();
     hide();
     await flush();
     show();
@@ -392,7 +440,13 @@ function hide() {
     release();
     chrome.runtime.lastError = undefined;
     assert.equal(await inFlight, null);
+    assert.equal(
+      switchedTabs.length,
+      before,
+      "cancelled releases cannot activate a tab"
+    );
   }
+  model.settings.isStayingOpen = true;
   await send({ type: "SELECT_TAB", increment: 1 });
   assert.equal(api.store.isOpen, true);
   assert.equal(api.isVisible(), true);

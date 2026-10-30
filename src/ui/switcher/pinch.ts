@@ -249,6 +249,8 @@ export function initializePinchGesture(): void {
 
   function onKey(event: KeyboardEvent): void {
     if (!event.isTrusted) return;
+    if (event.type === "keydown" && event.key === "Escape")
+      delete pinchWindow.__popupTabSwitcherPinchRequest;
     physicalControl = event.ctrlKey;
     if (
       physicalControl ||

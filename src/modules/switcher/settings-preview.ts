@@ -10,7 +10,6 @@ import { SettingsService } from "../settings/service";
 import { TabService } from "../tabs/service";
 import { getActiveTab } from "../tabs/get-active-tab";
 import { checkTab } from "../tabs/check-tab";
-import { activateTab } from "../tabs/lifecycle";
 import type { ITab } from "../tabs/contracts";
 import {
   notifyPreviewPopupShown,
@@ -120,19 +119,12 @@ export function attachSettingsPreview(port: chrome.runtime.Port): void {
       while (pending && active()) {
         pending = false;
         const tab = await capturedTarget;
-        if (!active() || !tab) return;
+        if (!active() || !tab || isCodeExecutionForbidden(tab)) return;
         const settings = await SettingsService.getSettings();
         if (!active()) return;
         const registry = await TabService.getTabRegistry();
         if (!active()) return;
         registry.setNumberOfTabsToShow(settings.numberOfTabsToShow);
-        if (isCodeExecutionForbidden(tab)) {
-          const previous = registry.findBackward(
-            (candidate) => !isCodeExecutionForbidden(candidate)
-          );
-          if (previous) await activateTab(previous);
-          return;
-        }
         const traceId = createRuntimeDebugTraceId();
         recordRuntimeDebug("settings_preview_received", {
           traceId,

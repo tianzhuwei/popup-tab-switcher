@@ -7,6 +7,7 @@ import { Port } from "../../platform/chrome/constants";
 import { SettingsService } from "../settings/service";
 import { defaultSettings } from "../settings/config";
 import { TabService } from "../tabs/service";
+import * as lifecycle from "../tabs/lifecycle";
 import * as service from "./service";
 import * as host from "./popup-host";
 import * as previews from "../previews/service";
@@ -184,6 +185,30 @@ describe("Settings preview port ownership", () => {
     await tick();
     assert.strictEqual(messages[1].type, SwitcherMessage.CLOSE_POPUP);
     assert.strictEqual(messages[1].tabId, first.id);
+  });
+
+  it("does not activate another tab or deliver a preview on protected pages", async () => {
+    let activations = 0;
+    replace(lifecycle, "activateTab", async () => {
+      activations++;
+      return true;
+    });
+    replace(TabService, "getTabRegistry", async () => ({
+      setNumberOfTabsToShow() {},
+      findBackward: () => first,
+    }));
+    for (const url of [
+      "chrome://extensions/",
+      "brave://settings/",
+      "https://chromewebstore.google.com/",
+    ]) {
+      active = { ...first, url };
+      const port = connect();
+      port.onMessage.emit({ type: SwitcherMessage.DEMO_SETTINGS });
+      await tick();
+    }
+    assert.strictEqual(activations, 0);
+    assert.deepStrictEqual(messages, []);
   });
 
   it("rejects ports outside the own top-level toolbar settings popup", async () => {
