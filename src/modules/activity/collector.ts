@@ -311,15 +311,6 @@ export class ActivityCollector {
     previous?: IFocusedInterval,
     association: Association = null
   ): Promise<void> {
-    const monotonic = previous ? time.monotonic - previous.monotonic : NaN;
-    const elapsed = previous ? time.at - previous.at : NaN;
-    const duration =
-      Number.isFinite(monotonic) &&
-      monotonic >= 0 &&
-      elapsed >= 0 &&
-      Math.abs(elapsed - monotonic) < 5_000
-        ? Math.round(monotonic)
-        : null;
     const event: IBehaviorEvent = {
       recordVersion: 1,
       dataEpoch: context.control.dataEpoch,
@@ -346,10 +337,9 @@ export class ActivityCollector {
         : "unknown",
       relatedDecisionId: association?.decisionId || null,
       actionId: association?.actionId || null,
-      // On a transition this closes the explicitly linked preceding interval.
-      // On close/blur the linked interval belongs to the event's own tab.
-      focusedDurationMs: duration,
-      durationQuality: duration === null ? "unknown" : "estimated",
+      // Duration belongs to the idle-aware focus ledger, not transition events.
+      focusedDurationMs: null,
+      durationQuality: "unknown",
       navigationKind: kind === "navigated" ? "unknown" : null,
       eligibilityVersion: "1",
     };

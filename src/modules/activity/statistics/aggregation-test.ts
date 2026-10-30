@@ -76,6 +76,13 @@ export function event(overrides: Partial<IBehaviorEvent> = {}): IBehaviorEvent {
     ...overrides,
   };
 }
+function focusEvent(overrides: Partial<IBehaviorEvent> = {}): IBehaviorEvent {
+  return event({
+    kind: "focus_interval",
+    eligibilityVersion: "focus-v2",
+    ...overrides,
+  });
+}
 export function visit(overrides: Partial<IHistoryVisit> = {}): IHistoryVisit {
   return {
     recordVersion: 1,
@@ -108,7 +115,7 @@ describe("Read-only browsing statistics aggregation", () => {
     const s = snapshot();
     s.pages = [page("old"), page("new")];
     s.events = [
-      event({
+      focusEvent({
         previousPageKey: "old",
         focusedDurationMs: 0,
         durationQuality: "estimated",
@@ -130,8 +137,7 @@ describe("Read-only browsing statistics aggregation", () => {
     const s = snapshot();
     s.pages = [page("old", "old.example.com")];
     s.events = [
-      event({
-        kind: "window_blur",
+      focusEvent({
         occurredAt: NOW - DAY,
         previousPageKey: "old",
         focusedDurationMs: 1_000,
@@ -179,7 +185,8 @@ describe("Read-only browsing statistics aggregation", () => {
     const s = snapshot();
     s.pages = [page("old", "old.example.com"), page("new", "new.example.com")];
     s.events = [
-      event({
+      event({ occurredAt: NOW - DAY + 1_000 }),
+      focusEvent({
         occurredAt: NOW - DAY + 1_000,
         previousPageKey: "old",
         focusedDurationMs: 2_000,
@@ -263,7 +270,8 @@ describe("Read-only browsing statistics aggregation", () => {
   it("reports unattributed evidence and unavailable history without fabricating durations", () => {
     const s = snapshot();
     s.events = [
-      event({
+      event(),
+      focusEvent({
         previousPageKey: "old",
         focusedDurationMs: 100,
         durationQuality: "estimated",
@@ -286,7 +294,7 @@ describe("Read-only browsing statistics aggregation", () => {
     const s = snapshot();
     s.pages = [page("old")];
     s.events = [
-      event({
+      focusEvent({
         occurredAt: Date.parse("2026-10-23T00:30:00Z"),
         previousPageKey: "old",
         focusedDurationMs: 3_600_000,
@@ -433,43 +441,31 @@ describe("Durable foreground statistics", () => {
     }
   });
 
-  it("keeps the legacy cutoff when a newer checkpoint races the query clock", () => {
+  it("excludes legacy foreground durations independently of the current ledger", () => {
     const s = focusedSnapshot();
-    s.focusLedger!.trackingSinceAt = 1000;
-    s.focusLedger!.observedAt = 3100;
     s.focusLedger!.current = null;
     s.events = [
       event({
-        occurredAt: 2000,
-        createdAt: 2000,
-        focusedDurationMs: 1000,
-        durationQuality: "estimated",
         previousPageKey: "old",
+        focusedDurationMs: 1_000,
+        durationQuality: "estimated",
       }),
-      event({
-        kind: "focus_interval",
-        eventId: "focus:old",
-        occurredAt: 2000,
-        createdAt: 2000,
-        focusedDurationMs: 1000,
-        durationQuality: "estimated",
+      focusEvent({
+        eligibilityVersion: "focus-v1",
         previousPageKey: "old",
+        focusedDurationMs: 1_000,
+        durationQuality: "estimated",
+      }),
+      focusEvent({
+        previousPageKey: "old",
+        focusedDurationMs: 2_000,
+        durationQuality: "estimated",
       }),
     ];
-    assert.strictEqual(read(s, 3000).totals.focusedMs, 1000);
-    assert.strictEqual(read(s, 3000).totals.knownIntervals, 1);
-    s.events = s.events.slice(0, 1);
-    for (const ledger of [
-      { ...s.focusLedger!, trackingSinceAt: 3100 },
-      { ...s.focusLedger!, dataEpoch: "foreign" },
-    ]) {
-      s.focusLedger = ledger;
-      assert.strictEqual(
-        read(s, 3000).totals.focusedMs,
-        1000,
-        "invalid cutoff must not remove legacy time"
-      );
-    }
+    assert.strictEqual(read(s).totals.focusedMs, 2_000);
+    assert.strictEqual(read(s).totals.knownIntervals, 1);
+    s.focusLedger = undefined;
+    assert.strictEqual(read(s).totals.focusedMs, 2_000);
   });
 
   it("clips a newer confirmed interval prefix to asOf without extrapolating", () => {
@@ -483,7 +479,7 @@ describe("Durable foreground statistics", () => {
     assert.strictEqual(read(s).totals.focusedMs, null);
   });
 
-  it("clips overlapping legacy durations and counts closed endpoint exactly at asOf", () => {
+  it("ignores legacy durations and counts the new closed endpoint exactly at asOf", () => {
     const s = focusedSnapshot();
     s.pages = [page("legacy", "legacy.example.com")];
     s.events = [
@@ -495,10 +491,11 @@ describe("Durable foreground statistics", () => {
       }),
     ];
     const before = read(s);
-    assert.strictEqual(before.totals.focusedMs, 90_000);
+    assert.strictEqual(before.totals.focusedMs, 60_000);
     s.events.push(
       event({
         kind: "focus_interval",
+        eligibilityVersion: "focus-v2",
         eventId: "focus:interval",
         previousPageKey: "current",
         occurredAt: NOW,
@@ -517,8 +514,8 @@ describe("Durable foreground statistics", () => {
       before.totals.knownIntervals
     );
     assert.strictEqual(
-      after.sites.find((row) => row.domain === "legacy.example.com")!.focusedMs,
-      30_000
+      after.sites.find((row) => row.domain === "legacy.example.com"),
+      undefined
     );
   });
 

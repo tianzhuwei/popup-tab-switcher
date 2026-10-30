@@ -1,6 +1,6 @@
 {
   "manifest_version": 3,
-  "version": "20261030.3",
+  "version": "20261030.4",
   "name": "Popup Tab Switcher",
   "description": "Makes switching between tabs more convenient.",
   "permissions": [
@@ -8,6 +8,7 @@
     "alarms",
     "contextMenus",
     "favicon",
+    "idle",
     "scripting",
     "storage",
     "tabs"

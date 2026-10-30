@@ -132,7 +132,8 @@ export class ActivityRepository {
     token: ICollectionToken,
     session: IFocusSession,
     target: IFocusTarget | null,
-    time: IFocusTime
+    time: IFocusTime,
+    confirmedOnly = false
   ): Promise<IFocusLedger | null> {
     // Detach observations from callers before the first asynchronous boundary.
     token = {
@@ -160,15 +161,18 @@ export class ActivityRepository {
         ((await tx.objectStore("meta").get("focusLedger")) as
           | IFocusLedger
           | undefined) || null;
-      const update = advanceFocus(
-        previous,
-        token,
-        session,
-        target,
-        time,
-        uuid(),
-        this.now()
-      );
+      const update =
+        confirmedOnly && previous && previous.dataEpoch === token.dataEpoch
+          ? pauseFocus(previous, this.now())
+          : advanceFocus(
+              previous,
+              token,
+              session,
+              target,
+              time,
+              uuid(),
+              this.now()
+            );
       if (!update) {
         await tx.done;
         return null;
@@ -275,6 +279,7 @@ export class ActivityRepository {
         await tx.store.put(seededUsage);
       }
       await tx.done;
+      await resetOldFocusedTime(db);
       this.database = db;
       return db;
     } catch (error) {
@@ -446,6 +451,7 @@ export class ActivityRepository {
         secret,
       });
       await tx.objectStore("meta").put(emptyUsage(now));
+      await tx.objectStore("meta").put({ key: "activeTimeReset", version: 1 });
       await tx.done;
       return control;
     } catch (error) {
@@ -1743,6 +1749,58 @@ export class ActivityRepository {
         () => {}
       );
     this.failure = new ActivityStorageError("unavailable");
+  }
+}
+
+/** Remove only the previous foreground-time measurements, once per database. */
+async function resetOldFocusedTime(db: ActivityDatabase): Promise<void> {
+  const tx = db.transaction(["events", "meta"], "readwrite");
+  void tx.done.catch(() => {});
+  try {
+    const meta = tx.objectStore("meta");
+    if (await meta.get("activeTimeReset")) {
+      await tx.done;
+      return;
+    }
+    const usage = (await meta.get("usage")) as IActivityUsage;
+    const ledger = (await meta.get("focusLedger")) as IFocusLedger | undefined;
+    if (ledger) {
+      usage.logicalBytes -= logicalBytes(ledger);
+      await meta.delete("focusLedger");
+    }
+    let cursor = await tx.objectStore("events").openCursor();
+    while (cursor) {
+      const stored = cursor.value;
+      if (stored.kind === "focus_interval") {
+        usage.logicalBytes -= stored.__bytes;
+        usage.counts.events--;
+        const key = producerKey(stored.runtimeSessionId, stored.producerId);
+        const producer = await meta.get(key);
+        if (producer) {
+          usage.logicalBytes -= logicalBytes(producer);
+          await meta.delete(key);
+        }
+        await cursor.delete();
+      } else if (stored.focusedDurationMs !== null) {
+        const { __bytes, ...record } = stored;
+        const clean = {
+          ...record,
+          focusedDurationMs: null,
+          durationQuality: "unknown" as const,
+        };
+        const bytes = logicalBytes(clean);
+        usage.logicalBytes += bytes - __bytes;
+        await cursor.update({ ...clean, __bytes: bytes });
+      }
+      cursor = await cursor.continue();
+    }
+    usage.logicalBytes = Math.max(0, usage.logicalBytes);
+    await meta.put(usage);
+    await meta.put({ key: "activeTimeReset", version: 1 });
+    await tx.done;
+  } catch (error) {
+    await abortTransaction(tx);
+    throw error;
   }
 }
 

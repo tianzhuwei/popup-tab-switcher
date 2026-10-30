@@ -21,6 +21,7 @@ describe("Foreground checkpoint observation ordering", () => {
   let active: boolean[];
   let windowRead: () => Promise<chrome.windows.Window>;
   let permitted: boolean;
+  let idle: chrome.idle.IdleState;
   const tab = {
     id: 1,
     windowId: 2,
@@ -41,6 +42,7 @@ describe("Foreground checkpoint observation ordering", () => {
     observations = [];
     active = [];
     permitted = true;
+    idle = "active";
     clock = { at: 1000, monotonic: 100 };
     window = {
       id: 2,
@@ -82,6 +84,7 @@ describe("Foreground checkpoint observation ordering", () => {
     observer = new FocusObserver({
       request: async (task) => (permitted ? task(context) : null),
       readWindow: () => windowRead(),
+      readIdle: async () => idle,
       now: () => ({ ...clock }),
       onFocus: (value) => active.push(value),
     });
@@ -97,6 +100,29 @@ describe("Foreground checkpoint observation ordering", () => {
     assert.strictEqual(writes.length, 1);
     assert(!JSON.stringify(writes).includes("https://"));
     assert.deepStrictEqual(active, [true]);
+  });
+  it("stops at confirmed time while idle or locked and resumes only when active", async () => {
+    const confirmedOnly: boolean[] = [];
+    context.services.repository.observeFocus = async (
+      _token,
+      _session,
+      value,
+      time,
+      confirmed
+    ) => {
+      observations.push({ target: value, time });
+      confirmedOnly.push(!!confirmed);
+      return { current: value } as never;
+    };
+    for (const state of ["idle", "locked", "active"] as const) {
+      idle = state;
+      await observer.prepare();
+    }
+    assert.deepStrictEqual(
+      observations.map((entry) => entry.target),
+      [null, null, target]
+    );
+    assert.deepStrictEqual(confirmedOnly, [true, true, false]);
   });
   it("does not read Chrome when collection does not admit the checkpoint", async () => {
     permitted = false;

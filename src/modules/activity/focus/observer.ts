@@ -2,6 +2,7 @@ import { getPublicTabMetadata } from "../../ranking/policy";
 import {
   isActivityCollectionEnabled,
   onActivityBoundary,
+  queueActivity,
   requestActivity,
 } from "../collection";
 import type { IActivityContext } from "../collection";
@@ -15,6 +16,7 @@ interface IObserverDependencies {
     task: (context: IActivityContext) => Promise<T>
   ) => Promise<T | null>;
   readWindow: () => Promise<chrome.windows.Window>;
+  readIdle: () => Promise<chrome.idle.IdleState>;
   now: () => IFocusTime;
   onFocus: (active: boolean) => void;
 }
@@ -72,11 +74,33 @@ export class FocusObserver {
         const state = await repository.getFocusState();
         if (state?.current?.tabId !== onlyTabId) return false;
       }
+      let confirmedOnly = false;
+      if (target) {
+        let idle: chrome.idle.IdleState;
+        try {
+          idle = await this.dependencies.readIdle();
+        } catch {
+          // Never extend an interval when the system's activity is unknown.
+          await repository.observeFocus(
+            context.control,
+            context.session,
+            null,
+            time,
+            true
+          );
+          return false;
+        }
+        if (idle !== "active") {
+          target = null;
+          confirmedOnly = true;
+        }
+      }
       const ledger = await repository.observeFocus(
         context.control,
         context.session,
         target,
-        time
+        time,
+        confirmedOnly
       );
       if (!ledger) return false;
       this.dependencies.onFocus(ledger.current !== null);
@@ -171,6 +195,14 @@ const alarmScheduler = new FocusAlarmScheduler({
 const observer = new FocusObserver({
   request: requestActivity,
   readWindow: () => chrome.windows.getLastFocused({ populate: true }),
+  readIdle: () =>
+    new Promise((resolve, reject) => {
+      chrome.idle.queryState(60, (state) => {
+        const error = chrome.runtime.lastError;
+        if (error) reject(error);
+        else resolve(state);
+      });
+    }),
   now: () => ({ at: Date.now(), monotonic: performance.now() }),
   onFocus(active) {
     focusActive = active;
@@ -204,6 +236,17 @@ export function prepareStatisticsFocus(): Promise<IStatisticsFocusContext | null
 export function initActivityFocus(): void {
   if (initialized) return;
   initialized = true;
+  chrome.idle?.onStateChanged?.addListener((state) => {
+    noteActivityFocusObservation();
+    const time = { at: Date.now(), monotonic: performance.now() };
+    if (state === "active") {
+      void prepareStatisticsFocus();
+    } else {
+      queueActivity((context) =>
+        observer.record(context, null, time).then(() => {})
+      );
+    }
+  });
   chrome.alarms.onAlarm.addListener((alarm) => {
     if (alarm.name === FOCUS_ALARM_NAME) {
       checkpointWake = true;

@@ -61,6 +61,67 @@ describe("Durable focused-time storage", () => {
     return result;
   }
 
+  it("clears only old time evidence once and preserves other events across restart", async () => {
+    await observe(0);
+    await observe(60_000, null);
+    const oldInterval = (await events())[0];
+    const { __bytes, ...oldEvent } = oldInterval;
+    await repository.write(control, {
+      events: [
+        {
+          ...oldEvent,
+          eventId: "ordinary",
+          kind: "activated",
+          producerId: "ordinary",
+          eligibilityVersion: "1",
+        },
+      ],
+    });
+    await observe(70_000);
+    const db = await openDB<IActivityDatabase>(name, ACTIVITY_DATABASE_VERSION);
+    await db.delete("meta", "activeTimeReset");
+    db.close();
+    repository.close();
+    repository = new ActivityRepository({ name, now: () => now });
+    const restored = await repository.getControl();
+    assert.strictEqual(restored.dataEpoch, control.dataEpoch);
+    assert.strictEqual(restored.collectionEnabled, true);
+    const remaining = await events();
+    assert.strictEqual(remaining.length, 1);
+    assert.strictEqual(remaining[0].eventId, "ordinary");
+    assert.strictEqual(remaining[0].focusedDurationMs, null);
+    assert.strictEqual(
+      (await repository.getDiagnosticStatus()).usage!.counts.events,
+      1
+    );
+    assert.strictEqual(await repository.getFocusState(), null);
+    await observe(80_000);
+    await observe(90_000, null);
+    repository.close();
+    repository = new ActivityRepository({ name, now: () => now });
+    await repository.initialize();
+    assert.strictEqual(
+      (await events()).length,
+      2,
+      "new intervals survive later restarts"
+    );
+  });
+
+  it("seals only the last confirmed prefix when idle was discovered after a missed event", async () => {
+    await observe(0);
+    await observe(60_000);
+    now = START + 90_000;
+    await repository.observeFocus(
+      control,
+      session,
+      null,
+      { at: now, monotonic: 90_000 },
+      true
+    );
+    assert.strictEqual((await events())[0].focusedDurationMs, 60_000);
+    assert.strictEqual((await repository.getFocusState())!.current, null);
+  });
+
   it("persists a single checkpoint ledger and atomically emits one stable completed event", async () => {
     const first = await observe(0);
     await observe(60_000);

@@ -173,7 +173,7 @@ export function BrowsingOverview() {
               />
               <MetricCard
                 icon="schedule"
-                label="Estimated focused time"
+                label="Estimated active time"
                 value={formatValue(statistics.totals.focusedMs, "focusedMs")}
                 note="Recorded foreground intervals"
               />
@@ -199,7 +199,8 @@ export function BrowsingOverview() {
               </i>
               <p>
                 Based on retained local records. Coverage may be incomplete;
-                foreground time includes idle time and excludes unverified gaps.
+                active time stops after one minute of system inactivity and
+                excludes unverified gaps.
                 <Show when={!statistics.coverage.historyEnabled}>
                   {" "}
                   History import is off, so visit counts are unavailable.
@@ -436,11 +437,12 @@ export function BrowsingOverview() {
                   visit counts.
                 </p>
                 <p>
-                  <strong>Estimated focused time</strong> sums recorded
-                  intervals while a tab was active in the focused browser
-                  window, including the current confirmed interval. It includes
-                  idle time, excludes unverified gaps, and does not measure
-                  active reading. An em dash means unavailable, not zero.
+                  <strong>Estimated active time</strong> sums recorded intervals
+                  while a tab was active in the focused browser window,
+                  including the current confirmed interval. It includes the
+                  first minute of inactivity, excludes unverified gaps, and does
+                  not measure active reading. An em dash means unavailable, not
+                  zero.
                 </p>
                 <p>
                   Periods cover the preceding{" "}
@@ -678,8 +680,8 @@ function hasTruncated(data: IBrowsingStatistics): boolean {
 function coverageReason(reason: string): string {
   const descriptions: Record<string, string> = {
     observed_evidence_only: "Only recorded observations are included",
-    foreground_time_estimated_no_idle_detection:
-      "Foreground estimates include idle time",
+    active_foreground_time_estimated:
+      "Active time pauses after one minute of system inactivity",
     open_and_worker_interrupted_intervals_not_counted:
       "Ongoing or interrupted intervals are excluded",
     current_interval_confirmed:

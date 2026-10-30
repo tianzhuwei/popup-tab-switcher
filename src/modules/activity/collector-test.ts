@@ -42,7 +42,14 @@ describe("Activity browser observations", () => {
       crypto: { configurable: true, value: webcrypto },
       chrome: {
         configurable: true,
-        value: { windows: { WINDOW_ID_NONE: -1 } },
+        value: {
+          windows: { WINDOW_ID_NONE: -1 },
+          runtime: {},
+          idle: {
+            queryState: (_seconds: number, callback: (state: string) => void) =>
+              callback("active"),
+          },
+        },
       },
     });
   });
@@ -169,7 +176,7 @@ describe("Activity browser observations", () => {
     await flush();
     const activated = events().filter((event) => event.kind === "activated");
     assert.strictEqual(activated[1].previousTabKey, "tab-1");
-    assert.strictEqual(activated[1].focusedDurationMs, 500);
+    assert.strictEqual(activated[1].focusedDurationMs, null);
     assert.strictEqual(activated[1].activationCause, "popup_confirm");
     const changed = tab(2, { url: "https://example.com/new?x=1" });
     collector.updated(2, { url: changed.url }, changed, time(900));
@@ -194,7 +201,7 @@ describe("Activity browser observations", () => {
     await flush();
     assert.strictEqual(
       events().find((event) => event.kind === "window_blur")?.focusedDurationMs,
-      100
+      null
     );
     collector.reset();
     collector.activated({ tabId: 1, windowId: 1 }, time(500));
@@ -222,7 +229,7 @@ describe("Activity browser observations", () => {
     collector.activated({ tabId: 2, windowId: 1 }, time(600));
     await flush();
     assert.strictEqual(events().pop()?.previousTabKey, "tab-1");
-    assert.strictEqual(events().pop()?.focusedDurationMs, 300);
+    assert.strictEqual(events().pop()?.focusedDurationMs, null);
   });
 
   it("starts intervals only for active navigation in the focused window", async () => {
@@ -245,7 +252,7 @@ describe("Activity browser observations", () => {
     collector.activated({ tabId: 2, windowId: 1 }, time(500));
     await flush();
     assert.strictEqual(events().pop()?.previousTabKey, "tab-1");
-    assert.strictEqual(events().pop()?.focusedDurationMs, 200);
+    assert.strictEqual(events().pop()?.focusedDurationMs, null);
   });
 
   it("does not resurrect an observation after asynchronous identity work crossed a boundary", async () => {

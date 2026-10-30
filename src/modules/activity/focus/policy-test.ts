@@ -42,6 +42,17 @@ describe("Durable focus interval policy", () => {
     assert.strictEqual(next.ledger.current!.startedAt, 1_000);
     assert.strictEqual(next.ledger.current!.confirmedThrough, 61_000);
   });
+  it("seals at the one-minute idle transition and starts a fresh interval on activity", () => {
+    const first = observe(null, 1_000);
+    const idle = observe(first.ledger, 61_000, null);
+    assert.strictEqual(idle.event!.focusedDurationMs, 60_000);
+    assert.strictEqual(idle.ledger.current, null);
+    const resumed = observe(idle.ledger, 300_000);
+    assert.strictEqual(resumed.event, null);
+    assert.strictEqual(resumed.ledger.current!.startedAt, 300_000);
+    const closed = observe(resumed.ledger, 320_000, null);
+    assert.strictEqual(closed.event!.focusedDurationMs, 20_000);
+  });
   it("seals a foreground transition exactly once, including a genuine zero duration", () => {
     const first = observe(null, 1_000);
     const next = observe(first.ledger, 1_000, {

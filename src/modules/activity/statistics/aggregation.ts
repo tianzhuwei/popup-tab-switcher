@@ -150,6 +150,11 @@ export function aggregateBrowsingStatistics(
       if (day) increment(day, "activations");
     }
     if (
+      event.kind !== "focus_interval" ||
+      event.eligibilityVersion !== "focus-v2"
+    )
+      continue;
+    if (
       event.focusedDurationMs === null ||
       !Number.isFinite(event.focusedDurationMs) ||
       event.focusedDurationMs < 0 ||
@@ -159,20 +164,11 @@ export function aggregateBrowsingStatistics(
       if (event.focusedDurationMs === null) unknownIntervals++;
       continue;
     }
-    // Legacy event durations may overlap durable intervals after the upgrade.
     const start = Math.max(from, event.occurredAt - event.focusedDurationMs);
-    const end = Math.min(
-      event.occurredAt,
-      event.kind === "focus_interval" ? to : focusLedger?.trackingSinceAt ?? to
-    );
+    const end = Math.min(event.occurredAt, to);
     if (
       start > end ||
-      (start === end &&
-        (event.focusedDurationMs !== 0 ||
-          end >= to ||
-          (focusLedger &&
-            event.kind !== "focus_interval" &&
-            end >= focusLedger.trackingSinceAt)))
+      (start === end && (event.focusedDurationMs !== 0 || end >= to))
     )
       continue;
     addDuration(site(event.previousPageKey), start, end);
@@ -258,7 +254,7 @@ export function aggregateBrowsingStatistics(
   totals.siteCount = sortedSites.length;
   const reasons = [
     "observed_evidence_only",
-    "foreground_time_estimated_no_idle_detection",
+    "active_foreground_time_estimated",
     focusLedger
       ? "unconfirmed_gaps_not_counted"
       : "open_and_worker_interrupted_intervals_not_counted",

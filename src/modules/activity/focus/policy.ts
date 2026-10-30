@@ -149,7 +149,7 @@ function completedFocus(
     focusedDurationMs: Math.max(0, end - current.startedAt),
     durationQuality: "estimated",
     navigationKind: null,
-    eligibilityVersion: "focus-v1",
+    eligibilityVersion: "focus-v2",
   };
 }
 

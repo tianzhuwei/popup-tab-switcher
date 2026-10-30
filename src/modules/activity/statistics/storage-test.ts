@@ -46,6 +46,11 @@ describe("Browsing statistics snapshot storage", () => {
     for (const source of [
       event({
         eventId: "valid",
+      }),
+      event({
+        eventId: "focus:valid",
+        kind: "focus_interval",
+        eligibilityVersion: "focus-v2",
         focusedDurationMs: 1_000,
         durationQuality: "estimated",
         previousPageKey: "old",
@@ -127,6 +132,7 @@ describe("Browsing statistics snapshot storage", () => {
     await tx.objectStore("events").put({
       ...event({
         kind: "focus_interval",
+        eligibilityVersion: "focus-v2",
         eventId: "focus:current",
         producerId: "focus:current",
         previousPageKey: "unresolved",
@@ -170,9 +176,9 @@ describe("Browsing statistics snapshot storage", () => {
     assert.strictEqual(result.totals.activations, 1);
     assert.strictEqual(result.totals.historyVisits, 1);
     assert.strictEqual(result.totals.focusedMs, 1_000);
-    assert.strictEqual(result.coverage.scanned.events, 2);
+    assert.strictEqual(result.coverage.scanned.events, 3);
     const db = await openDB(name, ACTIVITY_DATABASE_VERSION);
-    assert.strictEqual(await db.count("events"), 3);
+    assert.strictEqual(await db.count("events"), 4);
     db.close();
     assert.deepStrictEqual(
       (await repository.getDiagnosticStatus()).usage,

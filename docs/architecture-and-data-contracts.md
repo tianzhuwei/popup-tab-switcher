@@ -106,13 +106,13 @@ flowchart TD
 - `modules/activity/statistics/contracts.ts` 定义只读查询；`storage.ts` 在同一个有界只读事务内读取原记录；`aggregation.ts` 负责窗口裁剪、域名归属和本地日期分桶。`ActivityRepository.getBrowsingStatistics` 提供后台入口，不新增数据库或索引。
 - `statistics/handlers.ts` 仅接受完整配置页的可信顶层 sender，检查范围、时区与查询前后 dataEpoch／历史授权状态；`app/message-handlers.ts` 装配，`ui/api/statistics.ts` 传输，`ui/settings/browsing-overview.tsx` 展示。原 Diagnostics 的导出、清空和学习控制权限不扩展给概览。
 - 查询窗口是后端 `asOf` 之前连续 1／7／30 个 24 小时；区间为 `[from, to)`。每日图按请求的 IANA 时区切分，包含夏令时和首尾部分日期；不复用 UTC 日摘要冒充本地日统计。
-- 导航访问只来自启用且授权的 `historyVisits`；`activated` 单列为标签切换。前台估算时长来自 `durationQuality=estimated` 的区间，归属 `previousPageKey`，与窗口／日期求交；同时合并 ledger 中当前已确认区间。旧时长按 trackingSinceAt 截断以免重复，未知空档不补算；没有证据显示 null，UI 显示 `—`。
+- 导航访问只来自启用且授权的 `historyVisits`；`activated` 单列为标签切换。活跃时长只来自 `focus-v2` 的已确认区间，归属 `previousPageKey`，与窗口／日期求交；同时合并 ledger 中当前已确认区间。旧口径时长在首次初始化时单独清除，不清理其他活动，未知空档不补算；没有证据显示 null，UI 显示 `—`。
 - 历史功能和权限有效时，元数据可回退到保留的历史摘要域名，无法归属的记录单列于覆盖信息。每个来源扫描最多 20,000 条，元数据各最多 1,000 条，站点返回最多 200 个；总数覆盖所有已扫描记录，不限于返回的站点行。截断、淘汰、采集状态与未知时长明确标记，不承诺完整浏览历史。
 - 统计按需计算，不在开窗／手势热路径查询，不轮询、不自动启用采集或历史权限、不外发，也不改变预测输入。统计结果不写入另一份永久缓存；继承原库保留、停用和清空规则，前端切换范围／离开页面会丢弃迟到响应。
 
 ### 2.2 持久化前台区间
 
-`modules/activity/focus` 负责独立的前台时长证据：contracts 定义 target／session／time 和单条 ledger；policy 处理继续、结束、休眠／时钟异常与新会话；storage 与 repository 在同一事务保存 ledger、focus_interval 事件和原预算／producer 计数；observer 连接原采集队列、实际前台快照与一分钟 alarm。普通采集事件保留原字段；仅统计使用新旧时长切换点，不改变模型输入。
+`modules/activity/focus` 负责独立的前台时长证据：contracts 定义 target／session／time 和单条 ledger；policy 处理继续、结束、休眠／时钟异常与新会话；storage 与 repository 在同一事务保存 ledger、focus_interval 事件和原预算／producer 计数；observer 连接原采集队列、实际前台快照与一分钟 alarm。普通采集事件保留原字段；统计只使用 focus-v2，不改变模型输入。使用 `idle` 识别一分钟系统无输入和锁屏；活动恢复时重新确认前台，状态未知时只保留已确认前缀。
 
 ledger 位于原 meta，包含 dataEpoch、collectionRevision、runtimeSessionId、workerRunId、trackingSinceAt、version、observedAt／monotonic，以及当前 tabId／windowId／tabKey／pageKey／domain／intervalId／startedAt／confirmedThrough。没有 URL、正文、Key 或新数据表。每次确认只覆盖该记录；结束时写一条具有稳定 ID 的 focus_interval。学习清空删除整个状态，暂停只保留已确认部分。
 

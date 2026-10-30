@@ -369,6 +369,7 @@ export interface IIdentityRecord {
 
 export type ActivityMeta =
   | IFocusLedger
+  | { key: "activeTimeReset"; version: 1 }
   | IActivityControl
   | IIdentityRecord
   | IProducerState
