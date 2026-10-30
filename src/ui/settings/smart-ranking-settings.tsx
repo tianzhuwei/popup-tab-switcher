@@ -1,5 +1,5 @@
 import { createSignal, onCleanup, onMount } from "solid-js";
-import { Show } from "solid-js/web";
+import { For, Show } from "solid-js/web";
 import styles from "./settings.module.scss";
 import rankingStyles from "./smart-ranking-settings.module.scss";
 import type { ISettingsResetTarget } from "./settings-reset";
@@ -26,6 +26,11 @@ import type {
 } from "../../modules/ranking/contracts";
 
 type SettingsAction = "test" | "save" | "toggle";
+const providerOptions: { id: RankingProvider; name: string; model: string }[] =
+  [
+    { id: "jev", name: "Jev", model: "jev-latest" },
+    { id: "bailian", name: "Alibaba Cloud", model: "decision-model-preview" },
+  ];
 
 interface IProps {
   active: boolean;
@@ -54,6 +59,12 @@ export function SmartRankingSettings(props: IProps) {
   const [testResult, setTestResult] = createSignal<ISmartRankingTestResult>();
   const [error, setError] = createSignal("");
   const [keyVisible, setKeyVisible] = createSignal(false);
+  const [activeProvider, setActiveProvider] = createSignal<RankingProvider>(
+    defaultSmartRankingConfig.provider
+  );
+  const [savedProviders, setSavedProviders] = createSignal(
+    normalizeSmartRankingProviders(undefined, defaultSmartRankingConfig)
+  );
   let savedConfig = { ...defaultSmartRankingConfig };
   let dirty = false;
   let statusPending = false;
@@ -98,127 +109,170 @@ export function SmartRankingSettings(props: IProps) {
         />
       </div>
       <Show when={!props.compact}>
-        <div class={rankingStyles.field}>
-          <label for="smartRankingProvider">Provider</label>
-          <select
-            id="smartRankingProvider"
-            value={config().provider}
-            disabled={pending() || !loaded()}
-            onChange={(event) => {
-              const provider = event.currentTarget.value as RankingProvider;
-              setKeyVisible(false);
-              updateConfig({
-                provider,
-                ...providers()[provider],
-              });
-            }}
-          >
-            <option value="bailian">Alibaba Cloud Bailian</option>
-            <option value="jev">Jev (Typesafe)</option>
-          </select>
+        <div
+          class={rankingStyles.providers}
+          role="group"
+          aria-label="Provider to edit"
+        >
+          <For each={providerOptions}>
+            {(provider) => (
+              <button
+                type="button"
+                aria-pressed={config().provider === provider.id}
+                class={rankingStyles.provider}
+                classList={{
+                  [rankingStyles.providerSelected]:
+                    config().provider === provider.id,
+                }}
+                disabled={pending() || !loaded()}
+                on:click={() => {
+                  if (config().provider === provider.id) return;
+                  setKeyVisible(false);
+                  updateConfig({
+                    provider: provider.id,
+                    ...providers()[provider.id],
+                  });
+                }}
+              >
+                <span class={rankingStyles.providerRadio} aria-hidden="true" />
+                <span class={rankingStyles.providerName}>{provider.name}</span>
+                <Show
+                  when={provider.id === activeProvider()}
+                  fallback={
+                    <Show when={savedProviders()[provider.id].apiKey}>
+                      <span class={rankingStyles.badge}>Configured</span>
+                    </Show>
+                  }
+                >
+                  <span class={rankingStyles.activeBadge}>
+                    {config().enabled ? "Active" : "Selected"}
+                  </span>
+                </Show>
+              </button>
+            )}
+          </For>
         </div>
-        <div class={rankingStyles.field}>
-          <label for="smartRankingEndpoint">System One endpoint</label>
-          <input
-            id="smartRankingEndpoint"
-            type="url"
-            value={config().endpoint}
-            disabled={pending() || !loaded()}
-            spellcheck={false}
-            autocomplete="off"
-            onInput={(event) =>
-              updateConfig({ endpoint: event.currentTarget.value })
+        <div class={rankingStyles.providerDetails}>
+          <h3 class={rankingStyles.providerHeading}>
+            {
+              providerOptions.find(
+                (provider) => provider.id === config().provider
+              )?.name
             }
-          />
-        </div>
-        <div class={rankingStyles.field}>
-          <label for="smartRankingApiKey">API Key</label>
-          <div class={rankingStyles.keyField}>
+          </h3>
+          <div class={rankingStyles.field}>
+            <span class={rankingStyles.fieldLabel}>Model</span>
+            <div class={rankingStyles.model}>
+              {
+                providerOptions.find(
+                  (provider) => provider.id === config().provider
+                )?.model
+              }
+            </div>
+          </div>
+          <div class={rankingStyles.field}>
+            <label for="smartRankingEndpoint">System One endpoint</label>
             <input
-              id="smartRankingApiKey"
-              class={rankingStyles.keyInput}
-              type={keyVisible() ? "text" : "password"}
-              value={config().apiKey}
+              id="smartRankingEndpoint"
+              type="url"
+              value={config().endpoint}
               disabled={pending() || !loaded()}
-              autocomplete="off"
               spellcheck={false}
+              autocomplete="off"
               onInput={(event) =>
-                updateConfig({ apiKey: event.currentTarget.value })
+                updateConfig({ endpoint: event.currentTarget.value })
               }
             />
-            <button
-              type="button"
-              class={rankingStyles.keyVisibility}
-              aria-label={keyVisible() ? "Hide API key" : "Show API key"}
-              aria-pressed={keyVisible()}
-              disabled={pending() || !loaded()}
-              on:click={() => setKeyVisible(!keyVisible())}
-            >
-              <svg
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.7"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                aria-hidden="true"
+          </div>
+          <div class={rankingStyles.field}>
+            <label for="smartRankingApiKey">API Key</label>
+            <div class={rankingStyles.keyField}>
+              <input
+                id="smartRankingApiKey"
+                class={rankingStyles.keyInput}
+                type={keyVisible() ? "text" : "password"}
+                value={config().apiKey}
+                disabled={pending() || !loaded()}
+                autocomplete="off"
+                spellcheck={false}
+                onInput={(event) =>
+                  updateConfig({ apiKey: event.currentTarget.value })
+                }
+              />
+              <button
+                type="button"
+                class={rankingStyles.keyVisibility}
+                aria-label={keyVisible() ? "Hide API key" : "Show API key"}
+                aria-pressed={keyVisible()}
+                disabled={pending() || !loaded()}
+                on:click={() => setKeyVisible(!keyVisible())}
               >
-                <path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6-10-6-10-6Z" />
-                <circle cx="12" cy="12" r="3" />
-                <Show when={keyVisible()}>
-                  <path d="M4 4l16 16" />
-                </Show>
-              </svg>
-            </button>
+                <svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.7"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6-10-6-10-6Z" />
+                  <circle cx="12" cy="12" r="3" />
+                  <Show when={keyVisible()}>
+                    <path d="M4 4l16 16" />
+                  </Show>
+                </svg>
+              </button>
+            </div>
+          </div>
+          <div class={rankingStyles.actions}>
+            <span class={rankingStyles.buttons}>
+              <button
+                type="button"
+                class={rankingStyles.test}
+                disabled={pending() || !loaded()}
+                on:click={() => startAction("test")}
+              >
+                Test connection
+              </button>
+              <button
+                type="button"
+                class={rankingStyles.save}
+                disabled={pending() || !loaded()}
+                on:click={() => startAction("save")}
+              >
+                {config().provider === activeProvider()
+                  ? "Save changes"
+                  : "Save & use"}
+              </button>
+            </span>
+            <span class={rankingStyles.status} role="status" aria-live="polite">
+              {pending()
+                ? pendingAction() === "test"
+                  ? "Testing…"
+                  : pendingAction() === "save"
+                  ? "Saving…"
+                  : pendingAction() === "toggle"
+                  ? "Updating…"
+                  : "Loading…"
+                : testResult()
+                ? `${testResult()!.ok ? "Test passed" : "Test failed"}: ${
+                    testResult()!.message
+                  }${
+                    testResult()!.elapsedMs !== undefined
+                      ? ` (${testResult()!.elapsedMs} ms)`
+                      : ""
+                  }`
+                : status()}
+            </span>
           </div>
         </div>
         <p class={rankingStyles.note}>
-          When enabled, public tab titles, domains, local time and usage
-          statistics are sent to the selected provider. Screenshots and full
-          URLs are not sent. The API Key is stored locally. The switch applies
-          immediately using saved API settings. Save applies only to provider,
-          endpoint and API Key changes. Test sends a small sample request
-          without saving or enabling smart ranking.
+          Keys are stored separately on this device. When enabled, public tab
+          titles, domains, local time and usage statistics are sent to the
+          active provider. Screenshots and full URLs are not sent. Test uses
+          sample data without saving.
         </p>
-        <div class={rankingStyles.actions}>
-          <span class={rankingStyles.status} role="status" aria-live="polite">
-            {pending()
-              ? pendingAction() === "test"
-                ? "Testing…"
-                : pendingAction() === "save"
-                ? "Saving…"
-                : pendingAction() === "toggle"
-                ? "Updating…"
-                : "Loading…"
-              : testResult()
-              ? `${testResult()!.ok ? "Test passed" : "Test failed"}: ${
-                  testResult()!.message
-                }${
-                  testResult()!.elapsedMs !== undefined
-                    ? ` (${testResult()!.elapsedMs} ms)`
-                    : ""
-                }`
-              : status()}
-          </span>
-          <span class={rankingStyles.buttons}>
-            <button
-              type="button"
-              class={rankingStyles.save}
-              disabled={pending() || !loaded()}
-              on:click={() => startAction("test")}
-            >
-              Test
-            </button>
-            <button
-              type="button"
-              class={rankingStyles.save}
-              disabled={pending() || !loaded()}
-              on:click={() => startAction("save")}
-            >
-              Save
-            </button>
-          </span>
-        </div>
       </Show>
       <Show when={props.compact && !loaded() && !pending()}>
         <p class={rankingStyles.error} role="alert">
@@ -256,6 +310,10 @@ export function SmartRankingSettings(props: IProps) {
     dirty = false;
     settingsRevision++;
     savedConfig = { ...settings.config };
+    setActiveProvider(settings.config.provider);
+    setSavedProviders(
+      normalizeSmartRankingProviders(settings.providers, settings.config)
+    );
     setConfig(settings.config);
     setProviders(
       normalizeSmartRankingProviders(settings.providers, settings.config)
@@ -348,6 +406,10 @@ export function SmartRankingSettings(props: IProps) {
         }
         if (!settings?.config) return;
         savedConfig = { ...settings.config };
+        setActiveProvider(settings.config.provider);
+        setSavedProviders(
+          normalizeSmartRankingProviders(settings.providers, settings.config)
+        );
         setConfig((draft) => ({ ...draft, enabled: settings.config.enabled }));
         applyStatus(settings.status);
         if (settings.status.state !== "error")
@@ -408,7 +470,7 @@ export function SmartRankingSettings(props: IProps) {
           };
     if (action === "toggle")
       setConfig((draft) => ({ ...draft, enabled: next.enabled }));
-    const profiles = normalizeSmartRankingProviders(providers(), next);
+    const profiles = normalizeSmartRankingProviders(savedProviders(), next);
     setError("");
     setTestResult(undefined);
     let permissionOrigin: string;
@@ -506,6 +568,10 @@ export function SmartRankingSettings(props: IProps) {
         if (action === "toggle") {
           // Only the enabled state changes; API drafts and per-provider edits stay intact.
           savedConfig = { ...settings.config };
+          setActiveProvider(settings.config.provider);
+          setSavedProviders(
+            normalizeSmartRankingProviders(settings.providers, settings.config)
+          );
           setConfig((draft) => ({
             ...draft,
             enabled: settings.config.enabled,
@@ -514,9 +580,30 @@ export function SmartRankingSettings(props: IProps) {
           if (dirty && settings.status.state !== "error")
             setStatus(`${settings.status.message} Unsaved API changes.`);
         } else if (settings.status.state === "error") {
+          // A later step can fail after the configuration was already saved.
+          savedConfig = { ...settings.config };
+          setActiveProvider(settings.config.provider);
+          setSavedProviders(
+            normalizeSmartRankingProviders(settings.providers, settings.config)
+          );
+          setConfig((draft) => ({
+            ...draft,
+            enabled: settings.config.enabled,
+          }));
           applyStatus(settings.status);
         } else {
+          const other = next.provider === "jev" ? "bailian" : "jev";
+          const otherDraft = providers()[other];
           applySettings(settings);
+          const savedOther = settings.providers[other];
+          if (
+            otherDraft.endpoint !== savedOther.endpoint ||
+            otherDraft.apiKey !== savedOther.apiKey
+          ) {
+            setProviders((current) => ({ ...current, [other]: otherDraft }));
+            dirty = true;
+            setStatus("Saved. Other provider has unsaved changes.");
+          }
         }
       }
     } catch (reason) {

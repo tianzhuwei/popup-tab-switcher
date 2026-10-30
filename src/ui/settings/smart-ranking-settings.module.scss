@@ -24,6 +24,111 @@
   color-scheme: dark;
 }
 
+.providers {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin: 8px 16px 12px;
+}
+
+.provider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 13px 12px;
+  border: 1px solid var(--settings-border-color);
+  border-radius: 10px;
+  background: var(--settings-card-background);
+  color: var(--settings-text-primary);
+  text-align: left;
+  font-size: 13px;
+  cursor: pointer;
+
+  &:hover:not(:disabled) {
+    background: var(--settings-row-hover);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--settings-accent-color);
+    outline-offset: 2px;
+  }
+
+  &:disabled {
+    opacity: 0.6;
+  }
+}
+
+.providerSelected {
+  border-color: var(--settings-accent-color);
+  background: var(--settings-selected);
+}
+
+.providerRadio {
+  flex: 0 0 16px;
+  width: 16px;
+  height: 16px;
+  border: 1px solid var(--settings-text-secondary);
+  border-radius: 50%;
+}
+
+.providerSelected .providerRadio {
+  border-color: var(--settings-accent-color);
+  background: var(--settings-accent-color);
+  box-shadow: inset 0 0 0 3px var(--settings-selected);
+}
+
+.providerName {
+  flex: 1;
+  font-weight: 600;
+}
+
+.badge,
+.activeBadge {
+  border-radius: 6px;
+  padding: 3px 6px;
+  color: var(--settings-text-secondary);
+  background: var(--settings-row-hover);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.activeBadge {
+  color: var(--settings-accent-color);
+  background: var(--settings-selected);
+}
+
+.providerDetails {
+  margin: 0 16px;
+  padding: 12px 0 4px;
+  border: 1px solid var(--settings-border-color);
+  border-radius: 12px;
+  background: var(--settings-card-background);
+}
+
+.providerHeading {
+  margin: 0 16px 4px;
+  color: var(--settings-text-primary);
+  font-size: 15px;
+}
+
+.fieldLabel {
+  font-weight: 500;
+}
+
+.model {
+  padding: 8px 10px;
+  border: 1px solid var(--settings-border-color);
+  border-radius: 8px;
+  color: var(--settings-text-secondary);
+}
+
+@media (max-width: 580px) {
+  .providers {
+    grid-template-columns: 1fr;
+  }
+}
+
 .field {
   display: flex;
   flex-direction: column;
@@ -123,6 +228,7 @@
 .actions {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   width: 100%;
   min-width: 0;
   gap: 12px;
@@ -138,7 +244,8 @@
   overflow-wrap: anywhere;
 }
 
-.save {
+.save,
+.test {
   flex: 0 0 auto;
   border: 1px solid var(--settings-border-color);
   border-radius: 8px;
@@ -160,6 +267,11 @@
     opacity: 0.6;
     cursor: default;
   }
+}
+
+.save {
+  background: var(--settings-accent-color);
+  color: var(--settings-card-background);
 }
 
 .buttons {

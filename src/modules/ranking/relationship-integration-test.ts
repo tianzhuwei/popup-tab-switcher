@@ -589,6 +589,30 @@ describe("smart ranking relationship integration", () => {
     assert.strictEqual(second.config.apiKey, "next-saved-key");
   });
 
+  it("switches providers without overwriting the other saved profile", async () => {
+    const before = await ranking.getSmartRankingSettings();
+    const other = {
+      endpoint: "https://api.typesafe.ai/v1/systemone",
+      apiKey: "jev-key",
+    };
+    const switched = await ranking.saveSmartRankingConfig(
+      { ...before.config, provider: "jev", ...other },
+      { ...before.providers, jev: other }
+    );
+    assert.strictEqual(switched.config.provider, "jev");
+    assert.strictEqual(switched.config.enabled, before.config.enabled);
+    assert.deepStrictEqual(
+      switched.providers.bailian,
+      before.providers.bailian
+    );
+    assert.deepStrictEqual(switched.providers.jev, other);
+    reloadWorker();
+    assert.deepStrictEqual(
+      (await ranking.getSmartRankingSettings()).providers,
+      switched.providers
+    );
+  });
+
   it("serializes API saves and switches without losing keys or reviving a stale flag", async () => {
     const before = await ranking.getSmartRankingSettings();
     await Promise.all([
