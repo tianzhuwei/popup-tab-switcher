@@ -23,6 +23,7 @@ export const RUNTIME_DEBUG_EVENTS = [
   "probe_unhealthy",
   "probe_uncertain",
   "probe_ready",
+  "host_presence_checked",
   "injection_started",
   "injection_failed",
   "initialization_recovery",
@@ -103,6 +104,9 @@ export const RUNTIME_DEBUG_REASONS = [
   "context_changed",
   "duplicate",
   "invalid_request",
+  "present",
+  "mismatch",
+  "not_checked",
 ] as const;
 export type RuntimeDebugReason = typeof RUNTIME_DEBUG_REASONS[number];
 

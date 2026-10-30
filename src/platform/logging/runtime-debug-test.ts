@@ -32,6 +32,35 @@ const fixture = (time = 1): IRuntimeDebugRecord => ({
   scope: "content",
   level: "info",
 });
+
+describe("host presence debug records", () => {
+  it("keeps only approved outcomes and drops page details", () => {
+    const records = sanitizeRuntimeDebugRecords([
+      {
+        ...fixture(),
+        event: "host_presence_checked",
+        reason: "present",
+        url: "https://private.example/secret",
+      },
+      {
+        ...fixture(),
+        event: "host_presence_checked",
+        reason: "not_checked",
+        title: "private",
+      },
+      {
+        ...fixture(),
+        event: "host_presence_checked",
+        reason: "private page text",
+      },
+    ]);
+    assert.deepStrictEqual(
+      records.map((record) => record.reason),
+      ["present", "not_checked", undefined]
+    );
+    assert(!JSON.stringify(records).includes("private"));
+  });
+});
 function memory(initial: Record<string, unknown> = {}) {
   const values = { ...initial };
   const writes: Record<string, unknown>[] = [];

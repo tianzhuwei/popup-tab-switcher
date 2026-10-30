@@ -16,8 +16,10 @@ const POPUP_PROBE_TIMEOUT = 1000;
 /** Other extension listeners can close a probe channel before the lazy host exists. */
 async function isPopupHostMissing(
   tabId: number,
-  target: IPopupMessageTarget
+  target: IPopupMessageTarget,
+  traceId?: string
 ): Promise<boolean | undefined> {
+  const startedAt = Date.now();
   let timeout: ReturnType<typeof setTimeout> | undefined;
   const injectionTarget: chrome.scripting.InjectionTarget & {
     documentIds?: string[];
@@ -28,7 +30,7 @@ async function isPopupHostMissing(
       : { frameIds: [target.frameId ?? 0] }),
   };
   try {
-    return await Promise.race([
+    const outcome = await Promise.race([
       chrome.scripting
         .executeScript({
           target: injectionTarget,
@@ -45,13 +47,31 @@ async function isPopupHostMissing(
             (!target.documentId || result.documentId === target.documentId) &&
             typeof result.result === "boolean"
           )
-            return result.result;
+            return result.result ? ("missing" as const) : ("present" as const);
+          return "mismatch" as const;
         }),
-      new Promise<undefined>((resolve) => {
-        timeout = setTimeout(() => resolve(undefined), POPUP_PROBE_TIMEOUT);
+      new Promise<"timeout">((resolve) => {
+        timeout = setTimeout(() => resolve("timeout"), POPUP_PROBE_TIMEOUT);
       }),
     ]);
-  } catch {
+    recordRuntimeDebug("host_presence_checked", {
+      tabId,
+      traceId,
+      reason: outcome,
+      durationMs: Date.now() - startedAt,
+    });
+    return outcome === "missing"
+      ? true
+      : outcome === "present"
+      ? false
+      : undefined;
+  } catch (error) {
+    recordRuntimeError("host_presence_checked", error, {
+      tabId,
+      traceId,
+      reason: "failed",
+      durationMs: Date.now() - startedAt,
+    });
     return undefined;
   } finally {
     if (timeout !== undefined) clearTimeout(timeout);
@@ -86,13 +106,26 @@ export async function probePopupHost(
     );
     return response === false ? false : undefined;
   } catch (error) {
+    const closedBeforeResponse =
+      error instanceof Error &&
+      /message (?:port|channel) closed before a response/i.test(error.message);
+    if (
+      error instanceof Error &&
+      /(?:message )?(?:port|channel) closed/i.test(error.message) &&
+      !closedBeforeResponse
+    ) {
+      recordRuntimeDebug("host_presence_checked", {
+        tabId,
+        traceId,
+        reason: "not_checked",
+        durationMs: Date.now() - startedAt,
+      });
+    }
     const missing =
       error instanceof Error &&
       (/Receiving end does not exist/i.test(error.message) ||
-        (/message (?:port|channel) closed before a response/i.test(
-          error.message
-        ) &&
-          (await isPopupHostMissing(tabId, target)) === true));
+        (closedBeforeResponse &&
+          (await isPopupHostMissing(tabId, target, traceId)) === true));
     if (missing) {
       recordRuntimeError("probe_missing", error, {
         tabId,

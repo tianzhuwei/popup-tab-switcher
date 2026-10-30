@@ -3,6 +3,7 @@ import { Command } from "../../platform/chrome/constants";
 import { TabService } from "../tabs/service";
 import type { ITab } from "../tabs/contracts";
 import * as previews from "../previews/service";
+import * as debug from "../../platform/logging/runtime-debug";
 import { popupHost, probePopupHost } from "./popup-host";
 import {
   deliverPopupRequest,
@@ -31,6 +32,10 @@ describe("Bounded popup delivery recovery", () => {
   let presenceChecks: number;
   let presenceError: Error | undefined;
   let presenceDocumentId: string;
+  let debugEvents: {
+    event: string;
+    fields: { reason?: string; traceId?: string };
+  }[];
 
   beforeEach(() => {
     globals = ["chrome", "self", "PRODUCTION", "document"].map((key) =>
@@ -40,6 +45,8 @@ describe("Bounded popup delivery recovery", () => {
       TabService.getTabRegistry,
       previews.notifyPreviewPopupShown,
       previews.notifyPreviewPopupHidden,
+      debug.recordRuntimeDebug,
+      debug.recordRuntimeError,
     ];
     probes = [];
     injections = sends = previousLookups = 0;
@@ -50,6 +57,18 @@ describe("Bounded popup delivery recovery", () => {
     presenceChecks = 0;
     presenceError = undefined;
     presenceDocumentId = "current-document";
+    debugEvents = [];
+    Object.assign(debug, {
+      recordRuntimeDebug: (
+        event: string,
+        fields: { reason?: string; traceId?: string }
+      ) => debugEvents.push({ event, fields }),
+      recordRuntimeError: (
+        event: string,
+        _error: unknown,
+        fields: { reason?: string; traceId?: string }
+      ) => debugEvents.push({ event, fields }),
+    });
     Object.defineProperties(globalThis, {
       PRODUCTION: { configurable: true, value: true },
       self: { configurable: true, value: { setTimeout } },
@@ -156,6 +175,10 @@ describe("Bounded popup delivery recovery", () => {
       notifyPreviewPopupShown: originals[1],
       notifyPreviewPopupHidden: originals[2],
     });
+    Object.assign(debug, {
+      recordRuntimeDebug: originals[3],
+      recordRuntimeError: originals[4],
+    });
     ["chrome", "self", "PRODUCTION", "document"].forEach((key, index) => {
       const descriptor = globals[index];
       if (descriptor) Object.defineProperty(globalThis, key, descriptor);
@@ -237,6 +260,12 @@ describe("Bounded popup delivery recovery", () => {
     assert.strictEqual(presenceChecks, 2);
     assert.strictEqual(injections, 2);
     assert.strictEqual(sends, 2);
+    assert.deepStrictEqual(
+      debugEvents
+        .filter((entry) => entry.event === "host_presence_checked")
+        .map((entry) => entry.fields.reason),
+      ["missing", "missing"]
+    );
   });
 
   it("does not replace a present host or replay an action after an ambiguous channel closure", async () => {
@@ -257,6 +286,12 @@ describe("Bounded popup delivery recovery", () => {
     assert.strictEqual(deliveries, 1);
     assert.strictEqual(presenceChecks, 2);
     assert.strictEqual(injections, 0);
+    assert.deepStrictEqual(
+      debugEvents
+        .filter((entry) => entry.event === "host_presence_checked")
+        .map((entry) => entry.fields.reason),
+      ["present", "present"]
+    );
   });
 
   it("keeps failed or mismatched presence checks uncertain", async () => {
@@ -287,6 +322,31 @@ describe("Bounded popup delivery recovery", () => {
       false
     );
     assert.strictEqual(injections, 0);
+    assert.deepStrictEqual(
+      debugEvents
+        .filter((entry) => entry.event === "host_presence_checked")
+        .map((entry) => entry.fields.reason),
+      ["failed", "mismatch", "missing"]
+    );
+  });
+
+  it("records when a differently worded port error skips the presence check", async () => {
+    probes = [new Error("The message port closed unexpectedly.")];
+    assert.strictEqual(
+      await probePopupHost(tab.id, { frameId: 0 }, "trace"),
+      undefined
+    );
+    assert.strictEqual(presenceChecks, 0);
+    assert.deepStrictEqual(
+      debugEvents.find((entry) => entry.event === "host_presence_checked")
+        ?.fields.reason,
+      "not_checked"
+    );
+    assert.strictEqual(
+      debugEvents.find((entry) => entry.event === "host_presence_checked")
+        ?.fields.traceId,
+      "trace"
+    );
   });
 
   it("bounds a presence check that never responds", async function () {
@@ -301,6 +361,11 @@ describe("Bounded popup delivery recovery", () => {
       ];
       assert.strictEqual(await probePopupHost(tab.id), undefined);
       assert.strictEqual(injections, 0);
+      assert.strictEqual(
+        debugEvents.find((entry) => entry.event === "host_presence_checked")
+          ?.fields.reason,
+        "timeout"
+      );
     } finally {
       Object.assign(chrome.scripting, { executeScript });
     }
