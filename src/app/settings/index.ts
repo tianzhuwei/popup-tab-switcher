@@ -6,7 +6,6 @@ import { createSettingsPreviewClient } from "../../ui/api/settings-preview";
 document.addEventListener("DOMContentLoaded", () => {
   const preview = createSettingsPreviewClient();
   window.addEventListener("pagehide", preview.dispose, { once: true });
-  preview.refresh();
   renderSettingsPage({ ...settingsClient, preview: preview.refresh });
 });
 

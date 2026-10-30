@@ -148,6 +148,8 @@ hold-gesture.ts 管理定时器、8 px 移动门限、延迟确认及原始释�
 
 快捷设置预览由既有 `POPUP_SCRIPT` 连接持有：`modules/switcher/settings-preview.ts` 为受信任的工具栏页面建立独立 previewId，连接时只读取一次原标签，刷新通过同一端口提交，不再接收后台的无归属 DEMO_SETTINGS 请求。关闭立即撤销该会话，只向原标签发送带 previewId 的关闭；Quick settings 保留已确认目标，在 pagehide 或连接中断时也可直接发送相同的幂等关闭，以处理后台停止。新一次明确刷新可以重新连接，不增加心跳。`GET_MODEL` 的可选 previewId 在处理前和异步返回前校验会话、标签及锁定的 documentId；无效预览返回 undefined，普通模型请求保持原行为。
 
+从 20261030.7 起，仅打开快捷设置不请求浮窗预览；原预览连接在用户实际修改设置时按需建立，关闭时沿用定向清理。工具栏图标仍打开快捷设置，原快捷键和手势呼出路径不变。
+
 内容控制器同步记录待处理预览身份，并将其纳入异步模型的有效性判断；关闭只作用于匹配身份。真实快捷键接管后立即解除预览模式，旧设置关闭不能影响新浮窗；在已打开浮窗上原本无操作的手势也不清除预览身份。预览刷新被拒绝时，已显示预览保留身份直到定向关闭，未显示请求则安全作废。此归属修复不依赖退休 token 集合、消息到达顺序或浏览器品牌判断。
 
 运行排障统一由 `platform/logging/runtime-debug-contracts.ts`、`runtime-debug.ts` 和 `runtime-debug-store.ts` 负责，替代原 `opening-diagnostics.ts`／20 条 `popupOpeningDiagnostics` 路径。`runtimeDebugEnabled` 是独立的 local 开关，默认 false，用户选择会保留；`runtimeDebugLog` 只在 session 保存，由后台串行批量写入，最多 1,000 条且记录数组序列化后不超过 1 MiB，超限删除最早记录。关闭 Debug 停止采集，已存记录仍可导出；显式 Clear 只清调试日志。扩展重载／更新、浏览器重启会清空 session 日志；末尾尚未提交的批次可能因页面或进程中断丢失。该日志与学习 IndexedDB、决策 JSONL、模型输入、截图缓存和 API 配置分离，不改变既有学习开关。
