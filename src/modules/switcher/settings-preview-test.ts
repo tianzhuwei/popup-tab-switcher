@@ -330,6 +330,40 @@ describe("Settings preview port ownership", () => {
     assert.deepStrictEqual(model.tabs, []);
   });
 
+  it("returns the pin order captured with the tabs rather than a later registry state", async () => {
+    let pins = [8803, first.id];
+    const tabs = [{ ...first, id: 8803 }, first];
+    replace(TabService, "getTabRegistry", async () => ({
+      getPinnedTabIds: () => pins.slice(),
+    }));
+    replace(rankingPolicy, "createRankingInput", () => ({
+      recentTabs: tabs.slice().reverse(),
+      visibleTabs: tabs,
+      pinnedTabIds: pins.slice(),
+      activeTabId: first.id,
+    }));
+    replace(ranking, "getSmartRankingSnapshot", async () => ({
+      tabs,
+      tabProbabilities: {},
+      pending: false,
+    }));
+    zoom = async () => {
+      pins = pins.slice().reverse();
+      return 1;
+    };
+    const model = await switcherHandlers[SwitcherMessage.GET_MODEL]!(
+      { type: SwitcherMessage.GET_MODEL, popupId: undefined },
+      sender()
+    );
+    assert(model);
+    assert.deepStrictEqual(pins, [first.id, 8803]);
+    assert.deepStrictEqual(model.pinnedTabIds, [8803, first.id]);
+    assert.deepStrictEqual(
+      model.tabs.map((tab) => tab.id),
+      model.pinnedTabIds
+    );
+  });
+
   it("drops a model reply when disconnect occurs during its final asynchronous read", async () => {
     const port = connect();
     await tick();

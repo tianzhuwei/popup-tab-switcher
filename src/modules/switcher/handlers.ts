@@ -207,7 +207,7 @@ export const switcherHandlers: Partial<
       tabPreviewIds,
       settings,
       zoomFactor,
-      pinnedTabIds: registry.getPinnedTabIds(),
+      pinnedTabIds: input.pinnedTabIds,
       activeTabId: input.activeTabId,
       previousTabId: input.previousTabId,
     };

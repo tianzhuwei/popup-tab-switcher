@@ -1,6 +1,8 @@
 import assert from "assert";
 import { applyRanking, orderPopupTabs } from "./ordering";
 import type { ITab } from "../tabs/contracts";
+import TabRegistry from "../tabs/tab-registry";
+import { createRankingInput } from "./policy";
 
 const tabs = (ids: number[]) =>
   ids.map(
@@ -9,6 +11,49 @@ const tabs = (ids: number[]) =>
 const ids = (items: ITab[]) => items.map((tab) => tab.id);
 
 describe("shared popup ordering", () => {
+  it("keeps pins first in pinning order across visits, predictions and repinning", () => {
+    const registry = new TabRegistry({ tabs: tabs([1, 2, 3, 4, 5, 6]) });
+    registry.togglePin(3);
+    registry.togglePin(1);
+    registry.togglePin(4);
+    const predictions: Record<string, number>[] = [
+      {},
+      { tab_5: 0.9, tab_6: 0.1 },
+    ];
+    for (const activeId of [6, 1, 4, 3, 2]) {
+      registry.setActive(activeId);
+      const input = createRankingInput(registry, true);
+      for (const probabilities of predictions) {
+        const result = orderPopupTabs(
+          applyRanking(input, probabilities),
+          new Set(input.pinnedTabIds),
+          input.activeTabId,
+          input.previousTabId,
+          Object.fromEntries(
+            Object.entries(probabilities).map(([key, value]) => [
+              key.slice(4),
+              value,
+            ])
+          ),
+          Object.fromEntries(
+            input.recentTabs.map((tab, index) => [tab.id, index])
+          )
+        );
+        assert.deepStrictEqual(ids(result).slice(0, 3), [3, 1, 4]);
+        assert.strictEqual(
+          result.filter((tab) => tab.id === activeId).length,
+          1
+        );
+      }
+    }
+    registry.togglePin(1);
+    registry.togglePin(1);
+    assert.deepStrictEqual(
+      ids(registry.getTabsToShow()).slice(0, 3),
+      [3, 4, 1]
+    );
+  });
+
   it("keeps protected order and unknown slots while sorting ties and zeros by visits", () => {
     const original = tabs([1, 2, 3, 4, 5, 6, 7]);
     const probabilities = { 1: 0.99, 2: 0.01, 4: 0, 5: 0.2, 6: 0.2, 7: 0 };
