@@ -2,9 +2,11 @@
 
 <img src="readme-assets/icon.png" alt="Popup Tab Switcher 图标" width="88">
 
-一个面向 Chrome、Brave 等 Chromium 浏览器的标签切换扩展。通过快捷键、触控板手势或鼠标，在带有截图预览的浮窗中找到并切换标签。
+TabPop 是面向 Chrome 和 Brave 的标签切换扩展。通过快捷键、触控板手势或鼠标打开浮窗，可以查找、预览、切换和管理标签。
 
 基于 [dvdvdmt/popup-tab-switcher](https://github.com/dvdvdmt/popup-tab-switcher) 开发，使用 Manifest V3、SolidJS、TypeScript 和 SCSS。基础切换无需账号或 API Key；截图、手势、Smart ranking 和增强视觉效果均默认关闭。
+
+[安装与更新](#安装与更新) · [版本更新日志](CHANGELOG.md) · [开发与发布](#开发) · [问题反馈](https://github.com/tianzhuwei/popup-tab-switcher/issues)
 
 ## 功能
 
@@ -19,9 +21,17 @@
 
 ## 安装与更新
 
+### 从 GitHub Releases 下载
+
+1. 打开 [GitHub Releases](https://github.com/tianzhuwei/popup-tab-switcher/releases)，在所选版本的 **Assets** 下载 `TabPop-v<版本>.zip` 并解压。若还没有可下载的版本，可按下文从源码构建。
+2. 打开 `chrome://extensions/` 或 `brave://extensions/`，开启「开发者模式」。
+3. 点击「加载已解压的扩展程序」，选择含 `manifest.json` 的目录。
+
+从 GitHub 下载的扩展需要手动更新。下载新版后替换原解压目录中的文件，再在扩展管理页点击「重新加载」，保留同一个安装目录。
+
 ### 从源码构建
 
-需要 Git、Node.js 和 npm。测试依赖要求 Node.js ≥ 18；仓库尚未锁定统一验证的 Node.js 版本。
+需要 Git、Node.js 和 npm。建议使用发布流程采用的 Node.js 22。
 
 ```bash
 git clone https://github.com/tianzhuwei/popup-tab-switcher.git
@@ -38,7 +48,7 @@ npx webpack build --env production --output-path ./build
 
 如需 ZIP 包，运行 `npm run build:prod`。该命令依赖系统 `zip`，生成 `build-prod_YYYY-MM-DD-HHMMSS/` 及其中的 `archive.zip`；手动加载 ZIP 前需先解压。
 
-### 快捷键
+## 快速上手
 
 | 操作                     | 默认方式                                                   |
 | ------------------------ | ---------------------------------------------------------- |
@@ -57,6 +67,8 @@ npx webpack build --env production --output-path ./build
 ### 列表与选择
 
 上方固定区依次放扩展内的置顶标签、当前标签和上一个标签，重复项只显示一次；置顶标签按置顶顺序排列。普通区默认按最近访问顺序排列。扩展内的置顶与浏览器标签栏的「固定标签页」相互独立。
+
+**Preferences → Behavior → Show tabs from all windows** 默认开启。关闭后，浮窗只列出呼出时所在窗口的标签，Smart ranking 也使用同一范围。
 
 **Switch to a previously used tab** 默认开启，首次呼出选中上一个标签；关闭后选中当前标签，后续快捷键切换方式相同。
 
@@ -233,7 +245,7 @@ src/
 | `npm run test:evaluation`                                    | 离线评估相关合成测试                               |
 | `npm run evaluate:ranking -- --input /absolute/export.jsonl` | 分析明确指定的一份决策导出，不读取浏览器或调用模型 |
 
-调试构建使用独立名称和固定扩展 ID，配置、权限、Key 与稳定版独立。构建不会打开浏览器或自动重载扩展，需手动加载；可使用单独的浏览器配置文件，避免快捷键和手势冲突。扩展版本以 [manifest.json](src/app/manifest.json) 为准，格式为 `YYYYMMDD.N`。`npm run lint` 尚无项目规则配置，不作为已配置完成的检查入口。
+调试构建使用独立名称和固定扩展 ID，配置、权限、Key 与稳定版独立。构建不会打开浏览器或自动重载扩展，需手动加载；可使用单独的浏览器配置文件，避免快捷键和手势冲突。`npm run lint` 尚无项目规则配置，不作为已配置完成的检查入口。
 
 ### 开发文档
 
@@ -243,9 +255,16 @@ src/
 - [实施进度](docs/implementation-progress.md)：交付版本、提交与人工验收状态。
 - [产品与排序研究](idea.md)：研究假设与后续方向，不代表已经实现。
 
-### 发布准备
+### 版本与发布
 
-仓库尚未固定 Node.js 版本或配置 CI；`package.json` 的仓库元信息仍指向上游。百炼新安装默认 endpoint 仍需与维护者工作空间配置分离。这些是后续发布工作，不影响已有用户继续使用当前配置。
+公开版本从 `0.1.0` 开始，按「主版本.次版本.修订版本」递增。例如修复问题发 `0.1.1`，发布新功能发 `0.2.0`，重大版本更新发 `1.0.0`。Git 标签带 `v`，例如 `v0.1.0`。Chrome 的 [版本规则](https://developer.chrome.com/docs/extensions/reference/manifest/version) 要求每段在 0 到 65535 之间。
+
+1. 在 [manifest.json](src/app/manifest.json) 更新扩展版本，再运行 `npm version <版本> --no-git-tag-version` 同步 `package.json` 和 `package-lock.json`。
+2. 在 [CHANGELOG.md](CHANGELOG.md) 顶部新增对应版本章节，例如 `## v0.1.1`。写清用户能感知的新功能、调整和修复。随版本文件一并提交。
+3. 在该提交上创建并推送 `v<版本>` 标签。[GitHub Actions](.github/workflows/release.yml) 校验版本和对应章节，再检查、测试和打包。ZIP 作为 Release 草稿附件，对应章节作为草稿正文。缺少对应章节、章节为空或重复时，流程会停止并报错。
+4. 在 GitHub 的 **Releases** 核对草稿正文和附件，确认后点击 **Publish release**。Chrome Web Store 需单独提交，可复用同一份 ZIP 和更新说明。
+
+首次公开分发前，仍需核对上游代码和图标的授权、准备隐私政策，并将百炼的新安装默认 endpoint 与维护者工作空间分离。旧的日期版号留在历史记录中，`0.1.0` 是新发布序列的起点。
 
 ## 来源与许可
 

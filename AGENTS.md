@@ -121,11 +121,13 @@ Production modules must not import app/UI; platform must not import business mod
 
 ## Version Numbering
 
-Version in `src/app/manifest.json` follows `YYYYMMDD.N` format:
+Version in `src/app/manifest.json` follows `MAJOR.MINOR.PATCH`, starting at `0.1.0`:
 
-- `YYYYMMDD` = date of change
-- `N` = sequential number for that day (1, 2, 3, ...)
-- Always bump the manifest version for each newly compiled version handed to the user for testing, including refactors; state the version and code commit in the delivery. Documentation-only changes need no rebuild or version bump.
+- Bump the major version for significant releases, the minor version for features, and the patch version for fixes.
+- Keep `package.json` and `package-lock.json` aligned with the manifest. Release tags use the same version prefixed with `v`.
+- Record user-facing changes for every release in `CHANGELOG.md` under an exact `## vMAJOR.MINOR.PATCH` heading. The workflow uses that section as the release draft body.
+- Bump the version for each newly compiled revision delivered for browser testing. Documentation-only changes need no version bump.
+- The release workflow creates a GitHub draft. The maintainer publishes it manually.
 
 ## Build Output
 

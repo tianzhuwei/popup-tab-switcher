@@ -447,7 +447,9 @@ function summarize(rows: IObservation[]): IEvaluationMetrics {
 
 function versionKey(detail: IDiagnosticDetail): string {
   const v = detail.decision.versions;
-  const extension = /^\d{8}\.\d+$/.test(v.extensionVersion)
+  const extension = /^(?:\d{8}\.\d+|\d{1,5}\.\d{1,5}\.\d{1,5})$/.test(
+    v.extensionVersion
+  )
     ? v.extensionVersion
     : "unknown";
   const label = (value: string) =>

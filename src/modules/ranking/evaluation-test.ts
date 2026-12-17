@@ -223,6 +223,16 @@ function fixture(id = "decision-one"): IEvaluationRecord {
 }
 
 describe("Offline ranking evaluation", () => {
+  it("groups release and historical builds by their recorded versions", () => {
+    for (const version of ["0.1.0", "20261022.4"]) {
+      const record = fixture();
+      record.detail.decision.versions.extensionVersion = version;
+      const report = evaluateRanking([record]);
+      const key = `${version} / legacy-v1 / probability-mru-v1 / next-tab-v1 / 1`;
+      assert.strictEqual(report.byVersion[key]?.decisions, 1);
+    }
+  });
+
   it("uses ordinary positions and paired MRU, preserving zero observations and deduplicating cached inference cost", () => {
     const report = evaluateRanking([fixture(), fixture("decision-two")], 3000);
     assert.deepStrictEqual(report.overall.actualOrdinary, {

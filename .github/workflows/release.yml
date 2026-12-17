@@ -1,0 +1,92 @@
+name: Build release draft
+
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
+
+permissions:
+  contents: write
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  release:
+    if: ${{ !github.event.deleted }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Check release version and prepare release notes
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          node <<'NODE'
+          const { readFileSync, writeFileSync } = require('node:fs');
+          const { join } = require('node:path');
+          const { version } = require('./src/app/manifest.json');
+          const tag = process.env.RELEASE_TAG;
+          const parts = version.split('.');
+          if (parts.length !== 3 || version === '0.0.0' ||
+              parts.some((part) => !/^(0|[1-9][0-9]{0,4})$/.test(part) || Number(part) > 65535)) {
+            throw new Error(`Chrome requires a valid numeric release version, found ${version}`);
+          }
+          const lock = require('./package-lock.json');
+          if (tag !== `v${version}` ||
+              require('./package.json').version !== version ||
+              lock.version !== version || lock.packages[''].version !== version) {
+            throw new Error('Git tag, manifest, package.json and package-lock.json versions must agree');
+          }
+          const sections = readFileSync('CHANGELOG.md', 'utf8')
+            .split(/^## /m)
+            .slice(1)
+            .map((section) => section.split(/\r?\n/))
+            .filter(([heading]) => heading.trim() === tag);
+          const notes = sections[0]?.slice(1).join('\n').trim();
+          if (sections.length !== 1 || !notes) {
+            throw new Error(`CHANGELOG.md must contain exactly one non-empty "## ${tag}" section`);
+          }
+          writeFileSync(join(process.env.RUNNER_TEMP, 'release-notes.md'), `${notes}\n`);
+          NODE
+
+      - run: npm ci
+      - run: npm run test:ts
+      - run: npm test
+      - run: npm run build:prod
+
+      - name: Verify and name the extension ZIP
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          shopt -s nullglob
+          archives=(build-prod_*/archive.zip)
+          if (( ${#archives[@]} != 1 )); then
+            echo 'Expected exactly one production ZIP.' >&2
+            exit 1
+          fi
+          unzip -tq "${archives[0]}"
+          unzip -p "${archives[0]}" manifest.json | node -e '
+            const manifest = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+            if (manifest.manifest_version !== 3 || `v${manifest.version}` !== process.env.RELEASE_TAG) {
+              throw new Error("The ZIP root must contain the matching Manifest V3 manifest.json");
+            }
+          '
+          cp "${archives[0]}" "$RUNNER_TEMP/TabPop-$RELEASE_TAG.zip"
+
+      - name: Create release draft with ZIP
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$RELEASE_TAG" "$RUNNER_TEMP/TabPop-$RELEASE_TAG.zip" \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
+            --title "TabPop $RELEASE_TAG" --notes-file "$RUNNER_TEMP/release-notes.md"

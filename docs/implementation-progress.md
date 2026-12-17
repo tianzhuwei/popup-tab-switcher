@@ -1,14 +1,15 @@
 # 架构与数据改造实施进度
 
-更新时间：2026-11-20。设计依据：[架构与数据契约](architecture-and-data-contracts.md)；产品研究：[idea.md](../idea.md)。
+更新时间：2026-12-17。设计依据：[架构与数据契约](architecture-and-data-contracts.md)；产品研究：[idea.md](../idea.md)。
 
 ## 当前状态
 
 - **历史稳定点**：`stable/20261021.1` → `bf002b2a21eee97e96415bcc8a9977956683b344`，版本 `20261021.1`；标签保持不变。
-- **当前阶段**：S7.25 修复固定标签顺序的快照一致性，20261120.1 已交付；浏览器验收由用户完成。
-- **当前工作区**：主目录使用任务分支 `feat/local-history-learning`，起点为 master 的 `45fc328`。原开发 worktree 与旧构建目录保持删除；历史稳定标签、master 和 `refactor/architecture` 引用未移动，没有推送远程。
-- **最近代码变更**：S7.25 返回与标签列表同一快照的固定顺序，避免异步读取后混入较新的固定状态；置顶按固定先后、当前／上一个及普通候选的既有规则保持。版本 **20261120.1**，具体提交见 Git 记录。
-- **源码与当前安装**：源码和原 `/Applications/01-CrhomeExtension/TabPop` 均为 **20261120.1**；25 文件 SHA-256 匹配，扩展 ID、权限、配置及已保存 Key 保留。
+- **当前阶段**：准备首次公开发布。源码版本为 `0.1.0`，[GitHub Actions](../.github/workflows/release.yml) 会在推送对应标签后检查、编译并附上 ZIP，使用 [CHANGELOG.md](../CHANGELOG.md) 对应版本章节生成 Release 草稿。运行结果见 [GitHub Actions](https://github.com/tianzhuwei/popup-tab-switcher/actions/workflows/release.yml)。
+- **发布分支**：`feat/local-history-learning`，起点为 `master` 的 `45fc328`。原开发 worktree 已退役。
+- **上次使用体验修复**：S7.25 返回与标签列表同一快照的固定顺序，避免异步读取后混入较新的固定状态。版本 **20261120.1**，具体提交见 Git 记录。
+- **当前本地安装**：上次交付至 `/Applications/01-CrhomeExtension/TabPop` 的版本为 **20261120.1**。本次 `0.1.0` 构建用于发布验证。
+- **发布流程验证**：在干净依赖目录中通过 `npm ci`、类型检查、609 项测试和生产构建。本地验证了版本不一致时拒绝打包、ZIP 根目录的 manifest 及创建草稿的命令参数。
 - **本批代码验证（S7.25）**：源码／测试 TypeScript、57 项排序／标签注册／预览归属／控制器用例、格式／diff、production 构建、七个 JS 语法和 8 个 HTML 资源引用检查通过。只更新后台及 manifest，其余 23 个发布文件不变；后台减少 5 字节至 257,497 字节，保留原 3 项体积建议告警。未操作浏览器，交由用户验收。
 
 - **测试维护历史（283fbff）**：四个测试文件合并重复初始化／断言与同类场景，删除未使用的 deferred 拒绝入口及不必要的数据库名称映射，净减少 63 行；保留全部 62 项用例，合并运行及测试 TypeScript／格式检查通过。未增加依赖或通用测试框架；生产源码、界面与 TabPop 均未改动，当时版本保持 20261029.10，无需重新编译或浏览器操作。
