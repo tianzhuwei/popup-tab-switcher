@@ -61,6 +61,9 @@ jobs:
       - run: npm ci
       - run: npm run test:ts
       - run: npm test
+        env:
+          # Mocha already uses ts-node to compile the test files.
+          NODE_OPTIONS: --no-experimental-strip-types
       - run: npm run build:prod
 
       - name: Verify and name the extension ZIP
